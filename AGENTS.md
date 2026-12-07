@@ -261,6 +261,22 @@ detail is a full-screen sheet with `◀ All models`; Esc closes sheet, then
 page. The `#model` select is now names only (supported models), and
 `manifest.models` lists **unsupported models too** (`supported:false`,
 `reason`, no `zip`) — use `shippedModels()` for anything loadable.
+- **Linkable** (2026-12-07): `#models` = grid, `#models/<name>` = that
+  model's detail (mobile: the sheet); name match is exact, then
+  case-insensitive; unknown → toast + `#models`; an unsupported name turns
+  on "show unsupported". `manifest.json` is fetched at **page start**
+  (`fetchManifest` → `manifestReady`), not in `onReady`, so the page opens
+  over the boot screen at once (boot card has a "Browse the models while it
+  starts" link). Open before Python is up → `pendingOpen`, which `onReady`
+  loads instead of the default (`appStarted()` = picker filled). History:
+  entries the page pushes carry `{mp: depth, fromGrid}`; ✕/Esc
+  `history.go(-depth)` (deep link: depth 0 → just drop the hash;
+  `mpClosing` stops the landing entry reopening it). Desktop card clicks
+  *replace* the hash, mobile sheet opening *pushes* (Back closes the sheet).
+  `routeFromHash` on `popstate` + `hashchange`, idempotent; anything that
+  changes page state from code passes `{route: true}` to skip history.
+  browser_test covers Back/Forward/✕/Esc/typed/unknown at 1280 and 390, and
+  a deep link opened during boot in a second page.
 - Summaries are never generated: docstring → docs Overview → library index
   line. All 158 docs URLs were verified live (lifelib.io mirrors
   `doc/source/<path>.html`).

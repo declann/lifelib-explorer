@@ -363,6 +363,12 @@ a.tk-cell:hover { background: #eaf6ec; }
 .mp-placeholder { border: 1px dashed var(--cell-b); background: #f7faff; border-radius: 5px; padding: 10px 12px; font-size: 12.5px; color: #44505c; }
 .mp-imgs { display: flex; flex-direction: column; gap: 6px; }
 .mp-imgs img { display: block; max-width: 100%; border: 1px solid var(--line); border-radius: 4px; background: #fff; }
+.mp-info { width: 15px; height: 15px; padding: 0; margin-left: 4px; border: 1px solid var(--line); border-radius: 50%; background: #fff;
+  color: var(--muted); font: italic 600 10px/13px Georgia, serif; text-transform: none; vertical-align: 1px; cursor: pointer;
+  min-height: 0; position: relative; }
+.mp-info::after { content: ""; position: absolute; inset: -11px; }   /* ~37 px touch target around the 15 px circle */
+.mp-info:hover, .mp-info[aria-expanded="true"] { color: var(--accent); border-color: var(--accent); }
+.mp-info-text { margin: 0 0 6px; font-size: 12px; line-height: 1.45; max-width: 60ch; }
 .mp-facts { border-collapse: collapse; font-size: 12.5px; }
 .mp-facts td { padding: 2px 12px 2px 0; vertical-align: top; } .mp-facts td:first-child { color: var(--muted); white-space: nowrap; }
 .mp-rels { margin: 2px 0; padding-left: 18px; font-size: 12.5px; } .mp-rels li { margin: 3px 0; }

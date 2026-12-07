@@ -200,6 +200,11 @@ try {
     docs: [...d.querySelectorAll("a.docs")].map(a => a.href), desc: !!d.querySelector(".mp-md, .mp-placeholder"), facts: d.querySelectorAll(".mp-facts tr").length, open: d.querySelector("#mp-open")?.textContent }; });
   console.log("model page:", JSON.stringify({ cards: mp0.cards, uk_sec: mp1.cards, unsupported: mp2.unsup, detail: det }));
   if (det.h !== "Term_KR_S" || !det.title || !det.docs.length || !det.docs.every(u => u.startsWith("https://lifelib.io/")) || !det.desc || det.facts < 5 || !/Open Term_KR_S/.test(det.open)) throw new Error(`model detail: ${JSON.stringify(det)}`);
+  // Facts carries an ⓘ that expands how they were measured
+  await page.click("#mp-facts-i");
+  const fi = await page.evaluate(() => ({ shown: !document.querySelector("#mp-facts-info").classList.contains("hidden"), text: document.querySelector("#mp-facts-info").textContent, exp: document.querySelector("#mp-facts-i").getAttribute("aria-expanded") }));
+  if (!fi.shown || fi.exp !== "true" || !/Measured when the site was built/.test(fi.text)) throw new Error(`facts info: ${JSON.stringify(fi)}`);
+  await page.click("#mp-facts-i");
   // a generated description: labelled with its LLM, not reviewed, and links the exact prompt sent
   const withDetail = await page.evaluate(() => window.__playground.state.manifest.models.find(m => m.detail && m.detail.prompt)?.name);
   if (withDetail) {
@@ -217,6 +222,39 @@ try {
   await page.click("#browse-models"); await page.keyboard.press("Escape");
   if (!(await page.$eval("#models-page", el => el.classList.contains("hidden")))) throw new Error("Esc should close the model page");
   console.log("model page → open Term_KR_S OK");
+
+  // ---- the model page is linkable: #models/<name>, Back/Forward, ✕ walks back ----
+  const where = () => page.evaluate(() => ({ hash: location.hash, open: !document.querySelector("#models-page").classList.contains("hidden"),
+    sheet: document.querySelector("#models-page").classList.contains("detail-open"), h: document.querySelector("#mp-detail h3")?.textContent }));
+  // history.back()/go() land asynchronously: poll for up to 3 s
+  const expectAt = async (label, want) => { let w;
+    for (let i = 0; i < 30; i++) { w = await where(); if (Object.entries(want).every(([k, v]) => w[k] === v)) return; await page.waitForTimeout(100); }
+    throw new Error(`${label}: ${JSON.stringify(w)} ≠ ${JSON.stringify(want)}`); };
+  await page.click("#browse-models");
+  await expectAt("open (desktop)", { hash: "#models/Term_KR_S", open: true, h: "Term_KR_S" });
+  await page.click('.mp-card[data-name="BasicTerm_S"]');
+  await expectAt("select replaces", { hash: "#models/BasicTerm_S", h: "BasicTerm_S" });
+  await page.goBack(); await expectAt("Back closes", { hash: "", open: false });
+  await page.goForward(); await expectAt("Forward reopens", { hash: "#models/BasicTerm_S", open: true, h: "BasicTerm_S" });
+  await page.click("#mp-close"); await expectAt("✕ walks back", { hash: "", open: false });
+  await page.evaluate(() => { location.hash = "#models/basicterm_m"; });
+  await expectAt("typed hash (case-insensitive)", { hash: "#models/basicterm_m", open: true, h: "BasicTerm_M" });
+  await page.evaluate(() => { location.hash = "#models/NoSuchModel"; });
+  await expectAt("unknown name", { hash: "#models", open: true });
+  if (!/No model called/.test(await page.textContent("#toast"))) throw new Error("unknown model name should flash");
+  await page.keyboard.press("Escape"); await expectAt("Esc after typed hash", { hash: "", open: false });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.click("#panel-toggle"); await page.click("#browse-models");
+  await expectAt("open (mobile)", { hash: "#models", open: true, sheet: false });
+  await page.click('.mp-card[data-name="Term_KR_S"]');
+  await expectAt("sheet pushes", { hash: "#models/Term_KR_S", sheet: true });
+  await page.goBack(); await expectAt("Back closes the sheet", { hash: "#models", open: true, sheet: false });
+  await page.goForward(); await expectAt("Forward reopens the sheet", { hash: "#models/Term_KR_S", sheet: true });
+  await page.click("#mp-back"); await expectAt("◀ All models", { hash: "#models", sheet: false });
+  await page.goBack(); await expectAt("then Back closes the page", { hash: "", open: false });
+  await page.click("#panel-toggle");
+  await page.setViewportSize({ width: 1280, height: 720 });
+  console.log("model page links + history OK");
 
   // ---- formula edit -> export model -> load the exported zip back ----
   page.on("dialog", d => d.accept());                       // "edits will be lost" confirms
@@ -274,6 +312,25 @@ try {
   await page.fill("#search", "premium_pp"); await page.click("#results li[data-name=premium_pp]");
   await page.waitForFunction(() => document.querySelector("#source")?.textContent.includes("2 * round"), null, { timeout: 30000 });
   console.log("exported formula present in loaded model; badge:", await page.$eval("#edited-badge", el => getComputedStyle(el).display !== "none"));
+
+  // ---- a deep link to the model page opens before Python has booted; Open
+  // during boot loads that model instead of the default ----
+  const p2 = await browser.newPage();
+  await p2.route(/^https?:\/\/(?!localhost)/, route => { blocked.push(route.request().url()); route.abort(); });
+  p2.on("pageerror", e => logs.push("PAGEERROR(p2) " + e.message));
+  const tDeep = Date.now();
+  await p2.goto(`http://localhost:${port}/index.html#models/CashValue_SE`);
+  await p2.waitForFunction(() => document.querySelector("#mp-detail h3")?.textContent === "CashValue_SE", null, { timeout: 15000 });
+  const early = await p2.evaluate(() => ({ booting: document.querySelector("#app").classList.contains("hidden"), wait: !!document.querySelector("#mp-wait"), runtime: !!window.__playground.state.runtime }));
+  console.log(`deep link: detail after ${((Date.now() - tDeep) / 1000).toFixed(1)}s`, JSON.stringify(early));
+  if (!early.booting || early.runtime || !early.wait) throw new Error(`deep link should show the detail while Python boots: ${JSON.stringify(early)}`);
+  await p2.click("#mp-open");
+  await p2.waitForFunction(() => window.__playground.state.loaded?.name === "CashValue_SE", null, { timeout: 180000 });
+  const after = await p2.evaluate(() => ({ hash: location.hash, open: !document.querySelector("#models-page").classList.contains("hidden"), pick: document.querySelector("#model").value }));
+  if (after.hash || after.open || after.pick !== "CashValue_SE") throw new Error(`Open during boot: ${JSON.stringify(after)}`);
+  console.log("deep link → Open during boot → CashValue_SE loaded OK");
+  await p2.close();
+
   console.log("external requests blocked:", blocked.length, blocked.slice(0, 3));
   console.log("BROWSER TEST OK");
 } catch (e) {

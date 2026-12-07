@@ -144,13 +144,22 @@ async function recoverFromCrash(m) {
 }
 
 // ------------------------------------------------------------------ boot
+// The manifest is fetched at page start, not after Python boots: the model
+// page (#models, #models/<name>) needs nothing else, so links to it open at once.
+async function fetchManifest() {
+  try {
+    const mr = await fetch("manifest.json", { cache: "no-cache" });
+    if (!mr.ok) throw new Error(`manifest.json → HTTP ${mr.status}. Serve web/dist/ (the built site), not web/. Build: uv run python web/build_models.py`);
+    state.manifest = await mr.json();
+  } catch (e) { state.manifestError = e.message; bootStatus(e.message); return false; }
+  renderVersions(); renderChanges();
+  $("boot-browse").classList.remove("hidden");
+  routeFromHash();
+  return true;
+}
 async function onReady(m) {
   state.runtime = m; renderVersions();
-  bootStatus("fetching model list …");
-  const mr = await fetch("manifest.json", { cache: "no-cache" });
-  if (!mr.ok) { bootStatus(`manifest.json → HTTP ${mr.status}. Serve web/dist/ (the built site), not web/. Build: uv run python web/build_models.py`); return; }
-  state.manifest = await mr.json();
-  renderVersions(); renderChanges();
+  if (!(await manifestReady)) { bootStatus(state.manifestError); return; }
   const sel = $("model"); sel.innerHTML = "";
   // grouped by lifelib's own taxonomy (Generic / Reference / Past / Misc.)
   const cats = state.manifest.categories || [...new Set(state.manifest.models.map(m => m.category))];
@@ -162,13 +171,16 @@ async function onReady(m) {
     for (const md of ms) { const o = document.createElement("option"); o.value = md.name; o.textContent = md.name; o.title = [md.title, md.summary].filter(Boolean).join(" — "); g.appendChild(o); }
     sel.appendChild(g);
   }
-  sel.value = state.manifest.default;
+  // a model picked on the model page while Python was starting wins over the default
+  sel.value = pendingOpen && shippedModels().some(x => x.name === pendingOpen) ? pendingOpen : state.manifest.default;
+  pendingOpen = null;
   sel.onchange = () => {
     if (!confirmDiscardEdits()) { sel.value = state.loaded ? state.loaded.name : state.manifest.default; return; }
     const user = state.userModels.find(u => u.name === sel.value);
     user ? loadModelBytes(user.name, user.buf) : loadModel(sel.value);
   };
   $("boot").classList.add("hidden"); $("app").classList.remove("hidden");
+  if (modelsOpen()) renderModelDetail();         // its Open button stops saying "Python is starting"
   await loadModel(sel.value);
 }
 
@@ -404,8 +416,14 @@ function mdToHtml(md) {
 }
 
 // "anthropic/claude-sonnet-5.5" → " by claude-sonnet-5.5" (the provider is in the tooltip/footer)
+// the Facts table's provenance (lifelib_explorer/model_catalog.py profile_model)
+const FACTS_INFO = "Measured when the site was built, not written by an LLM: the model was run once with the same engine, " +
+  "computing point 1 with its default inputs. Points, steps, cells and results come from that run; the compute time is the " +
+  "build machine's, so expect the browser to be slower. Download size and library come from the files.";
+let mpFactsInfo = false;     // the explanation stays open across models once shown
 const llmName = (d) => d && d.llm ? ` by ${esc(d.llm.split("/").pop())}` : "";
-function openModels(name) {
+/** route = called from routeFromHash (the URL is already right; don't touch history) */
+function openModels(name, { route = false } = {}) {
   if (!state.manifest) return;
   mp.sel = name || (state.loaded && state.loaded.name) || mp.sel;
   $("models-page").classList.remove("hidden"); $("models-page").classList.remove("detail-open");
@@ -414,12 +432,32 @@ function openModels(name) {
   const card = $("mp-grid").querySelector(".mp-card.sel");
   if (card) card.scrollIntoView({ block: "center" });
   if (!isMobile()) $("mp-search").focus();
+  if (!route) mpSetHash(mpCurrentHash(), { push: true });
 }
-function closeModels() { $("models-page").classList.add("hidden"); }
+function closeModels({ route = false } = {}) {
+  $("models-page").classList.add("hidden"); $("models-page").classList.remove("detail-open");
+  if (route) return;
+  // walk Back over the entries the page pushed rather than leaving a trail; a
+  // deep link (nothing pushed) just drops the hash
+  const d = mpDepth();
+  if (d) { mpClosing = true; history.go(-d); } else mpSetHash("");
+}
+// mobile: the detail sheet over the grid
+function mpCloseDetail() {
+  $("models-page").classList.remove("detail-open");
+  if (history.state && history.state.fromGrid) history.back(); else mpSetHash("#models");
+}
 const modelsOpen = () => !$("models-page").classList.contains("hidden");
+const appStarted = () => $("model").options.length > 0;     // onReady has filled the picker
+let pendingOpen = null;                                      // picked on the model page before Python was up
 function openModelFromPage(name) {
   const m = state.manifest.models.find(x => x.name === name);
   if (!m || m.supported === false) return;
+  if (!appStarted()) {
+    pendingOpen = name; closeModels();
+    flash(`${name} opens as soon as Python has started.`, 6000);
+    return;
+  }
   if (state.loaded && state.loaded.name === name) { closeModels(); return; }
   if (!confirmDiscardEdits()) return;
   closeModels();
@@ -498,11 +536,15 @@ function renderModelsPage() {
   }
   renderModelDetail();
 }
-function mpSelect(name) {
+function mpSelect(name, { route = false } = {}) {
+  const wasDetail = $("models-page").classList.contains("detail-open");
   mp.sel = name;
   for (const c of $("mp-grid").querySelectorAll(".mp-card")) { const on = c.dataset.name === name; c.classList.toggle("sel", on); c.setAttribute("aria-selected", String(on)); }
   renderModelDetail();
   if (isMobile()) { $("models-page").classList.add("detail-open"); $("mp-detail").scrollTop = 0; }
+  // mobile: opening the sheet is a layer Back should close; desktop: the detail
+  // pane just follows the selection, so the URL is replaced
+  if (!route) mpSetHash(mpCurrentHash(), { push: isMobile() && !wasDetail, fromGrid: true });
 }
 function renderModelDetail() {
   const box = $("mp-detail"), m = state.manifest.models.find(x => x.name === mp.sel);
@@ -532,7 +574,7 @@ function renderModelDetail() {
     <div class="mp-badges">${mpBadges(m, true)}</div>
     <div class="mp-actions">
       ${m.supported === false ? `<span class="muted">Not supported yet: ${esc(m.reason || "")}</span>`
-        : `<button class="primary" id="mp-open">${cur ? "Loaded ✓ — back to it" : `Open ${esc(m.name)}`}</button>`}
+        : `<button class="primary" id="mp-open">${cur ? "Loaded ✓ — back to it" : `Open ${esc(m.name)}`}</button>${appStarted() ? "" : `<span class="muted small" id="mp-wait">Python is still starting — it opens as soon as it's ready</span>`}`}
       ${docs}
     </div>
     ${m.summary ? `<p class="mp-summary">${esc(m.summary)} <span class="muted small">— ${esc(m.summary_source || "lifelib")}</span></p>` : ""}
@@ -542,21 +584,68 @@ function renderModelDetail() {
       : ` <span class="pill llm" title="Written by ${esc(d.llm || "an LLM")} from lifelib's docs and formula code; nobody has checked it yet">LLM generated${llmName(d)} · not reviewed</span>`}</h4>
     ${detail}
     ${imgs ? `<h4 class="mp-sh">From the lifelib docs</h4><div class="mp-imgs">${imgs}</div>` : ""}
-    ${facts ? `<h4 class="mp-sh">Facts</h4><table class="mp-facts">${facts}</table>` : ""}
+    ${facts ? `<h4 class="mp-sh">Facts <button class="mp-info" id="mp-facts-i" aria-expanded="${mpFactsInfo}" aria-controls="mp-facts-info" aria-label="How these facts are worked out" title="${esc(FACTS_INFO)}">i</button></h4>
+      <p class="mp-info-text muted${mpFactsInfo ? "" : " hidden"}" id="mp-facts-info">${esc(FACTS_INFO)}</p><table class="mp-facts">${facts}</table>` : ""}
     ${rels.length ? `<h4 class="mp-sh">Recent lifelib changes</h4><ul class="mp-rels">${rels.map(r => `<li><span class="st-${r.models[m.name].status}">${r.models[m.name].status}</span> in ${esc(releaseName(r.tag))} <span class="muted">${esc(r.date || "")}</span>${r.models[m.name].notes.length ? `<div class="muted small">${r.models[m.name].notes.map(esc).join("<br>")}</div>` : ""}</li>`).join("")}</ul>` : ""}`;
-  $("mp-back").onclick = () => $("models-page").classList.remove("detail-open");
+  $("mp-back").onclick = mpCloseDetail;
   if ($("mp-open")) $("mp-open").onclick = () => openModelFromPage(m.name);
+  if ($("mp-facts-i")) $("mp-facts-i").onclick = () => {
+    mpFactsInfo = !mpFactsInfo;
+    $("mp-facts-i").setAttribute("aria-expanded", String(mpFactsInfo));
+    $("mp-facts-info").classList.toggle("hidden", !mpFactsInfo);
+  };
 }
 $("browse-models").onclick = () => openModels();
-$("mp-close").onclick = closeModels;
+$("boot-browse").onclick = (e) => { e.preventDefault(); openModels(); };
+$("mp-close").onclick = () => closeModels();
 $("mp-filters-toggle").onclick = () => { const open = $("models-page").classList.toggle("filters-open"); $("mp-filters-toggle").setAttribute("aria-expanded", String(open)); };
 $("mp-search").oninput = (e) => { mp.q = e.target.value.trim(); renderModelsPage(); };
 $("mp-sort").onchange = (e) => { mp.sort = e.target.value; localStorage.setItem("mpSort", mp.sort); renderModelsPage(); };
 document.addEventListener("keydown", (e) => {
   if (!modelsOpen()) return;
-  if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); if ($("models-page").classList.contains("detail-open")) $("models-page").classList.remove("detail-open"); else closeModels(); }
+  if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); if ($("models-page").classList.contains("detail-open")) mpCloseDetail(); else closeModels(); }
   if (e.key === "/" && document.activeElement !== $("mp-search")) { e.preventDefault(); $("mp-search").focus(); }
 }, true);
+
+// ---- the model page is linkable: #models (the grid) and #models/<name>
+// (that model's detail; on mobile, the detail sheet). Entries the page pushes
+// carry {mp: depth, fromGrid} so ✕ / Esc / ◀ walk Back over them.
+const mpHashFor = (name) => `#models/${encodeURIComponent(name)}`;
+const mpCurrentHash = () => mp.sel && (!isMobile() || $("models-page").classList.contains("detail-open")) ? mpHashFor(mp.sel) : "#models";
+const mpDepth = () => (history.state && history.state.mp) || 0;
+let mpClosing = false;       // closeModels() is walking Back; the landing entry must not reopen the page
+function mpSetHash(hash, { push = false, fromGrid = false } = {}) {
+  if (location.hash === hash) return;
+  const url = hash || location.pathname + location.search;
+  if (push) history.pushState({ mp: mpDepth() + 1, fromGrid }, "", url);
+  else history.replaceState(history.state, "", url);
+}
+function routeFromHash() {
+  if (!state.manifest) return;                   // fetchManifest() routes once it's in
+  const h = location.hash.match(/^#models(?:\/(.*))?$/);
+  if (mpClosing) {                               // landed on a deep-link entry: drop its hash
+    mpClosing = false;
+    if (h) mpSetHash("");
+    if (modelsOpen()) closeModels({ route: true });
+    return;
+  }
+  if (!h) { if (modelsOpen()) closeModels({ route: true }); return; }
+  let name = null;
+  if (h[1]) {
+    let want = h[1]; try { want = decodeURIComponent(want); } catch { /* keep it raw */ }
+    const ms = state.manifest.models;
+    const m = ms.find(x => x.name === want) || ms.find(x => x.name.toLowerCase() === want.toLowerCase());
+    if (!m) { flash(`No model called “${want}” — showing all models.`, 6000, "err"); mpSetHash("#models"); }
+    else if (m.supported === false && !mp.unsupported) { name = m.name; mp.unsupported = true; if (modelsOpen()) renderModelsPage(); }
+    else name = m.name;
+  }
+  if (!modelsOpen()) openModels(name, { route: true });
+  if (name) { if (mp.sel !== name || (isMobile() && !$("models-page").classList.contains("detail-open"))) mpSelect(name, { route: true }); }
+  else $("models-page").classList.remove("detail-open");
+}
+window.addEventListener("popstate", routeFromHash);
+window.addEventListener("hashchange", routeFromHash);
+const manifestReady = fetchManifest();
 
 function syncModelPicker(current) {
   const sel = $("model");
