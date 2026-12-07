@@ -1,0 +1,2854 @@
+# Prompt sent to generate the lifelib Explorer description of PA_UK_S
+# model: anthropic/claude-opus-5.5 via OpenRouter (https://openrouter.ai/api/v1/chat/completions)
+# temperature: 0.2, max_tokens: 1400
+# sent: 2026-12-07T16:37:00; written by tools/model_docs.py
+
+======== SYSTEM ========
+You write short, accurate catalogue descriptions of actuarial models from lifelib, an open-source library of Python life-insurance models. You use ONLY the documentation and formula code you are given: if they don't say something, leave it out. Never invent numbers, regulations, formulas, features or limitations. Keep the sources' terminology. Output GitHub-flavoured Markdown only.
+
+======== USER ========
+Write the catalogue entry for the lifelib model `PA_UK_S` (Pension Annuity (PA)).
+Library: uklib (Reference Liability Models). Market: UK.
+
+Readers are actuaries deciding which model to explore. Aim for 150-260 words. Use these `###` sections, in this order, and leave a section out only if the sources say nothing for it:
+
+### What it models
+### How it projects
+(time step and horizon, new business or in-force, one model point at a time or vectorised over all points, deterministic or stochastic)
+### Key inputs and assumptions
+### Outputs
+### Worth knowing
+(simplifications, limitations, how it relates to other lifelib models)
+
+Short bullet points are fine. Put cell, space and file names in `backticks`, and only if they appear in the sources. No title, no preamble, no closing remarks, no links.
+
+Facts measured by running the model in the explorer (reliable, use if relevant):
+- 10 sample model points, 25 fields each
+- 636 projection steps in result_cf
+- present-value results: no (cash flows only)
+- one model point per projection
+
+The documentation says what the model is meant to do; the formula code (modelx cells, with their docstrings and comments) is what it actually computes. Describe from the documentation and use the code to confirm and make specifics concrete (time step, horizon, which cells produce the results). If the two disagree, describe what the code does and say so in "Worth knowing".
+
+=== DOCUMENTATION (lifelib docs for this model) ===
+--- PA_UK_S model docstring ---
+Reference liability cash flow model for UK pension annuities.
+
+:mod:`~.PA_UK_S` is the executable counterpart of
+``products/pension_annuity/technical-notes.md`` in the lifelib-products library. It
+projects gross best-estimate liability cash flows for a single UK pension annuity in
+payment: instalments to the annuitant and to a dependant, guarantee-period payments,
+value-protection lump sums and maintenance expense.
+
+**Mortality is the model.** After outset the contract has no premiums, no surrender
+value, no account value and no policyholder options at all. The only decrements are
+deaths; the only stochastic drivers are longevity and, on the indexed options,
+inflation. That is not an omission — it is the design property that makes the liability
+eligible for the Solvency UK matching adjustment, whose conditions effectively require
+this shape.
+
+The U.S. counterpart in the same library is :mod:`.SPIA_US_S`, and the two share the
+payout chassis: a life-contingent instalment stream, a certain-period **floor** rather
+than a second stream, a refund-style death benefit measured against instalments already
+paid, and survival measured at the payment point rather than at the end of the month.
+Where they part is the UK-specific machinery: a **dependant's stream** at a stated
+percentage with an overlap rule, **escalation** on four bases including a
+path-dependent RPI ratchet, and **value protection** in place of a cash refund — plus
+the absence of anything resembling SPIA's commutation right, because a UK pension
+annuity has no surrender value at any time.
+
+**Spaces.** The model contains two:
+
+:mod:`~.PA_UK_S.Data`
+    Reads the two input CSVs and holds their filename References. It takes no
+    parameters, so each file is read **once per model**.
+
+:mod:`~.PA_UK_S.Projection`
+    The by-contract projection, parameterized by ``point_id``: ``Projection[1]`` is an
+    ItemSpace projecting model point 1. It reaches the input tables through its
+    ``data`` Reference, which resolves to the single :mod:`~.PA_UK_S.Data` Space.
+
+The split matters for more than tidiness. Because ``Projection`` is parameterized,
+every ``Projection[N]`` is a separate ItemSpace with its own cells cache; readers
+placed there would re-read every file for every contract. In ``Data`` they are
+evaluated once, however many contracts are projected.
+
+Input data is **external**: CSVs in the model folder's parent directory, read at run
+time rather than stored inside the model. The model folder itself holds no data, so
+the model and its inputs must travel together.
+
+**Projection basis.** Monthly steps from the annuity start date, on the library's
+0-based frame: ``t = 0`` is the first projected month, month ``t`` runs from time ``t``
+to time ``t + 1``, the policy year containing it is ``t // 12 + 1``, and ``proj_len()``
+is the number of months projected, so the frame is ``t = 0 ... proj_len() - 1``. State
+variables — survival, the cumulative instalment schedule and the value-protection
+balance — are indexed by a **time point** ``k`` with ``k = 0`` at the start date, which
+does not move with the frame. Escalation applies at the start of the month containing
+the policy anniversary, first at ``t = 12``; arrears instalments require survival at the
+end of the payment month and advance instalments at the start of it; deaths are
+decremented at end of month. Age is **age last birthday**. The limiting age is 115, and
+the projection stops one month before the youngest covered life would reach it —
+stopping on the annuitant's age alone would truncate a younger dependant's tail.
+
+**What is sourced and what is not.** The contractual mechanics are sourced: the
+instalment formula, the four escalation bases and the RPI catch-up ratchet, the
+dependant's percentage and the overlap rule, the guarantee period as an annuity-certain
+floor, value protection and its exclusivity with the guarantee, the ``v + delta <= 1``
+bound, and the absence of any surrender value. Every rate is a standardization. The
+SAPS and PMA16/PFA16 annuitant tables are restricted to CMI Authorised Users and the
+CMI projections model software with them, so the mortality basis shipped here is a
+**[std]** proxy — an ONS-shaped population table with a flat annuitant adjustment and a
+deterministic improvement scale — and no insurer publishes an annuity rate card, so the
+starting income is a model point input. **This model is a mechanics demonstration, not
+a pricing or reserving result.** Replace the basis with licensed tables before drawing
+any conclusion from the output.
+
+**Verification.** ``tests/test_pension_annuity_uk.py`` asserts the notes' worked
+example row by row to the penny, including the £43,209.50 value-protection lump sum on
+the month-16 death and the dependant's stream starting at the next payment date.
+
+Example:
+
+    >>> import modelx as mx
+    >>> model = mx.read_model("products/pension_annuity/PA_UK_S")
+    >>> model.Projection[1].result_cf()
+
+--- docs page libraries/uklib/products/pension_annuity/PA_UK_S/PA_UK_S.rst ---
+The **PA_UK_S** Model
+=====================
+
+Reference liability cash flow model for UK pension annuities.
+
+:mod:`~.PA_UK_S` is the executable counterpart of
+``products/pension_annuity/technical-notes.md`` in the lifelib-products library. It
+projects gross best-estimate liability cash flows for a single UK pension annuity in
+payment: instalments to the annuitant and to a dependant, guarantee-period payments,
+value-protection lump sums and maintenance expense.
+
+**Mortality is the model.** After outset the contract has no premiums, no surrender
+value, no account value and no policyholder options at all. The only decrements are
+deaths; the only stochastic drivers are longevity and, on the indexed options,
+inflation. That is not an omission — it is the design property that makes the liability
+eligible for the Solvency UK matching adjustment, whose conditions effectively require
+this shape.
+
+The U.S. counterpart in the same library is :mod:`.SPIA_US_S`, and the two share the
+payout chassis: a life-contingent instalment stream, a certain-period **floor** rather
+than a second stream, a refund-style death benefit measured against instalments already
+paid, and survival measured at the payment point rather than at the end of the month.
+Where they part is the UK-specific machinery: a **dependant's stream** at a stated
+percentage with an overlap rule, **escalation** on four bases including a
+path-dependent RPI ratchet, and **value protection** in place of a cash refund — plus
+the absence of anything resembling SPIA's commutation right, because a UK pension
+annuity has no surrender value at any time.
+
+**Spaces.** The model contains two:
+
+:mod:`~.PA_UK_S.Data`
+    Reads the two input CSVs and holds their filename References. It takes no
+    parameters, so each file is read **once per model**.
+
+:mod:`~.PA_UK_S.Projection`
+    The by-contract projection, parameterized by ``point_id``: ``Projection[1]`` is an
+    ItemSpace projecting model point 1. It reaches the input tables through its
+    ``data`` Reference, which resolves to the single :mod:`~.PA_UK_S.Data` Space.
+
+The split matters for more than tidiness. Because ``Projection`` is parameterized,
+every ``Projection[N]`` is a separate ItemSpace with its own cells cache; readers
+placed there would re-read every file for every contract. In ``Data`` they are
+evaluated once, however many contracts are projected.
+
+Input data is **external**: CSVs in the model folder's parent directory, read at run
+time rather than stored inside the model. The model folder itself holds no data, so
+the model and its inputs must travel together.
+
+**Projection basis.** Monthly steps from the annuity start date, on the library's
+0-based frame: ``t = 0`` is the first projected month, month ``t`` runs from time ``t``
+to time ``t + 1``, the policy year containing it is ``t // 12 + 1``, and ``proj_len()``
+is the number of months projected, so the frame is ``t = 0 ... proj_len() - 1``. State
+variables — survival, the cumulative instalment schedule and the value-protection
+balance — are indexed by a **time point** ``k`` with ``k = 0`` at the start date, which
+does not move with the frame. Escalation applies at the start of the month containing
+the policy anniversary, first at ``t = 12``; arrears instalments require survival at the
+end of the payment month and advance instalments at the start of it; deaths are
+decremented at end of month. Age is **age last birthday**. The limiting age is 115, and
+the projection stops one month before the youngest covered life would reach it —
+stopping on the annuitant's age alone would truncate a younger dependant's tail.
+
+**What is sourced and what is not.** The contractual mechanics are sourced: the
+instalment formula, the four escalation bases and the RPI catch-up ratchet, the
+dependant's percentage and the overlap rule, the guarantee period as an annuity-certain
+floor, value protection and its exclusivity with the guarantee, the ``v + delta <= 1``
+bound, and the absence of any surrender value. Every rate is a standardization. The
+SAPS and PMA16/PFA16 annuitant tables are restricted to CMI Authorised Users and the
+CMI projections model software with them, so the mortality basis shipped here is a
+**[std]** proxy — an ONS-shaped population table with a flat annuitant adjustment and a
+deterministic improvement scale — and no insurer publishes an annuity rate card, so the
+starting income is a model point input. **This model is a mechanics demonstration, not
+a pricing or reserving result.** Replace the basis with licensed tables before drawing
+any conclusion from the output.
+
+**Verification.** ``tests/test_pension_annuity_uk.py`` asserts the notes' worked
+example row by row to the penny, including the £43,209.50 value-protection lump sum on
+the month-16 death and the dependant's stream starting at the next payment date.
+
+Example:
+
+    >>> import modelx as mx
+    >>> model = mx.read_model("products/pension_annuity/PA_UK_S")
+    >>> model.Projection[1].result_cf()
+
+.. toctree::
+   :hidden:
+   :maxdepth: 1
+
+   Data
+   Projection
+
+
+--- space Data docstring ---
+Input data shared by every by-contract projection.
+
+The two input CSVs are read here, **once per model**, and referenced from
+:mod:`~.PA_UK_S.Projection` as ``data``. :mod:`~.PA_UK_S.Projection` is parameterized by
+``point_id``, so each ``Projection[N]`` is a separate ItemSpace with its own cells
+cache; if the readers lived there, every model point would re-read every file. Holding
+them in an unparameterized Space reads each file once no matter how many contracts are
+projected.
+
+Inputs are **external files**: plain CSVs in the model folder's parent directory,
+``products/pension_annuity/``, rather than data stored inside the model. The model
+folder therefore holds nothing but formulas — no ``_data/``, no IOSpec, no embedded
+values — so a diff of the model shows logic changes only. This follows
+``annuallife.TradLife_A``; contrast ``basiclife.BasicTerm_S``, which keeps its inputs
+*inside* the model through modelx's IOSpec machinery.
+
+The consequence worth knowing: **the model is not portable on its own.** Copying the
+``PA_UK_S`` folder without its parent's CSVs produces a model that reads and then fails
+on first evaluation.
+
+:func:`input_dir` resolves the directory from ``_model.path.parent`` at run time, so
+the model works wherever the repository is checked out. Each table has a filename
+Reference and a reader Cells:
+
+======================  ==========================  ==============================
+Reference               Cells                       File
+======================  ==========================  ==============================
+model_point_file        model_point_table()         model_point_table.csv
+mort_table_file         mort_table()                mort_table.csv
+======================  ==========================  ==============================
+
+There are only two files because this product has almost nothing to parameterize: no
+lapse table, no charge scale, no bonus rates, no surrender-value schedule. Everything
+else is either a contractual rule in the formulas or a single Reference on
+``Projection``.
+
+Substituting a licensed basis means replacing ``mort_table.csv`` with a same-schema
+file — the SAPS S3/S4 pensioner tables or the PMA16/PFA16 insured-annuitant family,
+both restricted to CMI Authorised Users — and setting ``Projection.annuitant_adj`` to 1
+so the population-proxy adjustment stops being applied on top of an annuitant table.
+No formula changes.
+
+--- space Projection docstring ---
+The by-contract projection of the :mod:`~.PA_UK_S` model.
+
+The Space is parameterized by ``point_id``, so ``Projection[1]`` is an ItemSpace
+projecting model point 1::
+
+    >>> Projection[1].result_cf()          # the worked-example scenario
+    >>> Projection.point_id = 2            # the same contract, probability-weighted
+
+``t`` counts **months from the annuity start date**, 0-based: ``t = 0`` is the first
+projected month and the frame is ``t = 0, 1, ..., proj_len() - 1``. Month ``t`` runs from
+time ``t`` to time ``t + 1``, so a flow of month ``t`` reads a state variable at ``t`` for
+its opening value and at ``t + 1`` for its closing one, and the policy year containing
+month ``t`` is ``t // 12 + 1``.
+
+The **state** cells are indexed by a **time point** ``k``, ``k = 0`` at the start date:
+:func:`lives_if`, :func:`lives_if_last`, :func:`cum_annuity_pp` and :func:`vp_balance`.
+That index does not move with the frame — the annuitant who dies in month 16 is alive at
+time 16 and dead at time 17 — and every recursion's base case sits at ``k = 0``
+(``lives_if(0, life) = 1``, ``cum_annuity_pp(0, kind) = 0``). :func:`rpi_index` and
+:func:`rpi_peak` are indexed on a different scale again — an **anniversary count**, one
+step per policy year, 0 at outset, so ``rpi_index(1)`` is the reference level one *year*
+in — and it too is unmoved by the frame. Everything else — rates, factors, payment
+months, cash flows — is indexed by the month it belongs to.
+
+.. rubric:: Input data
+
+Inputs are **external files**: plain CSVs living in the model folder's parent
+directory, ``products/pension_annuity/``, read at run time rather than stored inside
+the model. The model folder therefore holds nothing but formulas — no ``_data/``, no
+IOSpec, no embedded values — so a diff of the model shows logic changes only, and an
+input can be edited or swapped without rewriting the model. This follows
+``annuallife.TradLife_A``; contrast ``basiclife.BasicTerm_S``, which keeps its inputs
+*inside* the model through modelx's IOSpec machinery.
+
+The consequence worth knowing: **the model is not portable on its own.** Copying the
+``PA_UK_S`` folder without its parent's CSVs produces a model that reads and then fails
+on first evaluation.
+
+Each table has a filename Reference and a reader Cells, both on :mod:`~.PA_UK_S.Data`,
+reached here through the ``data`` Reference:
+
+======================  ==============================  ==========================
+Reference               Cells                           File
+======================  ==============================  ==========================
+model_point_file        data.model_point_table()        model_point_table.csv
+mort_table_file         data.mort_table()               mort_table.csv
+======================  ==============================  ==========================
+
+.. rubric:: Naming
+
+Cells names follow lifelib's ``basiclife.BasicTerm_S`` and ``savings.CashValue_SE``
+wherever those models have an analogue, and follow :mod:`.SPIA_US_S` — this library's
+U.S. payout chassis — wherever the two products share machinery, so that the same
+concept has the same name on both sides of the Atlantic. The technical notes use
+compact actuarial symbols instead. The mapping is:
+
+=========================  ==============================  ==========================
+Notes symbol               Cells                           Meaning
+=========================  ==============================  ==========================
+t                          (the cells argument)            Month from the start date, 0-based
+k                          (the cells argument)            Time point, k = 0 at the start date
+a                          (the cells argument)            Anniversary count, a = 0 at outset
+y = t//12 + 1              policy_year(t)                  Policy year containing month t
+(none)                     duration(t)                     Completed policy years, y - 1
+(none)                     duration_mth(t)                 Months elapsed at the start of month t
+P                          purchase_price()                Purchase price
+x_a, x_d                   age_at_entry(life)              Entry ages (ALB), life 1 or 2
+(none)                     age(t, life)                    Attained age (ALB)
+(none)                     sex(life)                       Sex of each covered life
+theta_a, theta_d           rating_factor(life)             Enhanced/impaired multiplier
+delta                      dependant_pct()                 Dependant's percentage
+(dependant_present)        is_joint()                      Contract covers a dependant
+overlap                    overlap()                       Dependant runs during guarantee
+A(1)                       annual_income_init()            Starting annualized income
+A(y)                       annual_income(y)                Annualized income in year y
+g                          escalation_rate()               Fixed escalation rate
+escalation_type            escalation_type()               level / fixed / rpi_catchup / lpi5
+I(a)                       rpi_index(a)                    RPI reference level at anniversary a
+peak(a)                    rpi_peak(a)                     Running peak of I through anniversary a
+m                          payment_freq()                  Payments per year
+timing                     payment_timing()                arrears or advance
+T                          is_payment_mth(t)               Month t is a payment date
+s(t)                       payment_surv_mth(t)             Time point survival is measured at
+inst(t)                    annuity_pp(t)                   Scheduled instalment
+n                          guarantee_mths()                Guarantee period in months
+C(t) = 1{t < n}            certain_floor(t)                Annuity-certain floor indicator
+l_a(k), l_d(k)             lives_if(k, life)               Survival probability to time k
+d_a(t), d_d(t)             lives_death(t, life)            Death density of month t
+d_last(t)                  lives_death_last(t)             Last-death density of month t
+(none)                     lives_if_last(k)                At least one covered life alive
+max(C, l_a)                payment_factor(t)               Annuitant payment factor
+(none)                     payment_factor_life(t)          l_a alone, before the floor
+w(t)                       overlap_gate(t)                 Dependant-stream availability
+delta(1-l_a)l_d w          dependant_factor(t)             Dependant payment factor
+G(k)                       cum_annuity_pp(k, kind)         Scheduled instalments to time k
+v                          vp_pct()                        Value-protection percentage
+vp_basis                   vp_basis()                      first_death or last_survivor
+VPbal(k)                   vp_balance(k)                   Value-protection balance at k
+h(t)                       mths_since_payment(t)           Complete months since last payment
+proportion                 proportion()                    Proportionate final payment
+(none)                     next_payment_mth(t)             The next scheduled payment month
+q_x (table)                mort_rate_base(t, life)         Base-table annual rate
+alpha                      annuitant_adj                   Population-to-annuitant factor
+f(x)                       improve_rate(t, life)           Improvement rate at the age
+(1-f)^(c-c0)               improve_factor(t, life)         Cumulative improvement factor
+q_rated                    mort_rate(t, life)              Annual rate after all factors
+q_m                        mort_rate_mth(t, life)          Monthly rate 1-(1-q)^(1/12)
+(none)                     mort_basis()                    table or scenario run **[std]**
+(none)                     death_mth(life)                 Scenario month of death **[std]**
+omega                      omega_age                       Limiting age, 115
+(stopping rule)            horizon_mths()                  Months to the age stop rule
+(none)                     proj_len()                      Projected months, the frame's end
+(none)                     calendar_year(t)                Calendar year containing month t
+IF(t)                      pols_if(t)                      Any payment obligation open
+(none)                     pols_if_init()                  Contracts in force at the start
+E[ANN(t)]                  annuity_payments(t)             Expected annuity outgo
+E[VP(t)]                   claims(t, "VP")                 Value-protection lump sum
+E[PROP(t)]                 claims(t, "PROP")               Proportionate final payment
+E[EXP(t)]                  expenses(t)                     Maintenance expense
+c_e, pi                    expense_maint, inflation_rate   Expense level and inflation
+CF(t)                      liability_cf(t)                 Total gross liability outgo
+(none)                     net_cf(t)                       -liability_cf(t), insurer sign
+=========================  ==============================  ==========================
+
+Four names needed care.
+
+``G(t)`` is used for two different accumulations in the notes: the *state variable*
+table defines it as cumulative gross instalments **scheduled**, which is what the worked
+example's G column prints, while the value-protection section says it accumulates
+instalments "while the annuitant is alive" on the first-death basis and "the
+dependant's instalments too" on the last-survivor one. Those are different objects
+whenever the dependant's stream is running, so :func:`cum_annuity_pp` takes a ``kind``:
+``"ANNUITANT"`` is the deterministic as-if-alive annuitant schedule that the first-death
+value-protection balance nets against, and ``"ALL"`` adds the expected dependant
+instalments and is the notes' printed column.
+
+``l`` and ``L`` differ in the notes only by case, as in ``SPIA_US_S``: survival
+probability against the payment factor. They become :func:`lives_if` and
+:func:`payment_factor_life`, with :func:`payment_factor` the certain-floored version.
+
+``w(t)`` is the overlap gate, not a lapse rate — there is no lapse on this product at
+all. It is spelled :func:`overlap_gate` so that nothing in the model reads as a
+decrement that is not one.
+
+``pols_if`` is not a policy count in the usual sense. It is the notes' ``IF(t)``, the
+probability that *any* payment obligation remains — guarantee certain, annuitant alive,
+or dependant stream in payment — and it exists to carry the maintenance expense. The
+name is kept because it is what the rest of the library calls the expense weight.
+
+.. rubric:: Two mortality bases: table and scenario
+
+The notes' worked example is not a probability-weighted run. It is a **scenario**: "the
+annuitant dies in month 16; the dependant survives throughout", evaluated at
+``l_a = 0`` from time 17 and ``l_d = 1`` throughout. The rest of the notes projects on
+an expected basis. Both readings are shipped, and which one applies is a model point
+column — the same device :mod:`.SPIA_US_S` uses for the same reason:
+
+``mort_basis = "table"``
+    ``lives_if`` runs the generational recursion off the shipped mortality table and
+    improvement scale. Model points 2, 5, 6, 7 and 8; point 2 is the worked
+    configuration on this basis and is the run to read for a realistic cash flow shape.
+
+``mort_basis = "scenario"`` **[std]**
+    ``lives_if(k, life)`` is the deterministic step function ``1{k <= death_mth(life)}``
+    — the life is alive up to the start of its death month and dead from the end of it —
+    with a blank ``death_mth`` meaning the life survives the whole projection. Model
+    points 1, 3, 4, 9 and 10, which reproduce the worked example and its variants
+    exactly.
+
+The scenario switch is a **[std]** modelling device, not a product feature; it exists
+because the notes' verification anchor is a scenario and retuning assumptions to force a
+probability-weighted run onto it would be dishonest.
+
+.. rubric:: The guarantee is a floor, not a second stream
+
+``payment_factor(t) = max(certain_floor(t), payment_factor_life(t))`` is the notes'
+first-listed pitfall written as one line. During the guarantee period the full
+instalment is payable regardless of survival, escalating as if the annuitant were alive;
+an additive construction would pay ``1 + l_a`` and silently double the guarantee.
+
+The guarantee and value protection **never coexist** in the representative design — the
+contract offers one or the other, and :func:`check_guarantee_xor` asserts no model point
+carries both. An engine supporting the combinable variant would have to net guarantee
+payments off the value-protection balance or the death benefit is paid twice.
+
+.. rubric:: The overlap gate
+
+``overlap = False`` is the representative default and means the dependant's stream
+starts only at the **end of the guarantee period**, not at the annuitant's death.
+Applying the dependant's percentage from the death date silently converts every
+without-overlap policy into the more expensive with-overlap form, which is the notes'
+second-listed pitfall. Model points 3 and 4 are the same contract on either side of that
+switch, and their cash flows differ from month 17 to month 119.
+
+.. rubric:: Escalation, and the one path-dependent option
+
+Four bases. ``level`` and ``fixed`` are self-explanatory; ``lpi5`` is RPI floored at
+zero and capped at 5%; ``rpi_catchup`` is a **ratchet**: income is indexed to the
+*running peak* of the RPI reference index, so a fall in the index freezes income rather
+than reducing it, and later rises only bite once the index passes its previous peak.
+:func:`rpi_peak` carries that state across anniversaries. Resetting it each year turns
+the catch-up into a plain zero floor and overstates indexed income after a
+deflation-recovery path.
+
+Under the deterministic 3% RPI assumption **[std]** the index is monotone, so the
+ratchet never binds and ``rpi_catchup`` degenerates to fixed 3% — model points 6 and 2
+agree by construction. That is not an accident to be tidied away but the honest
+consequence of a deterministic inflation path: the zero floor, the ratchet and the LPI
+cap are all **inflation options**, and a deterministic path values them at intrinsic
+only. A market-consistent value needs stochastic inflation.
+
+Escalation applies on the **anniversary**, not on payment dates: the year-2 rate does
+not reach the ``t = 11`` arrears instalment, which accrued in year 1.
+
+.. rubric:: Value protection, and where the balance is measured
+
+``VP(t) = d(t) x max(0, v P - G(t))``, the death benefit measured against instalments
+**already paid**. Two timing rules matter and both are the notes' pitfalls:
+
+- on **arrears** timing the balance is ``G(t)``, the balance at the *start* of the death
+  month, because the instalment due at the end of it is never paid;
+- on **advance** timing an instalment paid at the *start* of the death month **has**
+  been paid, so in an advance payment month the balance is ``G(t + 1)`` — netting it, or
+  the lump sum is overstated by one instalment.
+
+On the ``first_death`` basis the death that triggers it is the annuitant's and the
+balance nets the annuitant's schedule alone. On ``last_survivor`` it is the last death,
+and the balance nets both streams — which, on a probability-weighted run, makes the
+balance an *expected* cumulative payment rather than a path-specific one. That
+approximation is stated here rather than hidden: it is exact in a scenario run, which is
+the basis the shipped ``last_survivor`` model point uses.
+
+The contractual bound ``v + delta <= 1`` on the first-death basis is asserted by
+:func:`check_vp_bound`; the worked configuration sits exactly on it.
+
+.. rubric:: There is no policyholder behaviour to model
+
+No lapse decrement, no dynamic behaviour formulas, no surrender value at any time, no
+alteration of options and no premium flexibility. That is a cited product feature and
+the reason the liability is matching-adjustment eligible, and it is why this model has no
+``lapse_rate`` of any kind. Behaviour enters only at outset, outside the projection, as
+basis-selection effects: voluntary annuitants self-select for longevity, which is the
+direction of the ``annuitant_adj`` factor below 1, and the enhanced-annuity market
+leaves standard-terms lives healthier on average, which is carried through
+:func:`rating_factor` rather than through any dynamic.
+
+.. rubric:: Sign convention
+
+The notes define ``CF(t)`` as total gross liability **outgo**, which is
+:func:`liability_cf`. :func:`net_cf` is its negative, the library-wide income-positive
+convention, so a ``result_cf()["net_cf"]`` column can be summed or compared across every
+model in the library. Both are published as columns rather than one being made to stand
+for the other. There is no premium income in the projection at all: the purchase price
+is a pricing input paid at outset, before the first projected month, not a projected
+cash flow.
+
+--- product docs product-spec.md ---
+# Product Specification
+
+**Status:** Draft, 2026-08-03 (all cited sources accessed 2026-08-03).
+
+**Scope note.** This is a *standardized composite specification* assembled for reference
+liability cash-flow modeling. It does not describe any single insurer's product. Facts
+carrying a source tag — [S#] (primary product documents) and [R#] (regulatory/actuarial
+references), both numbered per `_research/pension-annuity.md` and resolved in
+`sources.md` (same directory) — were extracted from the cited document. [REG-R#] tags
+resolve against the cross-product reference library
+`references/regulatory-and-actuarial-references.md` (its own R-numbering, distinct
+from the product research file's; research provenance in
+`_research/regulatory-actuarial.md`). Values marked **[std]** are standardizations
+introduced for the reference implementation; each [std] table row carries a footnote
+giving the rationale and the observed range across insurers. Facts the research file
+could not verify are flagged [unverified]. The implementation anchor for mechanics is
+one carrier's pension annuity — the "anchor carrier" of the footnotes below (Key
+Features Document [S1]; Terms and Conditions [S2]).
+
+---
+
+## Product overview and market role
+
+A pension annuity (individual immediate lifetime annuity) converts defined-contribution
+pension savings into a guaranteed income payable for the annuitant's life: the insurer
+pays a regular income for life in return for a one-off single premium of pension funds
+[S1] [S2 §1.1] [S5 §3] [S6] [S9]. The statutory chassis is the "lifetime annuity" of
+Finance Act 2004 Schedule 28 paragraph 3 — payable by an insurance company the member
+had an opportunity to select, until death or the later of death and the end of a term
+certain [R7]. Since 6 April 2015 the Taxation of Pensions Act 2014 permits decreasing
+annuities and guarantee periods longer than ten years [R6] [R7]; the 30-year guarantee
+periods in current products rely on this relaxation [S1] [S4] [S6] [S9]. The contract is
+long-term insurance business Class I (life and annuity) under the RAO 2001 Sch 1
+Part II [R8], and pension business under s.58 Finance Act 2012 (stated expressly in
+one carrier's conditions) [S5 §14.11].
+
+Annuities in payment are non-participating guaranteed business: one carrier states the
+policy does not share in profits [S7 §7.9], and the other three carriers' contracts
+contain no participation mechanics [S2] [S5] [S9] (that this holds market-wide is
+[unverified]). There is no surrender value at any time [S1 p4] [S2 §12] [S5 cl.14.7]
+[S7 §7.5] [S9 §3.9] — the feature that makes UK annuity books the canonical
+matching-adjustment portfolios under Solvency UK [R1]. Enhanced (medically
+underwritten) terms are standard market practice: one carrier underwrites individually
+as standard [S4], and the other three all offer enhanced rates for health and lifestyle
+factors [S1 p5] [S6] [S9]. Bulk purchase annuities (DB buy-ins/buy-outs) are the
+institutional variation of the same liability mechanics [unverified — no BPA document
+retrieved; see Variations].
+
+This composite is built on the anchor carrier's pension annuity chassis [S1] [S2]. The
+research comparison of four insurers ([S1] [S2]; [S4] [S5]; [S6] [S7]; [S9]) found that
+the others differ mainly in parameter bounds and edge mechanics rather than structure,
+so one cash-flow engine covers all four with configuration; the chassis choice is **[std]**.
+
+---
+
+## Representative specification
+
+### Product identity and issue rules
+
+| Parameter | Representative value | Basis |
+|---|---|---|
+| Design type | Single-premium immediate lifetime annuity, individual, non-participating | [S1] [S2 §1.1] [S7 §7.9] |
+| Statutory definition | "Lifetime annuity", Finance Act 2004 Sch 28 para 3 | [R7] |
+| Legal wrapper | Open Market Option purchase, or Immediate Vesting Personal Pension where the insurer pays the tax-free cash | [S2 §§1.5–1.6] |
+| Business classification | Long-term insurance Class I; pension business (s.58 FA 2012, non-BLAGAB) | [R8] [S5 §14.11] [REG-R17] |
+| Premium | One single premium; no additions after the start date (a further purchase is a new policy) | [S2 §1.1] [S7 §7.3] |
+| Minimum purchase price | £10,000 after tax-free cash and adviser charges | [S1 p4]; composite **[std]** (1) |
+| Minimum age at purchase | 55 | [S1 p5] (2) |
+| Maximum age at purchase | 90 | [S9]; adoption as composite **[std]** (3) |
+| Guarantee-period age limit | Annuitant no older than 100 at the end of the guarantee period | [S1 p10] [S2 §§6.5–6.6] |
+| Currency / destination | GBP, paid to a UK bank account | [S2 §1.3] |
+| Cooling-off | 30 days from confirmation the annuity has started; options cannot be changed afterwards | [S1 p7] [S2 §13] |
+| Surrender value | None, ever | [S1 p4] [S2 §12] [S5 cl.14.7] [S7 §7.5] [S9 §3.9] |
+| Anchor calibration point | £100,000 purchase at age 65 buying £6,657 p.a. with 50% value protection (KFD illustration, January 2026; frequency/timing/escalation basis not recorded) | [S1 p11] |
+
+Footnotes to [std] rows:
+
+1. Observed minimum purchase: £10,000 after tax-free cash at three of the four carriers
+   [S1 p4] [S6] [S9]; the fourth instead requires at least £2,000 to remain to buy the
+   annuity after any lump sums, with no £10k floor stated [S4]. The £10,000 floor is
+   the modal rule.
+2. Not [std], but note: one carrier states 55 rising to 57 from 6 April 2028 (or 50
+   where allowed by law) [S4]; another allows any age for beneficiary annuities [S6].
+3. Only one of the four carriers states a maximum issue age (55–90) [S9]; the other
+   three state none in the retrieved documents [S1] [S4] [S6], with the anchor carrier
+   constraining only the guarantee-period end (age ≤ 100) [S1 p10]. The composite
+   adopts 90 so the model has a bounded issue-age domain.
+
+### Income payment options
+
+| Parameter | Representative value | Basis |
+|---|---|---|
+| Payment frequencies | Monthly, quarterly, half-yearly, yearly | [S1 p8] [S2 §2.2] |
+| Payment timing | In advance or in arrears; arrears income is higher than advance | [S1 p8] [S2 §2.3] |
+| Proportionate final payment | Arrears policies optionally "with proportion": pro-rata stub from last instalment to date of death; choosing it lowers starting income | [S1 p8] [S2 §4] |
+| Escalation menu | nil (level) / fixed ≤ 10% compound / RPI (0-floor with catch-up) / LPI (RPI capped at 5%) | [S1 p8] [S2 §3.2]; menu selection **[std]** (4) |
+| Fixed escalation bound | Any rate up to and including 10% p.a., compounded | [S1 p8] [S2 §3.2] |
+| RPI measurement window | 12 months ending six months before the policy anniversary, applied on the anniversary | [S2 defs "Retail Prices Index"] |
+| RPI floor and catch-up | If RPI falls, income is frozen; increases resume only once RPI exceeds its previous peak | [S2 defs] |
+| LPI measurement | RPI capped at 5%, using the September RPI figure; floor 0% | cap/window [S2 §3.2, defs "LPI"]; 0-floor [S5 §7.1.4] [S9 §4.3]; harmonization **[std]** (5) |
+| First increase | First policy anniversary | [S2 §3.3] |
+| Snapshot escalation for the worked configuration | Fixed 3% p.a. | **[std]** (6) |
+| Deterministic RPI assumption | 3.0% p.a. | **[std]** (7) |
+
+4. The four-option menu drops the anchor carrier's RPI-capped-3% variant [S2 §3.2],
+   another's pure RPI (income can decrease) and LPI-max-2.5% variants [S4]
+   [S5 §§7.1.2, 7.1.5] and a third's LPI 2.5 [S6] [S7 defs]. All are parameterizations
+   of the same indexation engine (cap/floor/catch-up parameters); the retained four
+   span the mechanics.
+5. Observed LPI definitions, one per carrier: RPI capped 5% using the September RPI
+   figure [S2 defs "LPI"]; LPI max 5% over 1 October–30 September of the prior year,
+   collar 0% [S5 §7.1.4]; RPI for the year ending September [S6] [S7 defs]; declared
+   RPI for 1 October–30 September, floor 0 [S9 §4.3]. The composite takes cap 5%,
+   floor 0%, September reference year, and no catch-up ratchet (catch-up is recorded
+   only for the uncapped RPI option [S2 defs] [S9]).
+6. Pure snapshot choice within the contractual range (the anchor carrier's ≤ 10%
+   [S1 p8] [S2 §3.2]; 0.1%–10% at another carrier [S6]; a third's cap unstated
+   [S4] [S5]). 3% keeps the worked example's escalation visible without dominating it.
+7. Modeling assumption for projecting RPI-linked options; no source publishes an
+   inflation basis. The RPI floor and LPI collar are inflation options whose value a
+   deterministic path cannot capture (see technical notes).
+
+### Death benefits — dependant's (joint-life) income
+
+| Parameter | Representative value | Basis |
+|---|---|---|
+| Dependant's income percentage | Any percentage up to 100% of the annuitant's income; representative snapshot 50% | [S1 p9] [S2 §5.1]; snapshot **[std]** (8) |
+| Dependant basis | Named dependant (named spouse / named financial dependant); "any spouse" variant out of representative scope | [S2 §§5.2–5.7]; scope **[std]** (9) |
+| Overlap | With overlap (dependant's income and guarantee payments run together) or without (dependant's income starts at guarantee end); representative default: without overlap | [S1 p9] [S2 §§5.9–5.11]; default **[std]** (10) |
+| Dependant amount base | Percentage of the higher of the income at death and the income at the end of the guarantee period; escalates on the same basis as the annuitant's income | [S2 §§5.12–5.13] |
+| Dependant underwriting | The second life's health is underwritten and can attract an enhancement | [S6] [S9] |
+
+8. All four insurers allow up to 100% [S1 p9] [S2 §5.1] [S4] [S6] [S7 §3.5.2];
+   percentages are free-form at two of them [S1 p9] [S4]; a third quotes 50% as
+   a typical example [S6]. Market-standard quoted levels of 50%/67%/100% are
+   [unverified]. 50% matches that example [S6] and the anchor's VP% so the
+   VP-plus-dependant constraint binds exactly at 100%.
+9. Observed bases, one per carrier: named spouse / any spouse (married at least the
+   last six months and not 10+ years younger) / named financial dependant
+   [S2 §§5.2–5.7]; named individual (survives divorce) or spouse-at-death, with an
+   actuarial reduction where the survivor is more than 10 years younger [S7 §§3.5.1,
+   3.5.5]; named, absolute or conditional on FA 2004 Sch 28 para 15 dependence
+   [S9 §4.6]; named dependant aged 40+ [S4] [S5 §6.1]. A named dependant with
+   attributes fixed at outset is the only basis a single-policy model point can carry
+   without marriage-state modeling.
+10. Both forms are offered by all four insurers [S1 p9] [S2 §§5.9–5.11] [S4]
+    [S5 §6.2.2] [S6]. "Without overlap" is the default here because it exercises the
+    guarantee/dependant interaction; the overlap flag is a model-point attribute.
+
+### Death benefits — guarantee period and value protection
+
+| Parameter | Representative value | Basis |
+|---|---|---|
+| Guarantee period range | 1–30 years from the start date; representative default 10 years | [S1 p10] [S2 §§6.5–6.6]; default **[std]** (11) |
+| Guarantee form | Remaining instalments continue to beneficiaries/estate at the level as if the annuitant were alive (escalation continues); insurer discretion over recipients | [S2 §6.3] [S7 §4.2]; commutation out of scope **[std]** (12) |
+| Value protection (VP) | Lump sum on death = max(0, VP% × purchase price − gross instalments already paid); any VP% up to 100%; representative snapshot 50% | [S1 p11] [S2 §7]; snapshot **[std]** (13) |
+| VP trigger basis | On the annuitant's death or on the last survivor's death, chosen at outset; first-death basis costs more | [S1 p11] [S2 §7.3] [S5 §8.4] [S7 §4.3] |
+| VP + dependant constraint | VP% + dependant's income % ≤ 100% where VP is paid on the annuitant's death (not on last-survivor basis) | [S2 §7.3] [S4] |
+| Guarantee vs VP | Mutually exclusive: a policy has a guarantee period XOR value protection | [S2 §§6.7, 7.6] [S4]; representative rule **[std]** (14) |
+| No death benefit selected | Payments stop on death; nothing else is payable | [S1 p6] [S4] [S6] [S9] |
+| VP exclusions | Not available on GMP or Section 9(2B) rights; may be limited for the most severe medical conditions | [S2 §7.7] [S4] |
+
+11. Observed ranges, one per carrier: 1–30 years with the age-100 limit [S1 p10]
+    [S2 §§6.5–6.6]; 1–30 years [S4]; one month to 30 years [S6]; one year as
+    standard, extendable to 30 (capped at 10 where the annuity originates from a DB
+    scheme) [S9]. 10 years is a round mid-range default; the model takes the period
+    as an input in whole months.
+12. One carrier offers a "lump sum basis" guarantee paying the balance of instalments
+    [S5 §4.3.2] and another a commuted lump sum (death before 75) discounted at a set
+    rate, currently 0.75% compounded [S9 §4.5]; the remaining two pay only
+    continuing instalments [S2 §6] [S7 §4.2]. The composite pays continuing
+    instalments only.
+13. VP% is free-form up to 100% at two of the carriers [S1 p11] [S9]; a third protects
+    a percentage of the fund after PCLS and any taxable lump sum [S5 §8.3]; the fourth
+    nets off annuitant instalments, guarantee payments due (excluding future RPI/LPI
+    increases) and second-annuitant instalments [S7 §4.3]. 50% matches the anchor
+    illustration [S1 p11]. The representative formula nets *gross instalments paid*
+    (the anchor carrier's form [S1 p11] [S2 §7]).
+14. Two of the four carriers: either a guarantee period or value protection, not both
+    [S2 §§6.7, 7.6] [S4]. A third's provisions net guarantee payments off the VP lump
+    sum, implying the two can coexist [S7 §4.3]; the fourth's extended VP replaces the
+    standard one-year guarantee [S9]. The XOR rule is the modal design and keeps the
+    death benefit state machine simple; the netting variant [S7 §4.3] is documented
+    under Variations.
+
+### Underwriting, charges, tax
+
+| Parameter | Representative value | Basis |
+|---|---|---|
+| Enhanced/impaired terms | Health and lifestyle rating (smoking, blood pressure, serious conditions; questionnaire, no medical exam); modeled as a mortality rating overlay (qx multiplier or rated age), not a structural variant | existence [S1 p5] [S4] [S6] [S9]; overlay representation **[std]** (15) |
+| Mis-statement remedy | Income may be reduced (not below the standard rate) and overpayments reclaimed if medical/lifestyle information is not confirmed | [S1 p4]; interest at BoE base +1% under one carrier's provisions [S7 §3.4] — context, not modeled |
+| Explicit charges | None; set-up and administration are priced into the annuity rate | [S1 p6] [S4] [S6] [S9] |
+| Adviser charges | Deductible from the premium, shown on the quote; commission priced into rates | [S1 p12] [S4] [S6] [S9] |
+| Income tax | Taxed as earned income under PAYE | [S1 p5] [S2 §8] |
+| Tax-free cash (context) | PCLS up to 25% of the pot before purchase, capped by the Lump Sum Allowance £268,275; taken before the annuity starts | [S1 p6] [S4] [S6] |
+| Death benefit tax | Death before 75: dependant's income normally income-tax-free, lump sums tax-free within the LSDBA £1,073,100; at/after 75: recipient's marginal rate | [S1 p11] [S2 §8] [S4] [S6] |
+| IHT (announced) | From 6 April 2027 remaining guarantee-period income and VP lump sums are intended to fall within the estate (not where a dependant's income was chosen, per one carrier's summary); announced-but-not-enacted | [S1 p11] [S4] |
+| FSCS | 100% of a valid claim, no upper limit | [S1 p15] [S4] [S6] [S9] |
+
+15. All four insurers price on health and lifestyle [S1 p5] [S4] [S6] [S9]; one is
+    individually underwritten as standard [S4]. Enhanced terms change the mortality
+    basis, not the contract mechanics, so the reference model represents enhancement
+    as a rating overlay (multiplier θ on qx, or a rated-age offset — see technical
+    notes); the overlay form itself is a modeling standardization (insurers' rating
+    factor structures are not public; the anchor carrier's underwriting guide was
+    located but not extracted).
+
+---
+
+## Contractual mechanics
+
+### Premium and establishment
+
+One single premium P is paid from pension funds (after any PCLS and adviser charges);
+no money can be added after the start date [S2 §1.1] [S7 §7.3]. Funds arrive via the
+Open Market Option (the ceding scheme pays tax-free cash) or an Immediate Vesting
+Personal Pension (the insurer pays it) [S2 §§1.5–1.6]. Within the 30-day cancellation
+window the contract can be unwound (income received must be repaid; a paid PCLS cannot
+be reversed) [S1 p7] [S2 §13] [S4]; after it, options are fixed for life [S1 p4] [S4].
+
+### Income payments
+
+Let A(y) be the annualized income in policy year y and m ∈ {12, 4, 2, 1} the payment
+frequency [S1 p8] [S2 §2.2]. Each instalment is
+
+    inst = A(y) / m
+
+paid in advance (first payment on/just after the start date) or in arrears (first
+payment at the end of the first payment period) [S1 p8] [S2 §2.3]. Arrears policies
+"with proportion" pay a final pro-rata stub from the last instalment date to the date
+of death; "without proportion" pays nothing for that stub [S1 p8] [S2 §4]. Payments due
+on non-working days are made at least one working day early [S2 §2.4] (ignored in the
+model **[std]**).
+
+### Escalation
+
+Applied on each policy anniversary, first on the first anniversary [S2 §3.3]:
+
+- **Level:** A(y+1) = A(y) [S1 p8].
+- **Fixed:** A(y+1) = A(y) × (1 + g), g ≤ 10% [S1 p8] [S2 §3.2].
+- **RPI with 0-floor and catch-up** [S2 defs]: let I(k) be the RPI reference level for
+  anniversary k (the index measured over the 12 months ending six months before the
+  anniversary [S2 defs]) and peak(k) = max(I(0), ..., I(k)). Then
+
+      A(y+1) = A(y) × max(1, I(y) / peak(y−1))
+
+  — income never falls; after a fall in RPI it stays frozen and increases resume only
+  once the index exceeds its previous historical peak [S2 defs]. (A second carrier
+  operates the same held-level-with-catch-up rule on its uncapped RPI option [S9].)
+- **LPI (RPI capped 5%)** [S2 §3.2]:
+
+      A(y+1) = A(y) × (1 + min(5%, max(0%, rpi_Sep(y))))
+
+  where rpi_Sep(y) is the September-year RPI change [S2 defs "LPI"]; the 0% floor is
+  explicit at two other carriers [S5 §7.1.4] [S9 §4.3] and harmonized here **[std]**
+  (spec footnote 5). No catch-up ratchet applies to LPI **[std]**.
+
+If any escalation option is chosen, the starting income is lower than the level-income
+equivalent for the same premium [S1 p8] [S4] [S6].
+
+### Dependant's income (joint life)
+
+If chosen, on the annuitant's death a named dependant receives δ × the annuitant's
+income for the dependant's remaining life, δ ≤ 100% [S1 p9] [S2 §5.1], escalating on
+the same basis [S2 §§5.12–5.13]. Where a guarantee period is also in force, the
+dependant's income starts at the annuitant's death ("with overlap": both streams run
+during the remaining guarantee; lower starting income) or at the end of the guarantee
+period ("without overlap") [S1 p9] [S2 §§5.9–5.11]. The percentage applies to the
+higher of the income at death and the income at the end of the guarantee period
+[S2 §5.12] — under non-decreasing escalation this equals the income "as if alive" at
+the start date of the dependant's stream (see technical notes). If the dependant dies
+first, the annuitant's income is unchanged and no dependant benefit is ever paid
+[S2 §5].
+
+### Guarantee period (guaranteed minimum payment period)
+
+Income continues for a chosen term of 1–30 years from the start date even if the
+annuitant dies within it, with the annuitant no older than 100 at the period end
+[S1 p10] [S2 §§6.5–6.6]. Remaining instalments go to nominated beneficiaries or the
+estate at the insurer's ultimate discretion [S2 §6.3] [S5 §4.3.3] [S7 §4.1], and
+continue "at the same level as if the annuitant was still alive" — escalation
+continues [S7 §4.2]. The guarantee is an annuity-certain floor independent of
+survival; it is mutually exclusive with value protection [S2 §§6.7, 7.6] [S4].
+
+### Value protection
+
+A lump sum payable on death (annuitant's death or last survivor's death, chosen at
+outset [S1 p11] [S2 §7.3] [S5 §8.4]):
+
+    VP lump sum = max(0, v × P − G(death))
+
+where v is the protected percentage (≤ 100%), P the purchase price, and G(death) the
+gross instalments already paid at death [S1 p11] [S2 §7]. On the first-death basis
+combined with a dependant's income, v + δ ≤ 100% [S2 §7.3] [S4]. VP is not available on
+GMP or Section 9(2B) rights [S2 §7.7].
+
+### No surrender, assignment, alteration
+
+The annuity has no cash-in value and cannot be sold, transferred or commuted [S1 p4]
+[S2 §12] [S5 cl.14.7] [S7 §7.5] [S9 §3.9]. The only exceptions are statutory: pension
+sharing on divorce/dissolution (Welfare Reform and Pensions Act 1999) and Proceeds of
+Crime Act 2002 orders [S2 §12.1]; analogous carve-outs exist at the other insurers
+[S5 §14.4] [S7 §3.5.6] [S9 §3.9]. There are no paid-up or alteration terms — the
+contract is fully paid [S2] [S5] [S7] [S9]. The absence of policyholder options is
+precisely matching-adjustment eligibility condition 2.2(4) [R1].
+
+### Contracted-out benefits (GMP / Section 9(2B)) — described, out of model scope
+
+Where the purchase money includes contracted-out rights, statutory minima attach:
+survivor minima (50% of GMP to a widow; 50% of post-88 GMP to a widower/civil partner)
+[S7 §3.5.4] [S5 §§6.3–6.5] [S9], escalation minima (post-88 GMP at RPI capped 3% from
+April/May dates) [S2 §3.3] [S5 §7.2], restriction of benefits to a spouse/civil partner,
+and no value protection [S2 §§5.6, 7.7]. The reference model excludes GMP/S9(2B)/COSR
+tranches **[std]** (see technical notes).
+
+---
+
+## Riders and options
+
+A pension annuity has no riders in the US sense; the death-benefit and indexation
+options above are elected at outset, priced into the annuity rate [S1 p6], and
+immutable after the cancellation period [S1 p4] [S4] [S6] [S9].
+
+**In scope (the representative option set):** payment frequency and timing (with the
+proportionate final payment option) [S1 p8] [S2 §§2, 4]; the four-option escalation
+menu (spec footnote 4); dependant's income δ ≤ 100% with/without overlap [S1 p9]
+[S2 §5]; guarantee period 1–30 years XOR value protection with v + δ ≤ 100% on the
+first-death basis [S2 §§6–7] [S4]; enhanced underwriting as a rating overlay [S1 p5]
+[S4] [S6] [S9].
+
+**Out of scope (listed for completeness):**
+
+- Taxable lump sum at outset alongside PCLS, with ≥ £2,000 retained (one carrier;
+  triggers the MPAA) [S4] [S5 §10].
+- Lump-sum commutation of the remaining guarantee on death (one carrier: balance of
+  instalments [S5 §4.3.2]; another: discounted at a set rate, currently 0.75%
+  compounded, death before 75 [S9 §4.5]).
+- One carrier's automatic 90-day value protection and extended-VP-replaces-guarantee
+  mechanics [S9].
+- "Any spouse" and spouse-at-death dependant bases with marriage-condition tests
+  [S2 §§5.2–5.7] [S7 §3.5.1].
+- GMP / Section 9(2B) / COSR benefit tranches and scheme maximum-benefit mechanics
+  [S2 §§3.3, 9] [S5 §§4, 6.3–6.5, 7.2] [S9 §4.4].
+- Scheme Pension and Immediate Vesting Pension wrappers as separate forms [S5 §1.2] [S6].
+- Beneficiary's/dependant's annuities bought with inherited funds (any age, no death
+  benefit options) [S6] [S7].
+- Fixed-term annuities (income for a set term plus a guaranteed maturity amount) — a
+  distinct product not covered by the retrieved documents [unverified].
+- Bulk purchase annuities — institutional variation, see below.
+
+---
+
+## Variations across insurers
+
+| Feature | Carrier A [S1] [S2] | Carrier B [S4] [S5] | Carrier C [S6] [S7] | Carrier D (2019/20) [S9] |
+|---|---|---|---|---|
+| Minimum purchase | £10,000 after TFC | ≥ £2,000 must remain | £10,000 after TFC | £10,000 after TFC |
+| Age at purchase | 55+ (no stated max) | 55+ (57 from 2028) | 55+ (any age, beneficiary annuity) | 55–90 |
+| Fixed escalation | ≤ 10% | fixed % (cap unstated) | 0.1%–10% | fixed rate |
+| RPI options | RPI (0-floor + catch-up), RPI cap 3%, LPI cap 5% | pure RPI (may decrease), RPI 0-floor, LPI 5%, LPI 2.5% | RPI (may decrease), LPI 5, LPI 2.5 | RPI (0-floor + catch-up), RPI capped |
+| Guarantee period | 1–30 yrs; ≤ age 100 at end | 1–30 yrs | 1 month–30 yrs | 1 yr standard; ≤ 30 (10 if DB-sourced) |
+| Guarantee vs VP | either, not both | either, not both | combinable (VP nets off guarantee payments) | extended VP replaces standard guarantee |
+| Guarantee commutation on death | no | yes (balance of instalments) | no | yes (discounted at 0.75%) |
+| Distinctive | proportionate payment option; IVPP wrapper | taxable lump sum at outset; individually underwritten as standard | modular benefit-elements architecture; £1m enhanced premium cap | 90-day automatic VP; £40 rewrite charge; overseas payment charge £2.74 |
+
+Carrier A–D are stable labels for the four surveyed carriers, keyed by the source tags
+in the header row and used only in this section; Carrier A is the "anchor carrier"
+of the sections above [S1] [S2].
+
+Why the representative choices were made:
+
+1. **Chassis.** Carrier A's product is the cleanest structural representative; the
+   others differ in parameter bounds and edge mechanics, so one engine parameterized
+   per the tables above covers all four (research conclusion; adoption **[std]**).
+2. **Escalation menu.** All observed indexation options are cap/floor/catch-up
+   parameterizations of one indexation rule; the composite keeps nil / fixed / RPI
+   (floor + catch-up) / LPI-5 and treats the rest as parameter settings (spec
+   footnotes 4–5).
+3. **Guarantee XOR VP.** The modal rule (Carriers A and B) [S2 §§6.7, 7.6] [S4].
+   Carrier C's combinable design instead nets annuitant instalments, guarantee payments
+   due (excluding future RPI/LPI increases) and second-annuitant instalments off the
+   VP lump sum [S7 §4.3] — implementable in the same engine by extending the G(t)
+   accumulator; documented, not defaulted.
+4. **Guarantee as instalments.** Commutation variants (Carrier B's lump-sum basis,
+   Carrier D's discounted commutation) change the timing but not the undiscounted
+   amount of the guarantee obligation and are excluded (spec footnote 12).
+5. **Enhanced underwriting.** A rating overlay at every insurer, never a structural
+   variant [S1 p5] [S4] [S6] [S9]; Carrier C's £1,000,000 aggregate enhanced-premium
+   re-rating right [S7 §6] is an underwriting control, not a cash-flow mechanic.
+6. **Carrier D vintage caveat.** The Carrier D evidence is the 10/2019 KFD + 02/2020
+   terms retrieved via a third-party mirror [S9]; the current editions (S10, S11) sit
+   behind a host that returns HTTP 403 to automated fetches and are kept as known
+   references only. Structural features are stable but Carrier D's own details (e.g.
+   whether the 90-day standard VP persists) are unconfirmed, and S9's tax content
+   predates the 2024 LSA/LSDBA regime.
+7. **Institutional variation.** Bulk purchase annuities (buy-ins/buy-outs) transfer
+   DB scheme liabilities to insurers; major writers include three of the four carriers
+   surveyed here and other specialist bulk annuity writers [unverified — no BPA
+   document retrieved]. The individual-annuity mechanics here (GMP tranches, LPI
+   escalation, scheme maxima) mirror BPA benefit structures [S2 §9] [S5 §§4–7], so the
+   same engine extends to BPA benefit tranches.
+
+---
+
+## Regulatory context
+
+**PRA / Solvency UK.** Technical provisions are a best estimate plus risk margin, the
+best estimate being the probability-weighted average of future cash flows discounted
+at the risk-free term structure [REG-R1] — exactly what the companion technical notes
+project. Annuity liabilities are the canonical matching-adjustment business: MA
+eligibility requires (inter alia) no future premiums, underwriting risk limited to
+longevity/expense/revision/mortality/recovery-time risk, best estimate not increasing
+by more than 5% under the prescribed mortality stress (the worse of +15% level or
++0.15pp additive), and no policyholder options beyond a bounded surrender option, with
+MA permission required before use [R1]. The 2023–24 Solvency UK reforms (consulted in
+CP19/23 [R2], delivered by PS10/24, effective 30 June 2024) admitted
+highly-predictable-cash-flow assets, expanded liability eligibility, introduced the
+annual MA attestation and the MALIR return [R2] [REG-R5] [REG-R2]; supervisory
+expectations, including the cash-flow matching tests, live in SS7/18 (current version
+October 2025) [REG-R8]. The risk margin uses a 4% cost-of-capital rate with a
+life-business tapering factor λ = 0.9 (floor 0.25) per SI 2023/1346 [REG-R4].
+
+**FCA conduct.** COBS 19.9 (the "annuity information prompt") applies to firms giving
+retail clients a guaranteed pension annuity quote: the firm must generate a
+market-leading quote by searching the whole market, ask health and lifestyle questions
+to test enhanced-annuity eligibility, and present prescribed comparator information
+(cost, annual income, guarantee period, frequency/timing, single vs joint, escalation
+basis) with warnings on guaranteed annuity rates, GMP and section 9(2B) rights
+[R5]. The KFD disclosure-and-cancellation regime and Pension Wise signposting appear
+in every sampled KFD [S1] [S4] [S6] [S9]. Conduct rules shape the point of sale, not the
+in-force cash flows.
+
+**Tax.** Annuity income is taxed as earned income under PAYE [S1 p5] [S2 §8] [S4] [S6]
+[S9]. The product sits in the Finance Act 2004 pensions tax framework (Sch 28
+lifetime-annuity definition [R7]) as amended by the Taxation of Pensions Act 2014
+(pension freedoms: annuitization optional, flexible death benefits, MPAA) [R6]. For
+the insurer, pension annuities are pension business — non-BLAGAB, taxed on trade
+profits rather than I-E [REG-R17] [S5 §14.11] — so policyholder-level fund tax does not
+enter the liability cash flows. Death benefit taxation splits at age 75 (pre-75
+tax-free within the LSDBA £1,073,100; post-75 at the recipient's marginal rate)
+[S1 p11] [S4] [S6], and the announced IHT inclusion of guarantee-balance and VP death
+benefits from 6 April 2027 is not yet enacted [S1 p11] [S4]. Protection of last resort
+is FSCS at 100% with no upper limit [S1 p15] [S4] [S6] [S9].
+
+<!-- BEGIN generated citation links -- regenerate with tools/gen_citation_links.py -->
+[R1]: #uklib-pension_annuity-r1
+[R2]: #uklib-pension_annuity-r2
+[R5]: #uklib-pension_annuity-r5
+[R6]: #uklib-pension_annuity-r6
+[R7]: #uklib-pension_annuity-r7
+[R8]: #uklib-pension_annuity-r8
+[REG-R1]: #uklib-reg-r1
+[REG-R17]: #uklib-reg-r17
+[REG-R2]: #uklib-reg-r2
+[REG-R4]: #uklib-reg-r4
+[REG-R5]: #uklib-reg-r5
+[REG-R8]: #uklib-reg-r8
+[std]: #uklib-std
+[unverified]: #uklib-unverified
+<!-- END generated citation links -->
+
+
+--- product docs model.md ---
+# Implementation Notes
+
+**Status:** Draft, 2026-08-15. Built from
+[`products/pension_annuity/technical-notes.md`](technical-notes.md);
+the product it implements is specified in
+[`product-spec.md`](product-spec.md).
+
+> **This is a mechanics demonstration, not a pricing or reserving result.** The
+> contractual mechanics are sourced — the instalment formula, the four escalation bases
+> and the RPI catch-up ratchet, the dependant's percentage and overlap rule, the
+> guarantee period as an annuity-certain floor, value protection and its exclusivity
+> with the guarantee, the `v + δ ≤ 1` bound, the absence of any surrender value. Every
+> **rate** is a **[std]** standardization: the SAPS S3/S4 and PMA16/PFA16 annuitant
+> tables are restricted to CMI Authorised Users [R10] [R11] [REG-R22] [REG-R27] and the CMI
+> projections model software with them, so the mortality basis here is an ONS-shaped
+> population proxy with a flat adjustment and a deterministic improvement scale. No
+> insurer publishes an annuity rate card, so the starting income is a model point input.
+
+## Run it
+
+```bash
+python products/pension_annuity/run.py         # the worked-example scenario
+python products/pension_annuity/run.py 2       # the same contract, expected basis
+```
+
+Three lines to the same thing:
+
+```python
+import modelx as mx
+model = mx.read_model("products/pension_annuity/PA_UK_S")
+model.Projection[1].result_cf()
+```
+
+## The time index, and the two kinds of index in this model
+
+`t` is the **month from the annuity start date, 0-based**: `t = 0` is the first
+projected month, month `t` runs from time `t` to time `t + 1`, and `proj_len()` is the
+*number* of months projected — the exclusive end of the frame, so `result_cf()` and
+`result_pols()` are indexed by `range(proj_len())` and the last row is `proj_len() - 1`. On
+the worked model point that is 636 rows, `t = 0 … 635`. The contractual **policy year** is
+the 1-based label `policy_year(t) = duration(t) + 1` with `duration(t) = t // 12`, derived
+and never indexed by; `age(t, life)` is `age_at_entry(life) + duration(t)`. This is the
+library-wide convention (`basiclife/BasicTerm_S`, `savings/CashValue_SE`:
+`for t in range(proj_len())`), asserted for every model point in
+`tests/test_model_conventions_uk.py`.
+
+The **state** cells are indexed differently, and deliberately: `lives_if(k, life)`,
+`lives_if_last(k)`, `cum_annuity_pp(k, kind)` and `vp_balance(k)` take a **time point**
+`k`, with `k = 0` at the start date. `l(0) = 1` and `G(0) = 0` are the seeds, month `t` opens
+with the state at `k = t` and closes with the state at `k = t + 1`, and that index does
+not move with the frame: the annuitant who dies in month 16 is alive at time 16 and
+dead at time 17, and the value-protection balance that nets "instalments already paid"
+is `G(16)` on either labelling. Every flow, rate and factor — `annuity_pp`,
+`payment_factor`, `certain_floor`, `lives_death`, `claims`, `pols_if`, `expenses` — is
+indexed by the month it belongs to. `payment_surv_mth(t)` maps between the two: it
+returns the *time point* at which survival is measured for month `t`'s instalment,
+`t + 1` on arrears and `t` on advance.
+
+`rpi_index(a)` and `rpi_peak(a)` sit on a third scale, an **anniversary count** with
+`a = 0` at outset and one step per policy year — `rpi_index(1)` is the reference level
+one *year* in, not one month — and it is likewise unmoved by the frame. The letter is
+`a`, not `k`, precisely so that the two cannot be read as the same index.
+
+The `result_pols()` state columns (`lives_if_1`, `lives_if_2`, `cum_annuity_all`,
+`vp_balance`) are therefore read at `t + 1`: they are the closing values of the month
+whose flows the same row of `result_cf()` carries.
+
+## Mortality is the model
+
+After outset the contract has **no premiums, no surrender value, no account value and no
+policyholder options at all** [S1 p4] [S2 §1.1, §12] [S5 cl.14.7]. The only decrements are
+deaths; the only stochastic drivers are longevity and, on the indexed options, inflation.
+
+That is not an omission — it is the design property that makes the liability eligible for
+the Solvency UK **matching adjustment**, whose conditions effectively require this shape
+[R1]. The model therefore has **no `lapse_rate` of any kind**, and no dynamic behaviour
+formulas. Behaviour enters only at outset, outside the projection, as basis-selection
+effects: voluntary annuitants self-select for longevity since the 2015 pension freedoms
+[R6], which is the *direction* of the `annuitant_adj` factor being below 1, and
+whole-market enhanced quoting [R5] leaves standard-terms lives healthier on average,
+which is carried through `rating_factor()` rather than through any dynamic.
+
+## Shared chassis with `SPIA_US_S`, and where the two part
+
+The U.S. counterpart is [`SPIA_US_S`](../../../uslib/products/immediate_annuity/model.md),
+and the payout chassis is deliberately the same: a life-contingent instalment stream, a
+certain-period **floor** rather than a second stream, a refund-style death benefit
+measured against instalments already paid, and survival measured at the *payment point*
+rather than at the end of the month. Shared names carry shared meanings — `lives_if`,
+`lives_death`, `certain_floor`, `payment_factor`, `payment_surv_mth`, `cum_annuity_pp`,
+`annuity_pp`, `annuity_payments`, `pols_if`, `liability_cf`.
+
+Where they part is the UK-specific machinery:
+
+| | `SPIA_US_S` | `PA_UK_S` |
+|---|---|---|
+| Second life | joint annuitant with a survivor percentage on either of two reduction triggers | **dependant's stream** at δ, gated by an **overlap** rule against the guarantee |
+| Escalation | fixed compound COLA | **four bases**, including LPI capped at 5% and a path-dependent **RPI catch-up ratchet** |
+| Refund | cash refund and installment refund forms | **value protection**, on a first-death or last-survivor basis, XOR the guarantee |
+| Owner options | a certain-portion **commutation** right with surrender charges | **none** — no surrender value at any time |
+
+## Two mortality bases: table and scenario
+
+The notes' worked example is a **scenario** — "the annuitant dies in month 16; the
+dependant survives throughout" — while the rest of the notes projects on an expected
+basis. Both readings ship, as a model point column, which is the same device `SPIA_US_S`
+uses for the same reason:
+
+| `mort_basis` | `lives_if` | Model points |
+|---|---|---|
+| `table` | the generational recursion off the shipped table and improvement scale | 2, 5, 6, 7, 8 |
+| `scenario` **[std]** | the step function `1{k ≤ death_mth(life)}` — alive up to the start of the death month, dead from the end of it — blank meaning the life survives | 1, 3, 4, 9, 10 |
+
+Point 2 is the worked configuration on the `table` basis and is the run to read for a
+realistic cash flow shape; point 1 is the same contract as a scenario and reproduces the
+notes row by row. The switch is a **[std]** modelling device, not a product feature: it
+exists because the verification anchor is a scenario, and retuning assumptions to force a
+probability-weighted run onto it would be dishonest.
+
+## The guarantee is a floor, not a second stream
+
+```
+payment_factor(t) = max(certain_floor(t), payment_factor_life(t))
+```
+
+is the notes' first-listed pitfall written as one line. During the guarantee period the
+full instalment is payable regardless of survival, escalating as if the annuitant were
+alive [S2 §§6.5–6.6] [S7 §4.2]; an additive construction would pay `1 + l_a` and silently
+double the guarantee. `check_payment_factor()` asserts it every month.
+
+The guarantee and value protection **never coexist** in the representative design
+[S2 §§6.7, 7.6] — `check_guarantee_xor()` asserts no model point carries both. An engine
+supporting the combinable variant would have to net guarantee payments off the
+value-protection balance [S7 §4.3], or the death benefit is paid twice.
+
+## The overlap gate
+
+`overlap = False` is the representative default and means the dependant's stream starts
+only at the **end of the guarantee period**, not at the annuitant's death
+[S2 §§5.9–5.11]. Applying δ from the death date silently converts every without-overlap
+policy into the more expensive with-overlap form.
+
+Model points 3 and 4 are the same 10-year-guarantee contract on either side of that
+switch, and the difference is exactly the dependant's stream from month 17 to month 119 —
+about £27,600 of total outgo on the shipped scenario. `overlap_gate(t)` is spelled that
+way, rather than as a rate, so that nothing in the model reads as a decrement that is not
+one.
+
+## Escalation, and the one path-dependent option
+
+| Basis | Rule |
+|---|---|
+| `level` | `A(y) = A(1)` |
+| `fixed` | `A(y) = A(y−1)(1 + g)`, `g ≤ 10%` [S2 §3.2] |
+| `lpi5` | `A(y) = A(y−1)(1 + min(5%, max(0, RPI)))` |
+| `rpi_catchup` | income indexed to the **running peak** of the RPI reference index [S2 defs] |
+
+The catch-up is a **ratchet**: a fall in the index freezes income rather than reducing
+it, and later rises bite only once the index passes its previous peak. `rpi_peak(a)`
+carries that state across anniversaries. Resetting it each year turns the catch-up into a
+plain zero floor and overstates indexed income after a deflation-recovery path.
+
+Under the deterministic 3% RPI assumption **[std]** the index is monotone, so the ratchet
+never binds and `rpi_catchup` degenerates to fixed 3% — model points 6 and 2 agree by
+construction, and `lpi5` at 3% agrees with them too. **That is not an accident to be
+tidied away.** The zero floor, the ratchet and the LPI cap are all **inflation options**,
+and a deterministic path values them at intrinsic only: the floor and ratchet never bind
+and the cap never pays off. A market-consistent value needs stochastic inflation, and the
+tests assert the degeneracy so that the limitation is visible rather than implied.
+
+Escalation applies on the **anniversary**, not on payment dates: the year-2 rate does not
+reach the `t = 11` arrears instalment, which accrued in year 1 [S2 §3.3].
+
+## Value protection, and where the balance is measured
+
+`VP(t) = d(t) × max(0, v·P − G(t))` — the death benefit measured against instalments
+**already paid** [S1 p11] [S2 §7], `G` being the time-point schedule: `G(k)` sums the
+instalments of months `0 … k − 1`, so month `t`'s instalment enters at `G(t+1)` whether it
+falls at the month's start or at its end. Two timing rules matter and both are the notes'
+pitfalls:
+
+- on **arrears** timing the balance is `G(t)`, the opening one, because the instalment due
+  at the end of the death month is never paid;
+- on **advance** timing an instalment paid at the *start* of the death month **has** been
+  paid, so in an advance payment month the balance is `G(t+1)` — netting it, or the lump
+  sum is overstated by one instalment.
+
+### `G(t)` means two things in the notes, so it takes a `kind`
+
+The notes' *state variable* table defines `G(t)` as cumulative gross instalments
+**scheduled**, which is what the worked example's G column prints. The value-protection
+section says it accumulates instalments "while the annuitant is alive" on the first-death
+basis and "the dependant's instalments too" on the last-survivor one. Those are different
+objects whenever the dependant's stream is running, so:
+
+| `cum_annuity_pp(t, kind)` | What it accumulates | Used by |
+|---|---|---|
+| `"ANNUITANT"` | the **deterministic as-if-alive** annuitant schedule — which needs no path simulation precisely because it ignores survival | the `first_death` VP balance |
+| `"ALL"` | the same plus the expected dependant instalments | the notes' printed G column, and the `last_survivor` VP balance |
+
+On a probability-weighted run the `"ALL"` figure is an *expected* cumulative payment
+rather than a path-specific one, so the last-survivor balance is an approximation. That is
+stated rather than hidden: it is exact in a scenario run, which is the basis the shipped
+`last_survivor` model point (10) uses.
+
+The contractual bound `v + δ ≤ 1` on the first-death basis [S2 §7.3] is asserted by
+`check_vp_bound()`; the worked configuration sits **exactly** on it, at 50% + 50%.
+
+## The proportionate final payment
+
+Arrears contracts may elect a proportionate final payment for the accrued part-period
+[S2 §4]; the representative default does not, and nothing is paid for the final partial
+period. With it,
+
+```
+PROP(t) = d_a(t) × (h(t) + 0.5)/(12/m) × inst(next(t))     [std half-month accrual]
+```
+
+On the worked configuration a death in month 16 with quarterly arrears payments at months
+2, 5, … gives `h = 1` — one complete month since the month-14 instalment — and a stub of
+`(1 + 0.5)/3 × 1,390.50 = 695.25`, which is the notes' own figure. Model point 9 is the
+worked configuration with the option elected, and reproduces it.
+
+## Inputs are external files
+
+Only **two** CSVs, because this product has almost nothing to parameterize: no lapse
+table, no charge scale, no bonus rates, no surrender-value schedule. They live **in this
+directory**, beside `run.py` — not inside the model folder:
+
+```
+products/pension_annuity/
+  model_point_table.csv        <- inputs live here
+  mort_table.csv
+  run.py
+  model.md
+  product-spec.md              <- the documents this model implements
+  technical-notes.md
+  sources.md
+  PA_UK_S/                    <- formulas only
+    __init__.py                   (model docstring)
+    _system.json
+    Data/__init__.py              (reads the CSVs, once per model)
+    Projection/__init__.py        (the by-contract projection)
+```
+
+This follows lifelib's `annuallife/TradLife_A`. `Projection` is parameterized by
+`point_id`, so the CSV readers live in an unparameterized **`Data`** Space and each file
+is read once per model rather than once per model point; a test counts the reads.
+
+| Reference | Cells | File |
+|---|---|---|
+| `model_point_file` | `model_point_table()` | `model_point_table.csv` |
+| `mort_table_file` | `mort_table()` | `mort_table.csv` |
+
+| File | Contents | Provenance |
+|---|---|---|
+| `model_point_table.csv` | Ten model points. **Point 1 is the worked configuration as a scenario** (£100,000, M65 with F62 dependant at 50%, quarterly arrears, fixed 3%, VP 50% first-death, no guarantee, `A(1) = £5,400`, annuitant dies month 16); point 2 is the same on the expected basis; 3 and 4 are a 10-year guarantee without and with overlap; 5 is single-life level monthly in advance; 6 and 7 are the RPI-catch-up and LPI bases; 8 is an enhanced life at θ = 1.35; 9 elects the proportionate final payment; 10 puts value protection on the last-survivor basis | anchor **[std]**, technical notes' worked example |
+| `mort_table.csv` | Base annual mortality by sex and age 50–115, capped at 1, with a `provenance` column | **[std]** proxy shaped like the ONS UK national life tables — *population* mortality, **not** an annuitant table. Anchored at `q(M, 65) = 0.0130` with 9.5% p.a. age progression and a 0.65 female factor |
+
+### Which input columns carry a time index
+
+Neither file is keyed by `t`: `model_point_table.csv` is keyed by `point_id` and
+`mort_table.csv` by `(sex, age)`, so no key column moved with the frame. Of the
+time-valued columns:
+
+| File, column | Decision | Why |
+|---|---|---|
+| `model_point_table.csv`, `death_mth_1` | **shifted −1** (17 → 16 on points 1, 3, 4, 9, 10); `death_mth_2` is blank on all ten rows, so nothing moved in it | a point on the frame's time axis: the month in which the scenario life dies. The blank sentinel moved from `0` to `-1` in `death_mth()`, because month 0 is a projectable month on the 0-based frame and can no longer double as "never" |
+| `model_point_table.csv`, `guarantee_months` | unchanged (120) | an elapsed count of months, not a point on the axis; the comparison moved instead, `certain_floor(t) = 1{t < n}` |
+| `model_point_table.csv`, `start_year` | unchanged (2026) | a calendar year, the improvement-scale anchor |
+| `model_point_table.csv`, `annuitant_age`, `dependant_age` | unchanged | entry ages |
+| `mort_table.csv`, `age` | unchanged | an attained age, not a duration |
+
+**Substituting a licensed basis** means replacing `mort_table.csv` with a same-schema
+file — SAPS S3/S4 or the PMA16/PFA16 family — and setting `Projection.annuitant_adj` to 1
+so the population-proxy adjustment stops being applied on top of an annuitant table. No
+formula changes.
+
+## The mortality construction, and its three standardizations
+
+```
+q_base  = ONS-shaped table rate × α          α = 0.80    [std]
+q_imp   = q_base × (1 − f(x))^(c − c₀)       f = 1.25% to age 90, tapering to 0 at 110  [std]
+q_rated = min(θ × q_imp, 1)                  θ = 1.0 standard, 1.35 on the enhanced point  [std]
+q_m     = 1 − (1 − q_rated)^(1/12)
+```
+
+Every one of the three factors is a standardization, and the notes are explicit about how
+weak each is:
+
+- **α = 0.80** is a shape-level placeholder, not calibrated against any published
+  annuitant-versus-population comparison. It is the weakest link in the reference basis.
+- **The improvement scale** stands in for the CMI Mortality Projections Model — CMI_2024
+  [R12], now CMI_2025 [REG-R30] — whose software is restricted. It **materially
+  understates** the age–period–cohort structure of the real model and exists only so the
+  reference implementation is runnable without CMI access. The choice of long-term
+  improvement rate is the single most sensitive judgment in UK annuity valuation, and the
+  CMI model carries no default recommendation for it.
+- **θ** is the simplest overlay that reprices longevity without touching contract
+  mechanics; insurers' real rating structures (postcode, condition-specific factors) are
+  not public.
+
+The liability is a life-contingent stream with **no offsetting decrements**, so the level
+of this rate is the single largest lever on it. Treat all reference-basis results as
+mechanics demonstrations.
+
+## Sign convention
+
+The notes define `CF(t)` as total gross liability **outgo**, which is `liability_cf`;
+`net_cf` is its negative, the library-wide income-positive convention. Both are published
+as `result_cf()` columns rather than one being made to stand for the other — the same
+arrangement `SPIA_US_S`, `DIA_US_S` and `WholeLife_US_S` use. There is no premium income
+in the projection at all: the purchase price is a pricing input paid at outset, before
+the first projected month.
+
+## Naming
+
+Cells follow lifelib and `SPIA_US_S`. The full symbol mapping lives in the `Projection`
+Space docstring. Four cases needed care:
+
+| Notes | Cells | Why |
+|---|---|---|
+| `G(t)` | `cum_annuity_pp(t, kind)` | The notes use one symbol for two accumulations — see above |
+| `l` vs `L` | `lives_if` / `payment_factor_life` | They differ only by case in the notes, as in `SPIA_US_S` |
+| `w(t)` | `overlap_gate` | Not a lapse rate; there is no lapse on this product at all |
+| `IF(t)` | `pols_if` | Not a policy count but the probability *any* payment obligation remains — kept because it is what the rest of the library calls the expense weight |
+
+## Standardizations used
+
+Everything in this list is **[std]**: the whole mortality basis — table, α, improvement
+scale and taper, θ; the limiting age of 115; the flat 3% RPI and expense inflation; the
+starting income; maintenance expense of £30 a year; the half-month accrual in the
+proportionate final payment; the scenario mortality switch; joint-life independence
+(which ignores broken-heart dependence and so modestly overstates the expected dependant
+stream); measuring the value-protection balance at the start of the death month on
+arrears; the age-based
+stopping rule in place of the notes' `IF(t) < 1e-6` alternative; and reading the
+dependant's contractual "percentage of the higher of income at death and at guarantee
+end" as `δ × A(y(t))`, which is exact under a non-decreasing escalation path and would
+need explicit treatment under a decreasing one.
+
+Deliberately excluded, per the notes: exact-day payment mechanics and stub proportioning,
+the 30-day cancellation window, GMP-bearing policies and their different escalation
+dates, and RPI reform risk.
+
+## Tests
+
+`tests/test_pension_annuity_uk.py` asserts every row of the notes' worked example to the
+penny — the instalment schedule, the anniversary step to £1,390.50, the £43,209.50
+value-protection lump sum on the month-16 death, the G column including the dependant's
+instalment from month 17, and the £695.25 proportionate stub — plus the guarantee floor,
+the overlap gate on both settings, the four escalation bases and their degeneracy under a
+deterministic RPI path, the advance-timing VP netting rule, the `v + δ ≤ 1` bound, the
+guarantee/VP exclusivity, and that no lapse machinery exists anywhere in the model. It
+also pins the frame: `result_cf()` is indexed by `range(636)` on the worked point.
+`tests/test_model_conventions_uk.py` asserts the 0-based frame itself — contiguous,
+opening at a `t_first >= 0`, which is 0 for every point of this model, and ending at
+`proj_len() - 1` — for every model point.
+
+```bash
+python -m pytest tests -q
+```
+
+<!-- BEGIN generated citation links -- regenerate with tools/gen_citation_links.py -->
+[R1]: #uklib-pension_annuity-r1
+[R10]: #uklib-pension_annuity-r10
+[R11]: #uklib-pension_annuity-r11
+[R12]: #uklib-pension_annuity-r12
+[R5]: #uklib-pension_annuity-r5
+[R6]: #uklib-pension_annuity-r6
+[REG-R22]: #uklib-reg-r22
+[REG-R27]: #uklib-reg-r27
+[REG-R30]: #uklib-reg-r30
+[std]: #uklib-std
+<!-- END generated citation links -->
+
+
+--- product docs technical-notes.md ---
+# Technical Notes
+
+**Status:** Draft, 2026-08-03 (all cited sources accessed 2026-08-03).
+
+**Scope note.** These notes specify a reference liability cash-flow projection model
+for the standardized composite product defined in `product-spec.md` (same directory).
+This is not any single insurer's product. [S#]/[R#] tags refer to the source list in
+`sources.md`, numbering carried from `_research/pension-annuity.md`; [REG-R#] tags
+refer to the cross-product reference library
+`references/regulatory-and-actuarial-references.md` (its own R-numbering; research
+provenance in `_research/regulatory-actuarial.md`). **[std]** marks
+standardizations introduced for the reference implementation. Parameter values are
+identical to those in `product-spec.md`; the mechanics anchor is one carrier's
+pension annuity [S1] [S2].
+
+---
+
+## Model scope and conventions
+
+- **Purpose.** Project gross best-estimate liability cash flows (annuity instalments
+  to annuitant and dependant, guarantee-period payments, value-protection lump sums,
+  maintenance expenses) for a single pension annuity in payment. Discounting, the
+  matching adjustment and reserves are not computed (see Valuation and reserve
+  pointers).
+- **Mortality is the model.** The contract has no premiums after outset [S2 §1.1], no
+  surrender value [S2 §12] [S5 cl.14.7], no account value and no policyholder options
+  after the cancellation window [S1 p4]. The only decrements are deaths; the only
+  stochastic drivers are longevity and (for indexed options) inflation. This is the
+  design property that makes the liability MA-eligible [R1].
+- **Projection frequency.** Monthly grid, **0-based**: t = 0, 1, ..., proj_len − 1
+  months from the start date **[std]**. Month t runs from time t to time t + 1, so the
+  first projected month is t = 0, the policy year containing month t is the 1-based
+  label y = ⌊t/12⌋ + 1, and proj_len is the *number* of months projected — the
+  exclusive end of the frame. **State variables** (survival l, the cumulative
+  instalment schedule G and the value-protection balance VPbal) are indexed by a **time
+  point** k with k = 0 at the start date, so month t opens with the state at k = t and
+  closes with the state at k = t + 1; that index does not move with the frame. Payment
+  dates fall on the grid per the frequency m; exact-day mechanics (one carrier's
+  first-of-month payments and stub proportioning [S5 §§5.2–5.3], another's working-day
+  adjustment [S2 §2.4]) are not modeled **[std]**.
+- **Timing conventions [std].** Escalation is applied at the start of the month
+  containing the policy anniversary (first at t = 12) [S2 §3.3]. Advance instalments
+  are paid at the start of a payment period and require survival at the start;
+  arrears instalments at the end, requiring survival at the payment date. Deaths are
+  decremented at end of month; a death in month t means the life does not receive an
+  arrears payment due at the end of month t **[std convention]**.
+- **Age basis.** Age last birthday (ALB) **[std]**, chosen to index the [std] ONS
+  life-table proxy by single year of age [R13]; the ONS convention itself is
+  [unverified]. Annual rates convert monthly as q_m = 1 − (1 − q_x)^(1/12) **[std]**.
+- **Limiting age.** ω = 115 **[std]**: the [std] base table is extended beyond its
+  maximum tabulated age by log-linear extrapolation of qx, capped at 1 at ω.
+- **Currency and model points.** GBP throughout [S2 §1.3]. Single-policy model
+  points, projected on an expected (probability-weighted) basis: survival
+  probabilities multiply scheduled per-policy cash flows. No aggregation logic is
+  specified here.
+- **Joint-life independence.** Annuitant and dependant mortality are independent
+  **[std]** (common-shock/"broken-heart" dependence is a documented model risk).
+
+---
+
+## Model point attributes
+
+| Attribute | Type | Example (worked configuration) |
+|---|---|---|
+| `purchase_price` P | currency | 100,000 [S1 p11] |
+| `annuitant_age` x_a | int (ALB) | 65 [S1 p11] |
+| `annuitant_sex` | enum {M, F} | M **[std]** |
+| `rating_multiplier` θ_a | float ≥ 1 (1 = standard; enhanced overlay) | 1.0 **[std]** |
+| `dependant_present` | bool | true |
+| `dependant_age` x_d | int (ALB) | 62 **[std]** |
+| `dependant_sex` | enum {M, F} | F **[std]** |
+| `dependant_pct` δ | float ≤ 1 [S1 p9] | 0.50 **[std]** |
+| `overlap` | bool (with/without overlap [S2 §§5.9–5.11]) | false **[std]** |
+| `annual_income` A(1) | currency p.a. | 5,400 **[std]** (see Worked example) |
+| `frequency` m | enum {12, 4, 2, 1} [S2 §2.2] | 4 |
+| `timing` | enum {advance, arrears} [S2 §2.3] | arrears |
+| `proportion` | bool (arrears only [S2 §4]) | false |
+| `escalation_type` | enum {level, fixed, rpi_catchup, lpi5} (spec menu) | fixed |
+| `escalation_rate` g | float ≤ 0.10 [S2 §3.2] | 0.03 **[std]** |
+| `guarantee_months` n | int, 12–360, 0 if none [S1 p10]; XOR with VP [S2 §§6.7, 7.6] | 0 |
+| `vp_pct` v | float ≤ 1 [S1 p11]; v + δ ≤ 1 on first-death basis [S2 §7.3] | 0.50 **[std]** |
+| `vp_basis` | enum {first_death, last_survivor} [S2 §7.3] | first_death |
+
+The premium P is the amount applied to the annuity after PCLS and adviser charges
+[S1 p4]; PCLS itself is pre-purchase and outside the model. A(1) is a pricing input:
+no insurer publishes a rate card, so A(1) is taken from a quote or calibrated to the
+anchor (£100,000 at 65 buying £6,657 p.a. with 50% VP, January 2026 [S1 p11]; the
+illustration's frequency/timing/escalation basis is not recorded).
+
+---
+
+## State variables
+
+| Variable | Description | Updated |
+|---|---|---|
+| `A(y)` | Annualized income in policy year y (annuitant scale) | anniversaries |
+| `peak` | Running peak of the RPI reference index (catch-up state) | anniversaries (rpi_catchup only) |
+| `G(k)` | Cumulative gross instalments scheduled up to time k; G(0) = 0 | payment dates |
+| `l_a(k)` | Annuitant survival probability to time k; l_a(0) = 1 | monthly |
+| `l_d(k)` | Dependant survival probability to time k; l_d(0) = 1 | monthly |
+| `d_a(t)` | Probability annuitant dies in month t = l_a(t) − l_a(t+1) | monthly |
+| `n_rem(t)` | Remaining guarantee months at the start of month t = max(0, n − t) | monthly |
+| `VPbal(k)` | Value-protection balance = max(0, v × P − G(k)) | payment dates |
+
+Because instalments while the annuitant is alive are deterministic given the
+escalation path, G(k) and VPbal(k) are deterministic schedules in a deterministic
+projection — the expected VP outgo needs no path simulation (see recursions).
+
+---
+
+## Assumption inputs
+
+Three classes are distinguished explicitly.
+
+### (a) Contractual / guaranteed elements (cited)
+
+| Input | Value | Basis |
+|---|---|---|
+| Instalment amount | A(y)/m at each payment date | [S1 p8] [S2 §2.2] |
+| Escalation rule | per `escalation_type`: fixed g ≤ 10%; RPI 0-floor with catch-up (12 months ending six months before the anniversary); LPI = RPI capped 5%, floor 0, September year | [S2 §3.2, §3.3, defs]; LPI floor harmonization **[std]** (spec footnote 5) |
+| Dependant's income | δ × income, same escalation basis; % of the higher of income at death and at guarantee end | [S2 §§5.12–5.13] |
+| Overlap rule | with: dependant stream runs during remaining guarantee; without: starts at guarantee end | [S2 §§5.9–5.11] |
+| Guarantee period | n months of instalments certain, escalation continuing as if alive | [S2 §§6.5–6.6] [S7 §4.2] |
+| Value protection | max(0, v × P − G(death)) on the chosen basis; v + δ ≤ 1 (first-death) | [S1 p11] [S2 §7, §7.3] |
+| Surrender value | none, at any time | [S1 p4] [S2 §12] [S5 cl.14.7] |
+| Charges to policyholder | none (priced into the rate) | [S1 p6] |
+
+### (b) Insurer-discretionary current elements
+
+**None post-purchase.** The contract is non-participating [S7 §7.9] with all options
+fixed at outset [S1 p4]: there are no bonus rates, no reviewable premiums, no market
+value reductions, and no discretionary charges — class (b) is empty for this product.
+The only insurer-discretionary quantity is the annuity rate at purchase (pricing, not
+an in-force element); its snapshot is the January 2026 anchor quote [S1 p11], and
+day-to-day rate setting is not publicly documented [unverified].
+
+### (c) Behavioral / experience assumptions (modeler's view)
+
+| Input | Recommended basis | Basis tags |
+|---|---|---|
+| Base annuitant mortality | Proper bases: SAPS S3/S4 pensioner tables (S4 released February 2024, graduated on 2014–2019 data) [R10] [R11] or the insured-annuitant PMA16/PFA16 family [REG-R27]. Both are restricted to CMI Authorised Users [R11] [REG-R22], so the reference basis is a **[std]** proxy: latest ONS UK national life table qx by age/sex [R13] × annuitant adjustment α = 0.80 | [R10] [R11] [R13] [REG-R22] [REG-R27]; α **[std]** (i) |
+| Mortality improvements | CMI Mortality Projections Model, cited by name/version: CMI_2024 (WP201, June 2025, calibrated to E&W data to 31 Dec 2024) [R12]; current version CMI_2025 (WP211, March 2026) [REG-R30]. Model software restricted; reference fallback is a **[std]** deterministic scale: 1.25% p.a. reduction in qx for ages ≤ 90, tapering linearly to 0% at age 110, applied from the base table's data mid-year | [R12] [REG-R30]; scale **[std]** (ii) |
+| Enhanced/impaired rating | Overlay on qx: q_rated = min(θ_a × q_base, 1), θ_a ≥ 1 (equivalently a rated-age offset); standard life θ = 1.0 | existence [S1 p5] [S4] [S6] [S9]; overlay **[std]** (iii) |
+| Lapse / surrender | None — no surrender value exists | [S1 p4] [S2 §12] [S5 cl.14.7] [R1] |
+| Maintenance expense | £30 per policy per annum, payable monthly while any payment obligation remains, inflating at the RPI assumption | **[std]** (iv) |
+| RPI inflation (for indexed options) | 3.0% p.a. deterministic | **[std]** (v) |
+
+(i) The SAPS table naming convention (e.g. S3PMA/S3PFA) is [unverified — not stated
+on the fetched page] [R10]. ONS national life tables are period tables of population
+mortality, freely downloadable and updated annually (latest release dated 10 December
+2025 per the fetched dataset page) [R13]; population mortality is heavier than
+annuitant experience, hence the α < 1 adjustment. α = 0.80 is a shape-level
+placeholder, not calibrated to any published annuitant-vs-population comparison — a
+production basis must license CMI tables [R11] [REG-R22].
+(ii) CMI_2025 projects improvements converging to a user-chosen long-term rate with
+no default recommendation [REG-R30 detail marked unverified in the reference
+library](#uklib-reg-r30); the [std] flat-then-taper scale exists only so the reference implementation
+is runnable without CMI access, and materially understates the age–period–cohort
+structure of the real model [R12].
+(iii) Insurers' rating structures (postcode, condition-specific factors [S1 p5] [S9])
+are not public; the multiplier form is the simplest overlay that reprices longevity
+without touching contract mechanics.
+(iv) No insurer publishes expense assumptions (charges are priced into the rate
+[S1 p6]); £30 p.a. is a round placeholder for in-payment administration. Acquisition
+cost is out of scope (single-premium, priced-in).
+(v) Deterministic RPI cannot value the RPI floor, the catch-up ratchet, or the LPI
+cap — all inflation options. See Key sensitivities.
+
+---
+
+## Cash flow components and recursions
+
+### Notation (defined once, used throughout)
+
+| Symbol | Meaning |
+|---|---|
+| t | month index from the start date, 0-based: t = 0, 1, ..., proj_len − 1; month t spans time t to t + 1; policy year y(t) = ⌊t/12⌋ + 1 |
+| k | time point from the start date, k = 0 at the start date; the state indices l(k), G(k), VPbal(k) |
+| a | anniversary count, a = 0 at outset, one step per policy year — a different scale from k, and the index of I(a), peak(a) |
+| s(t) | the payment point of month t: t + 1 (arrears, end of the month) or t (advance, start of it) |
+| m | payments per year (12/4/2/1); the j-th instalment (j = 1, 2, ...) falls in month 12j/m − 1 on arrears, paid at the end of it, or month 12(j−1)/m on advance, paid at the start; T is the set of those months |
+| A(y) | annualized income in policy year y; inst(t) = A(y(t))/m for t ∈ T |
+| g | fixed escalation rate (0.03 **[std]**, ≤ 0.10 [S2 §3.2]) |
+| I(a), peak(a) | RPI reference index at anniversary a and its running maximum (catch-up state) [S2 defs] |
+| δ | dependant's percentage (0.50 **[std]**, ≤ 1 [S1 p9]) |
+| n | guarantee period in months (0 or 12–360 [S1 p10]) |
+| v | value-protection percentage (0.50 **[std]**, ≤ 1 [S1 p11]); v + δ ≤ 1 on first-death basis [S2 §7.3] |
+| P | purchase price (100,000 [S1 p11]) |
+| G(k) | cumulative gross instalments scheduled up to time k; month t's instalment enters at G(t+1) |
+| q_a(t), q_d(t) | monthly mortality of annuitant/dependant in month t (rated, improved) |
+| l_a(k), l_d(k) | survival probabilities to time k; d_a(t) = l_a(t) − l_a(t+1) is the death density of month t |
+| w(t) | dependant-stream availability: 1 if overlap or t ≥ n, else 0 [S2 §§5.9–5.11] |
+| c_e, π | maintenance expense p.a. (30 **[std]**) and expense/RPI inflation (0.03 **[std]**) |
+
+Dimensional check: A(y) is currency per annum; inst = A/m is currency per payment;
+G, P, VP lump sums are currency; q, l, δ, v, w are dimensionless. Every cash flow
+below is currency per month.
+
+### Escalation update (start of month 12(y−1), y ≥ 2) [S2 §3.3]
+
+    level:        A(y) = A(y−1)
+    fixed:        A(y) = A(y−1) × (1 + g)
+    lpi5:         A(y) = A(y−1) × (1 + min(0.05, max(0, rpi_Sep(y−1))))      [S2 §3.2, defs; floor [S5 §7.1.4][S9 §4.3]]
+    rpi_catchup:  see pseudocode                                              [S2 defs]
+
+RPI catch-up pseudocode (path-dependent ratchet [S2 defs]; a second carrier operates
+the same rule [S9]):
+
+    # I[a] = RPI reference level for anniversary a
+    # (index for the 12 months ending six months before the anniversary [S2 defs])
+    peak = I[0]                      # reference level at outset
+    for a = 1, 2, ...:               # a-th anniversary
+        if I[a] > peak:
+            A = A * (I[a] / peak)    # increase by the excess over the prior peak
+            peak = I[a]
+        # else: A unchanged (income frozen until the index exceeds its peak)
+
+Equivalently A(y) = A(1) × max(I(0..y−1)) / I(0): income is indexed to the running
+peak of the reference index. Under the deterministic RPI assumption (3.0% **[std]**)
+the index is monotone and the ratchet never binds, so rpi_catchup degenerates to
+fixed-3%; the ratchet has value only under stochastic inflation (see sensitivities).
+
+### Scheduled payment schedule (per policy, before survival weighting)
+
+At each payment month t ∈ T: scheduled annuitant instalment inst(t) = A(y(t))/m;
+scheduled dependant instalment δ × inst(t). Update G(t+1) = G(t) + (instalments
+scheduled in month t). The dependant's amount uses δ × the income "as if alive" A(y(t)):
+this implements the contractual "% of the higher of income at death and income at
+guarantee end" [S2 §5.12] exactly, because under the (non-decreasing **[std]** menu)
+escalation options the as-if-alive income path is monotone, so the higher-of base
+plus same-basis escalation [S2 §5.13] reproduces δ × A(y(t)) at every later date.
+
+### Expected cash flows (month t)
+
+**Annuity outgo** (annuitant stream with its guarantee floor, plus dependant stream),
+for t ∈ T, survival read at the payment point s = s(t) — s = t + 1 on arrears and
+s = t on advance **[std]**:
+
+    E[ANN(t)] = inst(t) × max(1{t < n}, l_a(s))                — certain during guarantee [S2 §6]
+              + inst(t) × δ × (1 − l_a(s)) × l_d(s) × w(t)     — dependant stream [S2 §5]
+
+The first term pays the full instalment regardless of survival while the guarantee
+runs (annuity-certain floor [S2 §§6.5–6.6] [S7 §4.2]) and l_a(s) × inst(t) thereafter.
+The second term pays the dependant when the annuitant is dead and the dependant
+alive, gated by w(t): with overlap both streams run during the remaining guarantee;
+without overlap the dependant stream starts at guarantee end [S2 §§5.9–5.11].
+(Guarantee and VP never coexist in the representative design: n > 0 ⇒ v = 0
+[S2 §§6.7, 7.6].)
+
+**Proportionate final payment** (arrears with proportion only [S2 §4]): for a death
+in month t, the accrued stub to the next scheduled instalment is approximated as
+
+    E[PROP(t)] = d_a(t) × (h(t) + 0.5) / (12/m) × inst(next(t))   **[std half-month accrual]**
+
+where h(t) is the number of complete months from the last payment date to time t, the
+start of the death month, and next(t) is the first payment month at or after t. Without
+proportion (representative default) this term is zero and nothing is paid for the
+final partial period [S2 §4].
+
+**Value protection** (first-death basis; n = 0):
+
+    E[VP(t)] = d_a(t) × VPbal(t),   VPbal(k) = max(0, v × P − G(k))   [S1 p11][S2 §7]
+
+G accumulates gross instalments scheduled while the annuitant is alive; measuring
+the balance at time t — the *start* of the death month, before the instalment due at
+its end — implements "instalments already paid" for a mid-month death
+**[std discretization]**. On the last-survivor basis, replace d_a(t) with the density
+of the last death, d_last(t) = d(l_a + l_d − l_a l_d)(t), and let G accumulate the
+dependant's instalments too [S2 §7.3] [S5 §8.4]. (One carrier's variant additionally
+nets guarantee payments due, excluding future RPI/LPI increases [S7 §4.3] —
+implementable by extending G with guarantee outflows.)
+
+**Maintenance expense**:
+
+    E[EXP(t)] = (c_e / 12) × (1 + π)^(y−1) × IF(t)                       **[std]**
+    IF(t) = min(1, max(1{t < n}, l_a(t+1)) + 1{δ>0} × (1 − l_a(t+1)) × l_d(t+1))
+
+IF(t) is the probability any payment obligation remains (guarantee certain, annuitant
+alive, or dependant stream in payment) **[std]**.
+
+**Total gross liability cash flow**: CF(t) = E[ANN(t)] + E[PROP(t)] + E[VP(t)] +
+E[EXP(t)]. There is no premium income (the single premium is paid at outset, before
+the first projected month, and is a pricing input, not projected [S2 §1.1]) and no
+surrender outgo [S2 §12].
+
+### Mortality construction
+
+    q_base(x, s)   = ONS qx by age/sex [R13] × α,  α = 0.80              **[std]** (proxy for SAPS S4 [R10][R11] / PMA16-PFA16 [REG-R27])
+    q_imp(x, c)    = q_base(x) × (1 − f(x))^(c − c_0)                    **[std]** improvement fallback (f = 1.25% p.a. ages ≤ 90, linear taper to 0 at 110; c_0 = base-table data mid-year; production: CMI_2025 with a chosen long-term rate [R12][REG-R30])
+    q_rated(x, c)  = min(θ × q_imp(x, c), 1)                             **[std]** enhancement overlay
+    q_m            = 1 − (1 − q_rated)^(1/12)                            **[std]**
+    l(k)           = l(k−1) × (1 − q_m(k−1)),  l(0) = 1, separately for annuitant (θ_a) and dependant (θ_d)
+
+(q_m(t) is the rate of month t, which carries survival from time t to time t + 1.)
+
+### Monthly processing order
+
+1. If t starts a policy year (t = 12(y−1), y ≥ 2): apply the escalation update
+   (including catch-up state) [S2 §3.3].
+2. If t ∈ T: record scheduled instalments; update G(t+1) = G(t) + instalments.
+3. Decrement mortality: update l_a(t+1), l_d(t+1) and the densities d_a(t) =
+   l_a(t) − l_a(t+1), d_d(t).
+4. Compute expected payment flows E[ANN(t)], E[PROP(t)] using survival to the
+   payment point s(t) (arrears: end of month t, i.e. l(t+1); advance: start of
+   month t, i.e. l(t)) **[std]**.
+5. Compute E[VP(t)] from d_a(t) and VPbal(t); update VPbal(t+1).
+6. Accrue E[EXP(t)].
+7. Stop when IF(t) < 10^-6, or at the first month in which every in-scope life has
+   reached the limiting age (⌊t/12⌋ + x_a ≥ ω and, if a dependant is present,
+   ⌊t/12⌋ + x_d ≥ ω), ω = 115 **[std]** — so proj_len = 12(ω − min x_i) months and
+   the frame is t = 0 ... proj_len − 1. Stopping on the annuitant's age alone would
+   truncate a younger dependant's tail.
+
+---
+
+## Policyholder behavior modeling
+
+There is none to model, and this is a cited product feature, not an omission: after
+the 30-day cancellation window the policyholder holds no options — no surrender or
+transfer [S1 p4] [S2 §12] [S5 cl.14.7] [S7 §7.5] [S9 §3.9], no alteration of options
+[S1 p4] [S4] [S6] [S9], and no premium flexibility [S2 §1.1]. Consequently the model has
+**no lapse decrement and no dynamic behavior formulas**; the MA eligibility conditions
+effectively require this shape (no policyholder options beyond a bounded surrender
+option) [R1].
+
+Behavior enters only at outset, outside the projection, as basis-selection effects
+**[std]** to consider when calibrating mortality:
+
+- **Annuitization anti-selection.** Since the 2015 pension freedoms annuitization is
+  optional [R6], so voluntary annuitants self-select for longevity — a reason
+  annuitant bases sit below population mortality (the direction of α < 1 **[std]**).
+- **Enhanced-annuity selection.** Whole-market enhanced quoting is mandated at the
+  point of sale [R5]; lives remaining on standard terms are healthier on average.
+  The reference model carries this through θ, not through behavior dynamics.
+- **Cancellation window.** The 30-day cooling-off [S1 p7] [S2 §13] is ignored
+  (projection starts from a completed purchase) **[std]**.
+
+---
+
+## Worked example
+
+Configuration (the worked model point; parameters as in `product-spec.md`):
+P = £100,000 [S1 p11]; annuitant male 65, dependant female 62 **[std]**; quarterly
+(m = 4) in arrears, without proportion [S2 §§2.2–2.3, 4]; fixed escalation g = 3%
+**[std]**; dependant δ = 50% **[std]**; value protection v = 50% on the annuitant's
+(first) death **[std]** — v + δ = 100%, exactly at the contractual bound [S2 §7.3];
+no guarantee period (XOR rule [S2 §§6.7, 7.6]). Starting income A(1) = £5,400 p.a.
+**[std]** — an illustrative quote level (no public rate card exists; the cited anchor,
+£6,657 p.a., is for a 50%-VP basis whose escalation/frequency basis is not recorded
+[S1 p11], and an escalating joint-life basis starts lower than a level one for the
+same premium [S1 p8] [S4] [S6]). Scenario: the annuitant dies in month 16; the
+dependant survives throughout, so l_a(k) = 1 for k ≤ 16 and 0 from k = 17. All amounts
+in GBP.
+
+Instalments: year 1: 5,400/4 = 1,350.00 per quarter; year 2 (from t = 12):
+A(2) = 5,400 × 1.03 = 5,562.00, so 1,390.50 per quarter. Dependant income after
+death: δ × A(2) = 2,781.00 p.a. = 695.25 per quarter, first paid at the next
+scheduled payment date after death (t = 17) **[std convention]**.
+
+The month index is 0-based, so the j-th quarterly arrears instalment falls at the end
+of month 3j − 1: months 2, 5, 8, 11, 14, 17, ... The G column is the closing balance
+of the row, G(t+1) — the cumulative instalments once month t has been paid.
+
+| t (month) | Event | Annuitant CF | Dependant CF | VP lump sum | G(t+1) |
+|---|---|---|---|---|---|
+| 2 | Q1 instalment (arrears) | 1,350.00 | — | — | 1,350.00 |
+| 5 | Q2 instalment | 1,350.00 | — | — | 2,700.00 |
+| 8 | Q3 instalment | 1,350.00 | — | — | 4,050.00 |
+| 11 | Q4 instalment | 1,350.00 | — | — | 5,400.00 |
+| 12 | Anniversary: A ← 5,400 × 1.03 = 5,562.00 | — | — | — | 5,400.00 |
+| 14 | Q5 instalment | 1,390.50 | — | — | 6,790.50 |
+| 16 | Annuitant dies. VP = max(0, 0.50 × 100,000 − 6,790.50) | — | — | 43,209.50 | 6,790.50 |
+| 17 | Q6 date: no annuitant payment (arrears, without proportion [S2 §4]); dependant stream starts | 0.00 | 695.25 | — | 7,485.75 |
+| 20 | Q7 instalment (dependant) | — | 695.25 | — | 8,181.00 |
+| 23 | Q8 instalment (dependant) | — | 695.25 | — | 8,876.25 |
+
+Checks. VP balance at death uses instalments paid before death, which is the balance
+at the start of the death month: G(16) = 6,790.50, so the lump sum is
+50,000 − 6,790.50 = 43,209.50 [S1 p11] [S2 §7]. Had "with proportion" been chosen, a
+stub of ≈ (1 + 0.5)/3 × 1,390.50 = 695.25 would be paid for the accrued
+month-and-a-half since the month-14 instalment (**[std]** half-month accrual; one
+carrier would net this stub off the VP fund-value formula [S5 §8.3]). The dependant's
+695.25 continues for her life, escalating 3% at each anniversary on the same basis
+[S2 §§5.12–5.13].
+
+Guarantee/VP interaction. Had the model point instead carried a 10-year guarantee
+**[std default]** and no VP (the XOR rule forbids both [S2 §§6.7, 7.6]), the death in
+month 16 would change nothing until month 120: instalments of 1,390.50, escalating 3%
+each anniversary as if the annuitant were alive [S7 §4.2], continue to beneficiaries
+through t = 119, the last month of the guarantee (annuity-certain floor), and — without
+overlap — the dependant's 695.25-style stream would begin only from the first payment
+date at or after t = 120, at δ × the income at the end of the guarantee period
+[S2 §§5.9–5.12]. With overlap, the dependant's stream would run from t = 17 alongside
+the guarantee payments [S2 §§5.9–5.11]. In expectation these scenario flows are
+reproduced by the E[ANN(t)] formula with n = 120 and w(t) as defined.
+
+---
+
+## Valuation and reserve pointers
+
+This library projects gross best-estimate liability cash flows; valuation layers
+consume them and are NOT reproduced here:
+
+- **Solvency UK best estimate.** Technical provisions = best estimate + risk margin;
+  the best estimate is the probability-weighted average of future cash flows
+  discounted at the relevant risk-free term structure, market-consistently [REG-R1].
+  The CF(t) vector above is exactly that input.
+- **Matching adjustment.** These cash flows feed MA discounting (risk-free + MA) for
+  eligible portfolios: MA permission required; eligibility conditions include no
+  future premiums, restricted underwriting risks, the ≤ 5% BEL mortality-stress
+  test, and no policyholder options [R1] [REG-R2]. Reform context: CP19/23 → PS10/24,
+  effective 30 June 2024 [R2] [REG-R5]; supervisory expectations and matching tests
+  in SS7/18 (October 2025 version) [REG-R8]. The MA calculation itself is
+  cited-not-specified.
+- **Risk margin.** Cost-of-capital method at 4% with life-business tapering λ = 0.9
+  (floor 0.25) per SI 2023/1346 [REG-R4]; requires an SCR runoff —
+  cited-not-specified.
+- **Transitionals.** TMTP (simplified regime from 31 December 2024) affects pre-2016
+  back-books only; it adjusts technical provisions, not projected cash flows
+  [REG-R3].
+- **IFRS 17.** UK-adopted IFRS 17 (adopted 16 May 2022, effective 1 January 2023)
+  [REG-R38] measures the same contracts as fulfilment cash flows plus risk
+  adjustment plus CSM (measurement mechanics summarized from general knowledge —
+  [unverified] in the reference library, which verifies the adoption facts only);
+  the expected-cash-flow engine is identical, with regime-specific discounting and
+  margins layered on.
+- **Tax.** Pension annuities are pension business — non-BLAGAB, trade-profit basis
+  [REG-R17] [S5 §14.11]; no policyholder fund tax enters the projection.
+- **Professional standards.** Technical actuarial work using this model in the UK
+  falls under FRC TAS 100 v2.0 [REG-R33] and TAS 200 v2.0 (effective 1 January 2025)
+  [R14]. Proxy models fitted on top of heavy annuity cash-flow models — and the
+  outputs the heavy model must expose for them — are treated in the IFoA proxy-model
+  working party paper [REG-R36].
+
+---
+
+## Key sensitivities and model risks
+
+Dominant assumptions, in order:
+
+1. **Longevity level (base table × α × θ).** The liability is a life-contingent
+   payment stream with no offsetting decrements; a lower mortality level lengthens
+   every annuity stream. The [std] α = 0.80 population-proxy adjustment is the
+   weakest link in the reference basis — production work must substitute licensed
+   SAPS S4 / PMA16-era tables [R10] [R11] [REG-R27] [REG-R22].
+2. **Longevity trend (improvements).** The [std] deterministic scale stands in for
+   CMI_2025 [REG-R30]; the choice of long-term improvement rate is the single most
+   sensitive judgment in UK annuity valuation, and the CMI model's user-set long-term
+   rate has no default recommendation [REG-R30, detail unverified](#uklib-reg-r30). The prescribed MA
+   mortality stress (worse of +15% level / +0.15pp additive, ≤ 5% BEL movement) [R1]
+   gives a regulatory yardstick for level-risk materiality.
+3. **Inflation exposure (RPI/LPI options).** RPI-linked instalments make the
+   liability an inflation swap; the 0-floor, catch-up ratchet and LPI 5% cap are
+   inflation option positions [S2 §3.2, defs]. A deterministic 3% path **[std]**
+   values them at intrinsic only: the floor and ratchet never bind and the cap never
+   pays off — stochastic inflation (or option-adjusted margins) is required for a
+   market-consistent value. RPI reform risk (index definition) is additional and not
+   modeled.
+4. **Dependant assumptions.** δ, the age gap, and dependant mortality drive the
+   joint-life tail; the independence assumption **[std]** ignores broken-heart
+   dependence and common lifestyle factors, overstating the expected dependant
+   stream modestly.
+5. **Expense inflation.** Second-order (expenses are small against instalments), but
+   the in-payment term is 30+ years, so the π assumption compounds.
+
+Known modeling pitfalls:
+
+- **Guarantee double-counting.** During the guarantee, the annuitant stream is
+  certain — do not also weight it by l_a (the max(1{t<n}, l_a) form prevents
+  paying 1 + l_a). Symmetrically, VP and guarantee never coexist in the
+  representative design [S2 §§6.7, 7.6]; engines supporting the combinable variant
+  offered by one carrier must net guarantee payments off VPbal [S7 §4.3] or the death
+  benefit is double-paid.
+- **Overlap gating.** Without overlap the dependant stream is gated on t ≥ n even
+  when the annuitant died mid-guarantee; applying δ from the death date silently
+  converts every without-overlap policy into the more expensive with-overlap form
+  [S2 §§5.9–5.11].
+- **Higher-of dependant base.** The δ × A(y(t)) simplification relies on
+  non-decreasing escalation; if a decreasing option is configured (one carrier's pure
+  RPI [S5 §7.1.2]), the contractual "higher of income at death and at guarantee end"
+  [S2 §5.12] must be implemented explicitly.
+- **Survival-measurement timing.** Arrears payments require survival at the payment
+  date; advance payments at the period start. Using end-of-period survival for
+  advance payments understates the liability by roughly one period's mortality per
+  payment — material at high ages.
+- **Catch-up state.** The RPI ratchet is path-dependent: peak must persist across
+  anniversaries. Resetting it each year turns the catch-up into a plain 0-floor and
+  overstates indexed income after deflation-recovery paths [S2 defs].
+- **Escalation timing.** Increases apply on the anniversary [S2 §3.3], not on
+  payment dates; applying the year-2 rate to the t = 11 arrears instalment (accrued
+  in year 1) overstates income. GMP-bearing policies use different escalation dates
+  (1 April / 1 May at one carrier [S5 §7.2]) — out of scope with GMP generally **[std]**.
+- **VP balance timing.** VPbal must net instalments *paid before death*; netting the
+  instalment due at the death-month payment date that was never paid (arrears,
+  without proportion) understates the lump sum [S2 §§4, 7]. Symmetrically, on
+  advance timing an instalment paid at the *start* of the death month has been paid:
+  in advance payment months net it (use VPbal(t+1), after the month-t advance payment,
+  not VPbal(t)) or the lump sum is overstated by one instalment.
+- **Population-proxy basis risk.** The [std] ONS × α basis has the wrong shape as
+  well as level versus annuitant tables (socio-economic mix, amounts weighting
+  [R10] [R11 detail unverified](#uklib-pension_annuity-r11)); treat all reference-basis results as mechanics
+  demonstrations, not valuations — and note the CMI restriction honestly rather
+  than shipping approximated "SAPS-like" rates [REG-R22].
+
+<!-- BEGIN generated citation links -- regenerate with tools/gen_citation_links.py -->
+[R1]: #uklib-pension_annuity-r1
+[R10]: #uklib-pension_annuity-r10
+[R11]: #uklib-pension_annuity-r11
+[R12]: #uklib-pension_annuity-r12
+[R13]: #uklib-pension_annuity-r13
+[R14]: #uklib-pension_annuity-r14
+[R2]: #uklib-pension_annuity-r2
+[R5]: #uklib-pension_annuity-r5
+[R6]: #uklib-pension_annuity-r6
+[REG-R1]: #uklib-reg-r1
+[REG-R17]: #uklib-reg-r17
+[REG-R2]: #uklib-reg-r2
+[REG-R22]: #uklib-reg-r22
+[REG-R27]: #uklib-reg-r27
+[REG-R3]: #uklib-reg-r3
+[REG-R30]: #uklib-reg-r30
+[REG-R33]: #uklib-reg-r33
+[REG-R36]: #uklib-reg-r36
+[REG-R38]: #uklib-reg-r38
+[REG-R4]: #uklib-reg-r4
+[REG-R5]: #uklib-reg-r5
+[REG-R8]: #uklib-reg-r8
+[std]: #uklib-std
+[unverified]: #uklib-unverified
+<!-- END generated citation links -->
+
+
+=== FORMULA CODE ===
+--- code: space Data (with cell docstrings and comments) ---
+# modelx: pseudo-python
+# This file is part of a modelx model.
+# It can be imported as a Python module, but functions defined herein
+# are model formulas and may not be executable as standard Python.
+
+
+from modelx.serialize.jsonvalues import *
+
+_formula = None
+
+_bases = []
+
+_allow_none = None
+
+_spaces = []
+
+# ---------------------------------------------------------------------------
+# Cells
+
+def input_dir():
+    """The directory holding the input CSVs: the model folder's parent.
+
+    Inputs are *external* files, not data stored inside the model, so the model
+    folder is pure formulas.  The path is resolved at run time from where the model
+    was read, following ``annuallife.TradLife_A``.
+    """
+    return _model.path.parent                                        # noqa: F821
+
+
+def model_point_table():
+    """The model point table, read from *model_point_table.csv*."""
+    return pd.read_csv(                                              # noqa: F821
+        input_dir() / model_point_file, index_col="point_id")        # noqa: F821
+
+
+def mort_table():
+    """The base annual mortality rates by sex and age, from *mort_table.csv*.
+
+    A **[std]** proxy shaped like the ONS UK national life tables, which are period
+    tables of *population* mortality and the only freely redistributable UK source.  It
+    is **not** an annuitant table: the proper bases are the SAPS S3/S4 pensioner tables
+    and the PMA16/PFA16 insured-annuitant family, both restricted to CMI Authorised
+    Users.  ``Projection.annuitant_adj`` carries the population-to-annuitant adjustment
+    that stands in for the difference, and it is a shape-level placeholder rather than a
+    calibration.  Sorted on read, because ``Projection.mort_rate_base`` indexes into it.
+    """
+    return pd.read_csv(                                              # noqa: F821
+        input_dir() / mort_table_file, index_col=["sex", "age"]).sort_index()
+
+
+# ---------------------------------------------------------------------------
+# References
+
+model_point_file = "model_point_table.csv"
+
+mort_table_file = "mort_table.csv"
+
+pd = ("Module", "pandas")
+
+--- code: space Projection (with cell docstrings and comments) ---
+# modelx: pseudo-python
+# This file is part of a modelx model.
+# It can be imported as a Python module, but functions defined herein
+# are model formulas and may not be executable as standard Python.
+
+
+from modelx.serialize.jsonvalues import *
+
+_formula = lambda point_id: None
+
+_bases = []
+
+_allow_none = None
+
+_spaces = []
+
+# ---------------------------------------------------------------------------
+# Cells
+
+def model_point():
+    """The selected model point as a Series."""
+    return data.model_point_table().loc[point_id]                    # noqa: F821
+
+
+def purchase_price():
+    """P: the amount applied to the annuity after any lump sum and adviser charges.
+
+    A pricing input paid at outset, before the first projected month, not a projected
+    cash flow: the projection carries no premium income.  It enters the projection only
+    through value protection, where the guarantee is measured against it.
+    """
+    return float(model_point()["purchase_price"])
+
+
+def age_at_entry(life):
+    """x: the entry age of the annuitant (``life = 1``) or dependant (``life = 2``).
+
+    **Age last birthday**, chosen to index the shipped single-year-of-age proxy table
+    **[std]**.
+    """
+    if life == 1:
+        return int(model_point()["annuitant_age"])
+    if life == 2 and is_joint():
+        return int(model_point()["dependant_age"])
+    raise ValueError("invalid life")
+
+
+def sex(life):
+    """The sex (M / F) of the annuitant or dependant."""
+    if life == 1:
+        return model_point()["annuitant_sex"]
+    if life == 2 and is_joint():
+        return model_point()["dependant_sex"]
+    raise ValueError("invalid life")
+
+
+def rating_factor(life):
+    """theta: the enhanced or impaired mortality multiplier **[std]**; 1.0 standard.
+
+    ``q_rated = min(theta x q, 1)``, the simplest overlay that reprices longevity
+    without touching contract mechanics.  Insurers' real rating structures - postcode
+    and condition-specific factors - are not public, and a rated-age offset is the
+    equivalent form.  Whole-market enhanced quoting is mandated at the point of sale, so
+    lives remaining on standard terms are healthier on average; the model carries that
+    through this multiplier rather than through any behavioural dynamic.
+    """
+    if life == 1:
+        return float(model_point()["rating_multiplier"])
+    if life == 2 and is_joint():
+        return float(model_point()["dependant_rating"])
+    raise ValueError("invalid life")
+
+
+def is_joint():
+    """True when the contract carries a dependant's income."""
+    return bool(model_point()["dependant_present"])
+
+
+def dependant_pct():
+    """delta: the dependant's percentage of the income; zero on a single-life contract."""
+    v = float(model_point()["dependant_pct"])
+    if not is_joint():
+        return 0.0
+    return v
+
+
+def overlap():
+    """Whether the dependant's stream runs *during* the remaining guarantee period.
+
+    ``False`` is the representative default and means the stream starts at the end of
+    the guarantee, not at the annuitant's death.  See :func:`overlap_gate`.
+    """
+    return bool(model_point()["overlap"])
+
+
+def annual_income_init():
+    """A(1): the starting annualized income.
+
+    A pricing input taken from a quote: no insurer publishes an annuity rate card, so
+    the model does not derive income from the purchase price and nothing in the
+    projection consumes ``P`` except value protection.
+    """
+    return float(model_point()["annual_income"])
+
+
+def payment_freq():
+    """m: payments per year, in {12, 4, 2, 1}."""
+    v = int(model_point()["frequency"])
+    if v not in (12, 4, 2, 1):
+        raise ValueError("invalid frequency")
+    return v
+
+
+def payment_timing():
+    """Whether instalments fall in *arrears* or in *advance*.
+
+    Arrears instalments require survival at the end of the payment month; advance
+    instalments at the start of it.  Using end-of-period survival for advance payments
+    understates the liability by roughly one period's mortality per payment, which is
+    material at high ages.
+    """
+    v = model_point()["timing"]
+    if v not in ("arrears", "advance"):
+        raise ValueError("invalid timing")
+    return v
+
+
+def proportion():
+    """Whether a proportionate final payment is made for the accrued part-period.
+
+    Arrears only.  Without it - the representative default - nothing is paid for the
+    final partial period, which is the more common contractual design.
+    """
+    v = bool(model_point()["proportion"])
+    if v and payment_timing() != "arrears":
+        raise ValueError("proportion applies to arrears payments only")
+    return v
+
+
+def escalation_type():
+    """``level``, ``fixed``, ``rpi_catchup`` or ``lpi5``.
+
+    ``lpi5`` is RPI floored at zero and capped at 5%; ``rpi_catchup`` is a ratchet on
+    the running peak of the RPI reference index.  See the Space docstring.
+    """
+    v = model_point()["escalation_type"]
+    if v not in ("level", "fixed", "rpi_catchup", "lpi5"):
+        raise ValueError("invalid escalation_type")
+    return v
+
+
+def escalation_rate():
+    """g: the fixed escalation rate, at most 10%; read only on the ``fixed`` basis."""
+    v = float(model_point()["escalation_rate"])
+    if v > esc_fixed_cap:                                            # noqa: F821
+        raise ValueError("fixed escalation exceeds the contractual cap")
+    return v
+
+
+def guarantee_mths():
+    """n: the guarantee period in months, 0 or 12-360.
+
+    Instalments are certain for n months, escalating as if the annuitant were alive.
+    Mutually exclusive with value protection in the representative design.
+    """
+    return int(model_point()["guarantee_months"])
+
+
+def vp_pct():
+    """v: the value-protection percentage of the purchase price; 0 if not elected."""
+    return float(model_point()["vp_pct"])
+
+
+def vp_basis():
+    """Whether value protection pays on the ``first_death`` or the ``last_survivor``.
+
+    On the first-death basis the trigger is the annuitant's death and the balance nets
+    the annuitant's instalments; on the last-survivor basis it is the last death and the
+    balance nets both streams.  See the Space docstring for the approximation the second
+    basis carries in a probability-weighted run.
+    """
+    v = model_point()["vp_basis"]
+    if v not in ("first_death", "last_survivor"):
+        raise ValueError("invalid vp_basis")
+    return v
+
+
+def mort_basis():
+    """Whether the run is probability-weighted (*table*) or deterministic (*scenario*).
+
+    *table* runs the generational recursion off the shipped table and improvement scale;
+    *scenario* **[std]** replaces it with the step function ``1{k <= death_mth(life)}``,
+    the life alive up to the start of its death month and dead from the end of it, so
+    the notes' worked example - which is a scenario, not an expectation - reproduces
+    exactly.  See the Space docstring.
+    """
+    v = model_point()["mort_basis"]
+    if v not in ("table", "scenario"):
+        raise ValueError("invalid mort_basis")
+    return v
+
+
+def death_mth(life):
+    """The scenario month of death of ``life``; -1 if the life survives throughout.
+
+    Read only when ``mort_basis() == "scenario"``.  A blank cell in the model point
+    table means the life never dies in the scenario and is returned as -1: month 0 is a
+    projectable month on the 0-based frame, so it cannot double as the sentinel.  A
+    death "in month 16" is decremented at the end of month 16, so ``lives_if(k, life)``
+    is 1 up to ``k = 16`` and 0 from ``k = 17``.
+    """
+    v = model_point()["death_mth_1" if life == 1 else "death_mth_2"]
+    return -1 if pd.isna(v) else int(v)                              # noqa: F821
+
+
+def start_year():
+    """The calendar year of the annuity start date; the improvement-scale anchor.
+
+    The improvement exponent is ``calendar_year(t) - mort_table_year``, so this is what
+    makes the mortality basis generational rather than period.
+    """
+    return int(model_point()["start_year"])
+
+
+def pols_if_init():
+    """Initial number of contracts in force; 1.0 on a single-contract model point."""
+    return float(model_point()["pols_if_init"])
+
+
+def duration(t):
+    """Completed policy years at the start of month t: ``duration_mth(t) // 12``."""
+    return duration_mth(t) // 12
+
+
+def duration_mth(t):
+    """Months elapsed from the start date at the start of month t; equal to t.
+
+    ``t`` is 0-based, so the identity is trivial - the cells exists so the monthly
+    models in this library share one vocabulary.
+    """
+    return t
+
+
+def policy_year(t):
+    """y = t // 12 + 1: the policy year containing month t; 1 for t = 0..11."""
+    return duration(t) + 1
+
+
+def age(t, life):
+    """The attained age (ALB) of ``life`` in the policy year containing month t."""
+    return age_at_entry(life) + duration(t)
+
+
+def calendar_year(t):
+    """The calendar year of the policy year containing month t."""
+    return start_year() + duration(t)
+
+
+def horizon_mths():
+    """The number of months over which some covered life is below the limiting age.
+
+    ``12 x (omega_age - min x_i)``: the notes stop once ``t // 12 + x_i >= omega`` for
+    every covered life, and stopping on the annuitant's age alone would truncate a
+    younger dependant's tail.  The notes' other stop test, ``IF(t) < 1e-6``, is not
+    implemented, because a stopping rule that depends on the projection it bounds is
+    harder to reason about than one that does not.
+    """
+    ages = [age_at_entry(1)]
+    if is_joint():
+        ages.append(age_at_entry(2))
+    return 12 * (omega_age - min(ages))                              # noqa: F821
+
+
+def proj_len():
+    """Number of months projected: the mortality horizon, or the guarantee if longer.
+
+    The **exclusive end** of the frame, which runs ``t = 0 ... proj_len() - 1``.
+    """
+    return max(horizon_mths(), guarantee_mths())
+
+
+def is_payment_mth(t):
+    """Whether an instalment falls in month t.
+
+    Arrears: the instalment falls at the *end* of the month, so ``t = 2, 5, 8, ...`` at
+    m = 4.  Advance: the j-th instalment (j = 1, 2, ...) falls one full payment period
+    earlier, at the start of month ``12(j-1)/m``, so t = 0, 3, 6, ...  At m = 12 every
+    month is a payment month on either convention.
+    """
+    if t < 0:
+        return False
+    step = 12 // payment_freq()
+    if payment_timing() == "arrears":
+        return (t + 1) % step == 0
+    return t % step == 0
+
+
+def payment_surv_mth(t):
+    """s(t): the time point at which survival is measured for month t's instalment.
+
+    Arrears: the end of month t, which is time ``t + 1``.  Advance: the start of month
+    t, which is time ``t``, because an advance instalment falls at the *start* of the
+    month; 0 for the first instalment, where ``lives_if`` is 1.  Using end-of-period
+    survival for advance payments understates the liability by about one period's
+    mortality per payment.
+    """
+    return t + 1 if payment_timing() == "arrears" else t
+
+
+def rpi_index(a):
+    """I(a): the RPI reference level at anniversary a **[std]**; I(0) = 1.
+
+    ``a`` is an **anniversary count** - one step per policy year, 0 at outset - not the
+    month-scale time point ``k`` the state cells take: ``rpi_index(1)`` is the level one
+    *year* in.  A deterministic ``(1 + rpi_rate)^a`` path.  A deterministic path cannot
+    value the zero floor, the catch-up ratchet or the LPI cap - all of them inflation
+    options - and values them at intrinsic only; a market-consistent value needs
+    stochastic inflation.
+    """
+    return (1.0 + rpi_rate) ** a                                     # noqa: F821
+
+
+def rpi_peak(a):
+    """The running maximum of the RPI reference index through anniversary a.
+
+    Indexed by the same **anniversary count** as :func:`rpi_index`.  The catch-up
+    ratchet's state, and it is **path-dependent**: it must persist across anniversaries.
+    Resetting it each year turns the catch-up into a plain zero floor and overstates
+    indexed income after a deflation-recovery path.
+    """
+    if a <= 0:
+        return rpi_index(0)
+    return max(rpi_peak(a - 1), rpi_index(a))
+
+
+def annual_income(y):
+    """A(y): the annualized income in policy year y, on the annuitant's scale.
+
+    Escalation applies at the start of the month containing the policy anniversary, so
+    the first increase reaches ``t = 12`` and not the ``t = 11`` arrears instalment,
+    which accrued in year 1.  By basis::
+
+        level:        A(y) = A(1)
+        fixed:        A(y) = A(y-1)(1 + g)
+        lpi5:         A(y) = A(y-1)(1 + min(0.05, max(0, RPI)))
+        rpi_catchup:  A(y) = A(1) x peak(y-1) / I(0)
+
+    The catch-up form is the closed version of the ratchet pseudocode: income is indexed
+    to the running peak of the reference index.
+    """
+    if y <= 1:
+        return annual_income_init()
+    e = escalation_type()
+    if e == "level":
+        return annual_income_init()
+    if e == "fixed":
+        return annual_income(y - 1) * (1.0 + escalation_rate())
+    if e == "lpi5":
+        step = min(esc_lpi_cap, max(0.0, rpi_rate))                  # noqa: F821
+        return annual_income(y - 1) * (1.0 + step)
+    return annual_income_init() * rpi_peak(y - 1) / rpi_index(0)
+
+
+def annuity_pp(t):
+    """inst(t) = A(y(t))/m: the scheduled instalment per contract in month t.
+
+    Zero outside payment months.  This is the *annuitant's* instalment; the dependant's
+    is ``delta`` times it, on the same escalated income, which is what the contractual
+    "percentage of the higher of income at death and at guarantee end" reduces to under
+    a non-decreasing escalation path.
+    """
+    if not is_payment_mth(t):
+        return 0.0
+    return annual_income(policy_year(t)) / payment_freq()
+
+
+def next_payment_mth(t):
+    """The next scheduled payment month at or after month t; -1 if there is none.
+
+    Used by the proportion rule.  The sentinel is -1 rather than 0 because month 0 is a
+    projectable month on the 0-based frame.  The scan stops at the end of the frame:
+    ``proj_len()`` is the number of projected months, so the last month it can return is
+    ``proj_len() - 1``, and a month past the frame has no next payment to price.
+    """
+    s = t
+    while s < proj_len():
+        if is_payment_mth(s):
+            return s
+        s += 1
+    return -1
+
+
+def mths_since_payment(t):
+    """h(t): complete months elapsed since the last payment date, measured at time t.
+
+    Time t is the start of month t, so a death in month t accrues from the last payment
+    date to there.  The accrual base of the proportionate final payment: on the worked
+    configuration a death in month 16 with quarterly arrears payments at months 2, 5,
+    ... gives h = 1, one complete month since the month-14 instalment.
+    """
+    step = 12 // payment_freq()
+    if t <= 0:
+        return 0
+    last = (t // step) * step
+    return max(0, t - last)
+
+
+def mort_rate_base(t, life):
+    """The base-table annual mortality rate for ``life`` in the year containing month t.
+
+    Population mortality, times the **[std]** annuitant adjustment that stands in for
+    the difference between a population table and the licensed annuitant tables.  Rates
+    at and above the limiting age are 1.
+    """
+    x = age(t, life)
+    if x >= omega_age:                                               # noqa: F821
+        return 1.0
+    return float(data.mort_table().loc[                              # noqa: F821
+        (sex(life), x), "mort_rate"]) * annuitant_adj                # noqa: F821
+
+
+def improve_rate(t, life):
+    """f(x): the annual mortality improvement rate at ``life``'s attained age **[std]**.
+
+    A flat rate to age 90, tapering linearly to zero at 110 and zero above it.  This
+    stands in for the CMI Mortality Projections Model, whose software is restricted, and
+    it **materially understates** the age-period-cohort structure of the real model - it
+    exists only so the reference implementation is runnable without CMI access.  The
+    choice of long-term improvement rate is the single most sensitive judgment in UK
+    annuity valuation, and the CMI model carries no default recommendation for it.
+    """
+    x = age(t, life)
+    if x <= improve_flat_age:                                        # noqa: F821
+        return improve_rate_base                                     # noqa: F821
+    if x >= improve_taper_age:                                       # noqa: F821
+        return 0.0
+    span = improve_taper_age - improve_flat_age                      # noqa: F821
+    return improve_rate_base * (improve_taper_age - x) / span        # noqa: F821
+
+
+def improve_factor(t, life):
+    """(1 - f(x))^(c - c0): the cumulative improvement factor for ``life`` in month t.
+
+    ``c`` is the calendar year containing month t and ``c0`` the base table's data
+    mid-year, so the basis is **generational**: each attained age in each future
+    calendar year carries its own improved rate.
+    """
+    k = calendar_year(t) - mort_table_year                           # noqa: F821
+    return (1.0 - improve_rate(t, life)) ** k
+
+
+def mort_rate(t, life):
+    """q_rated: the annual mortality rate applied to ``life`` in the year containing t.
+
+    The notes' construction, in order::
+
+        q_base  = ONS-shaped table rate x alpha
+        q_imp   = q_base x (1 - f(x))^(c - c0)
+        q_rated = min(theta x q_imp, 1)
+
+    Every one of the three factors is a standardization: the table is a population
+    proxy, the improvement scale a stand-in for a restricted model, and the rating
+    multiplier the simplest form of an unpublished structure.  The liability is a
+    life-contingent stream with no offsetting decrements, so the level of this rate is
+    the single largest lever on it.  The cap puts its float bound second,
+    ``min(q, 1.0)``, so that a missing input, a NaN, stays NaN, where ``min(1.0, q)``
+    would read it as 1.
+    """
+    q = mort_rate_base(t, life) * improve_factor(t, life)
+    return min(rating_factor(life) * q, 1.0)
+
+
+def mort_rate_mth(t, life):
+    """q_m = 1 - (1 - q_rated)^(1/12): the monthly mortality rate **[std]**."""
+    return 1.0 - (1.0 - mort_rate(t, life)) ** (1.0 / 12.0)
+
+
+def lives_if(k, life):
+    """l(k): the probability that ``life`` is alive at time k, k = 0 at the start date.
+
+    A **time-point** cells: ``l(0) = 1``, and ``l(k)`` is the opening survival of month
+    k and the closing survival of month ``k - 1``.  On the *table* basis
+    ``l(k) = l(k-1)(1 - q_m(k-1))``, the rate of month ``k - 1`` carrying survival
+    across it, deaths being decremented at end of month.  On the *scenario* basis
+    **[std]** the survival path is the step function ``1{k <= death_mth(life)}``, with
+    ``death_mth = -1`` meaning the life survives the whole projection - which is what
+    the notes' worked example specifies.  Returns 0 for life = 2 on a single-life
+    contract.
+    """
+    if life == 2 and not is_joint():
+        return 0.0
+    if k <= 0:
+        return 1.0
+    if mort_basis() == "scenario":
+        d = death_mth(life)
+        return 0.0 if (d >= 0 and k > d) else 1.0
+    return lives_if(k - 1, life) * (1.0 - mort_rate_mth(k - 1, life))
+
+
+def lives_death(t, life):
+    """d(t) = l(t) - l(t+1): the death density of ``life`` in month t.
+
+    Month t runs from time t to time ``t + 1``, so the density is the fall in survival
+    across it.
+    """
+    return lives_if(t, life) - lives_if(t + 1, life)
+
+
+def lives_if_last(k):
+    """The probability that at least one covered life is alive at time k.
+
+    ``l_a + l_d - l_a l_d`` under **joint-life independence [std]**, which ignores
+    broken-heart dependence and common lifestyle factors and so modestly overstates the
+    expected dependant stream.  On a single-life contract this is ``l_a``.  A
+    time-point cells, like :func:`lives_if`.
+    """
+    la = lives_if(k, 1)
+    if not is_joint():
+        return la
+    ld = lives_if(k, 2)
+    return la + ld - la * ld
+
+
+def lives_death_last(t):
+    """d_last(t): the last-death density in month t, the last-survivor VP trigger."""
+    return lives_if_last(t) - lives_if_last(t + 1)
+
+
+def certain_floor(t):
+    """C(t) = 1{t < n}: the annuity-certain floor indicator of the guarantee period.
+
+    The guarantee of n months covers months ``t = 0 ... n - 1``.
+    """
+    return 1.0 if t < guarantee_mths() else 0.0
+
+
+def payment_factor_life(t):
+    """l_a measured at the payment point: the annuitant's survival factor alone.
+
+    Survival is measured at :func:`payment_surv_mth`, the payment point - the end of the
+    payment month (time ``t + 1``) on arrears and the start of it (time ``t``) on
+    advance.
+    """
+    return lives_if(payment_surv_mth(t), 1)
+
+
+def payment_factor(t):
+    """max(C(t), l_a): the annuitant stream's payment factor.
+
+    The ``max`` makes the guarantee period an annuity-**certain floor** rather than an
+    additional stream: during the guarantee the full instalment is payable regardless of
+    survival, escalating as if the annuitant were alive, and the ``max`` prevents paying
+    ``1 + l_a``.  An additive construction silently doubles the guarantee, which is the
+    notes' first-listed pitfall.
+    """
+    return max(certain_floor(t), payment_factor_life(t))
+
+
+def overlap_gate(t):
+    """w(t) = 1{overlap or t >= n}: whether the dependant's stream is available in month t.
+
+    1 with overlap, or once the guarantee period has run; 0 inside the guarantee without
+    overlap.  **Not** a decrement of any kind - there is no lapse on this product -
+    which is why it is not called a rate.  Applying the dependant's percentage from the
+    death date on a without-overlap contract silently converts it into the more
+    expensive with-overlap form.
+    """
+    if overlap() or t >= guarantee_mths():
+        return 1.0
+    return 0.0
+
+
+def dependant_factor(t):
+    """delta (1 - l_a) l_d w(t): the dependant stream's payment factor.
+
+    The dependant is paid when the annuitant is dead and the dependant alive, gated by
+    the overlap rule, both survivals measured at the payment point.  Zero on a
+    single-life contract.
+    """
+    if not is_joint():
+        return 0.0
+    s = payment_surv_mth(t)
+    return (dependant_pct() * (1.0 - lives_if(s, 1)) * lives_if(s, 2)
+            * overlap_gate(t))
+
+
+def cum_annuity_pp(k, kind):
+    """G(k): cumulative scheduled instalments per contract up to time k.
+
+    A **time-point** cells: ``G(0) = 0`` at the start date and ``G(k)`` sums the
+    instalments of months ``0 ... k - 1``, so month t's instalment enters at
+    ``G(t + 1)`` whether it falls at the month's start or at its end.
+
+    ``"ANNUITANT"``
+        the **deterministic as-if-alive** annuitant schedule.  This is what
+        the first-death value-protection balance nets against, and it needs
+        no path simulation precisely because it ignores survival.
+
+    ``"ALL"``
+        the same plus the expected dependant instalments, which is the
+        column the notes' worked-example table prints and the balance the
+        last-survivor basis nets against.  On a probability-weighted run it
+        is an *expected* cumulative payment rather than a path-specific one;
+        in a scenario run the two coincide.
+    """
+    if k <= 0:
+        return 0.0
+    if kind == "ANNUITANT":
+        return cum_annuity_pp(k - 1, kind) + annuity_pp(k - 1)
+    if kind == "ALL":
+        paid = annuity_pp(k - 1) * (payment_factor(k - 1) + dependant_factor(k - 1))
+        return cum_annuity_pp(k - 1, kind) + paid
+    raise ValueError("invalid kind")
+
+
+def vp_balance(k):
+    """VPbal(k) = max(0, v P - G(k)): the value-protection balance at time k.
+
+    Nets the schedule the elected basis applies to: the annuitant's alone on
+    ``first_death``, both streams on ``last_survivor``.  A **time-point** cells, like
+    the ``G`` it is built on.  Zero when value protection is not elected.
+    """
+    if vp_pct() <= 0.0:
+        return 0.0
+    kind = "ANNUITANT" if vp_basis() == "first_death" else "ALL"
+    return max(0.0, vp_pct() * purchase_price() - cum_annuity_pp(k, kind))
+
+
+def annuity_payments(t):
+    """E[ANN(t)]: expected annuity outgo in month t.
+
+    ``inst(t) x [max(C(t), l_a) + delta (1 - l_a) l_d w(t)]``, scaled by
+    ``pols_if_init``: the annuitant stream with its guarantee floor, plus the
+    dependant's stream.
+    """
+    return pols_if_init() * annuity_pp(t) * (payment_factor(t) + dependant_factor(t))
+
+
+def claims(t, kind=None):
+    """Expected lump-sum outgo in month t, by kind; the total when kind is omitted.
+
+    ``"VP"``
+        the value-protection lump sum, ``d(t) x VPbal``.  The trigger is the
+        annuitant's death on the ``first_death`` basis and the last death on
+        ``last_survivor``.  The balance is measured at time ``t`` - the start of
+        the death month - on arrears timing, because the instalment due at the
+        end of that month is never paid; in an **advance** payment month it is
+        measured at time ``t + 1``, because an instalment paid at the start of
+        the death month has been paid and netting it is what keeps the lump sum
+        from being overstated by one instalment.
+
+    ``"PROP"``
+        the proportionate final payment on an arrears contract that elects it:
+        ``d_a(t) x (h(t) + 0.5)/(12/m) x inst(next(t))``, a **[std]** half-month
+        accrual for the part-period between the last payment date and the death.
+        Zero on the representative default, where nothing is paid for the final
+        partial period.
+    """
+    if kind is None:
+        return sum(claims(t, k) for k in ("VP", "PROP"))
+    if kind == "VP":
+        if vp_pct() <= 0.0:
+            return 0.0
+        density = (lives_death(t, 1) if vp_basis() == "first_death"
+                   else lives_death_last(t))
+        measured_at = (t + 1 if (payment_timing() == "advance" and is_payment_mth(t))
+                       else t)
+        return pols_if_init() * density * vp_balance(measured_at)
+    if kind == "PROP":
+        if not proportion():
+            return 0.0
+        nxt = next_payment_mth(t)
+        if nxt < 0:
+            return 0.0
+        accrual = (mths_since_payment(t) + 0.5) / (12.0 / payment_freq())
+        return pols_if_init() * lives_death(t, 1) * accrual * annuity_pp(nxt)
+    raise ValueError("invalid kind")
+
+
+def pols_if(t):
+    """IF(t): the probability that any payment obligation remains in month t.
+
+    ``min(1, max(C(t), l_a(t+1)) + 1{delta>0}(1 - l_a(t+1)) l_d(t+1))`` **[std]** -
+    guarantee certain, annuitant alive, or dependant stream in payment, survival taken
+    at the *end* of month t (time ``t + 1``).  This is the weight the maintenance
+    expense is carried on, which is why it keeps the library's name for the expense
+    weight even though it is not a policy count.
+    """
+    la = lives_if(t + 1, 1)
+    obligation = max(certain_floor(t), la)
+    if dependant_pct() > 0.0:
+        obligation += (1.0 - la) * lives_if(t + 1, 2)
+    return pols_if_init() * min(1.0, obligation)
+
+
+def inflation_factor(t):
+    """The expense inflation factor in month t: ``(1 + pi)^(y - 1)`` **[std]**."""
+    return (1.0 + inflation_rate) ** (policy_year(t) - 1)            # noqa: F821
+
+
+def expenses(t):
+    """E[EXP(t)]: maintenance expense in month t **[std]**.
+
+    ``(c_e / 12)(1 + pi)^(y-1) IF(t)``: a round placeholder for in-payment
+    administration, paid monthly while any payment obligation remains.  No insurer
+    publishes expense assumptions - charges are priced into the annuity rate - and
+    acquisition cost is out of scope, the premium being single and the cost priced in.
+    Second-order against the instalments, but the in-payment term is thirty years or
+    more, so the inflation assumption compounds.
+    """
+    return expense_maint / 12.0 * inflation_factor(t) * pols_if(t)   # noqa: F821
+
+
+def liability_cf(t):
+    """CF(t): total gross liability outgo in month t, the notes' cash flow definition.
+
+    ``E[ANN] + E[PROP] + E[VP] + E[EXP]``.  **Outgo positive**, the notes' own sign.
+    There is no premium income in the projection - the purchase price is a pricing input
+    paid at outset, before the first projected month - and no surrender outgo, because
+    the contract has no surrender value at any time.
+    """
+    return annuity_payments(t) + claims(t) + expenses(t)
+
+
+def net_cf(t):
+    """Net cash flow to the insurer in month t: income less outgo, so ``-liability_cf``.
+
+    **Income positive**, the sign convention every model in this library carries, kept
+    even though this product has no projected income so that every model's ``net_cf``
+    can be compared or summed across the library.  :func:`liability_cf` carries the
+    opposite, outgo-positive sign of the technical notes; both are published as columns
+    of :func:`result_cf` rather than one being made to stand for the other.
+    """
+    return -liability_cf(t)
+
+
+def check_lives_roll_fwd_resid(k):
+    """Residual between :func:`lives_if` and an independently rebuilt survival path.
+
+    Deliberately **not** the telescoping identity ``l(k) - d(k) - l(k+1)``:
+    :func:`lives_death` is *defined* as that difference, so the identity is identically
+    zero whatever :func:`lives_if` returns and constrains nothing.  Each life's survival
+    to time k is rebuilt here from the assumptions instead, with no reference to the
+    recursion - on the *table* basis as the running product ``prod (1 - q_m(s))`` over
+    the months ``s = 0 ... k - 1``, which a misindexed or mis-based recursion breaks -
+    and the residual is the sum of the per-life differences.
+    """
+    res = 0.0
+    scenario = mort_basis() == "scenario"
+    for i in (1, 2):
+        if i == 2 and not is_joint():
+            continue
+        if scenario:
+            d = death_mth(i)
+            built = 0.0 if (d >= 0 and k > d) else 1.0
+        else:
+            built = 1.0
+            for s in range(k):
+                built *= 1.0 - mort_rate_mth(s, i)
+        res += built - lives_if(k, i)
+    return res
+
+
+def check_lives_roll_fwd():
+    """Whether the survival recursion closes at **every** projected time point.
+
+    Takes no argument and returns a ``bool``, the library-wide shape of a ``check_*``
+    cells, so one test can call the same check across every model.  :func:`lives_if` is
+    a time-point cells, so the sweep runs over ``k = 0 ... proj_len()``: the opening of
+    every projected month and the close of the last one.  The signed residual of a
+    failing time point stays available as :func:`check_lives_roll_fwd_resid`.
+    """
+    return all(abs(check_lives_roll_fwd_resid(k)) < 1e-10
+               for k in range(proj_len() + 1))
+
+
+def check_payment_factor_resid(t):
+    """``payment_factor(t) - max(C(t), l_a)``: the guarantee double-count guard.
+
+    Zero by construction.  It is asserted anyway because an additive floor - ``C + l_a``
+    instead of ``max(C, l_a)`` - is the notes' first-listed pitfall and would show up
+    here as ``min(C, l_a)``.
+    """
+    return payment_factor(t) - max(certain_floor(t), payment_factor_life(t))
+
+
+def check_payment_factor():
+    """Whether the guarantee stays a floor rather than a second stream, at every month."""
+    return all(abs(check_payment_factor_resid(t)) < 1e-10
+               for t in range(proj_len()))
+
+
+def check_guarantee_xor():
+    """Whether the contract carries at most one of a guarantee period and value protection.
+
+    The representative design offers one or the other, never both.  An engine supporting
+    the combinable variant would have to net guarantee payments off the value-protection
+    balance, or the death benefit is paid twice - so the exclusivity is asserted rather
+    than assumed.
+    """
+    return not (guarantee_mths() > 0 and vp_pct() > 0.0)
+
+
+def check_vp_bound():
+    """Whether ``v + delta <= 1`` on the first-death value-protection basis.
+
+    A contractual bound, and the worked configuration sits exactly on it.  It does not
+    apply on the last-survivor basis, where the two benefits cannot both be triggered by
+    the same death.
+    """
+    if vp_pct() <= 0.0 or vp_basis() != "first_death":
+        return True
+    return vp_pct() + dependant_pct() <= 1.0 + 1e-12
+
+
+def result_cf():
+    """Result table of cashflows, indexed by month t over ``range(proj_len())``.
+
+    ``pols_if`` is the probability any payment obligation remains, which is the expense
+    weight rather than a policy count.  Both signs of the net flow are published:
+    ``net_cf`` is income-positive, the library-wide convention, and ``liability_cf`` is
+    the technical notes' outgo-positive ``CF(t)``.
+    """
+    ts = list(range(proj_len()))
+    return pd.DataFrame(                                             # noqa: F821
+        {
+            "pols_if": [pols_if(t) for t in ts],
+            "annuity_payments": [annuity_payments(t) for t in ts],
+            "claims_vp": [claims(t, "VP") for t in ts],
+            "claims_prop": [claims(t, "PROP") for t in ts],
+            "expenses": [expenses(t) for t in ts],
+            "liability_cf": [liability_cf(t) for t in ts],
+            "net_cf": [net_cf(t) for t in ts],
+        },
+        index=pd.Index(ts, name="t"),                                # noqa: F821
+    )
+
+
+def result_pols():
+    """Result table of survival probabilities and payment factors, indexed by month t.
+
+    The state columns are read at the **end** of month t, i.e. at time ``t + 1``:
+    ``lives_if_1``, ``lives_if_2``, ``cum_annuity_all`` and ``vp_balance`` are the
+    closing values of the month whose flows the same row of :func:`result_cf` carries.
+    """
+    ts = list(range(proj_len()))
+    return pd.DataFrame(                                             # noqa: F821
+        {
+            "lives_if_1": [lives_if(t + 1, 1) for t in ts],
+            "lives_if_2": [lives_if(t + 1, 2) for t in ts],
+            "certain_floor": [certain_floor(t) for t in ts],
+            "payment_factor": [payment_factor(t) for t in ts],
+            "dependant_factor": [dependant_factor(t) for t in ts],
+            "annuity_pp": [annuity_pp(t) for t in ts],
+            "cum_annuity_all": [cum_annuity_pp(t + 1, "ALL") for t in ts],
+            "vp_balance": [vp_balance(t + 1) for t in ts],
+            "pols_if": [pols_if(t) for t in ts],
+        },
+        index=pd.Index(ts, name="t"),                                # noqa: F821
+    )
+
+
+# ---------------------------------------------------------------------------
+# References
+
+data = ("Interface", ("..", "Data"), "auto")
+
+point_id = 1
+
+omega_age = 115
+
+mort_table_year = 2023
+
+annuitant_adj = 0.8
+
+improve_rate_base = 0.0125
+
+improve_flat_age = 90
+
+improve_taper_age = 110
+
+rpi_rate = 0.03
+
+esc_fixed_cap = 0.1
+
+esc_lpi_cap = 0.05
+
+expense_maint = 30.0
+
+inflation_rate = 0.03
+
+pd = ("Module", "pandas")
+
+--- code: model PA_UK_S (with cell docstrings and comments) ---
+# modelx: pseudo-python
+# This file is part of a modelx model.
+# It can be imported as a Python module, but functions defined herein
+# are model formulas and may not be executable as standard Python.
+
+
+from modelx.serialize.jsonvalues import *
+
+_name = "PA_UK_S"
+
+_allow_none = False
+
+_spaces = [
+    "Data",
+    "Projection"
+]

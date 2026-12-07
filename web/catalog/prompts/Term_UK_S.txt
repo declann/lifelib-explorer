@@ -1,0 +1,3081 @@
+# Prompt sent to generate the lifelib Explorer description of Term_UK_S
+# model: anthropic/claude-opus-5.5 via OpenRouter (https://openrouter.ai/api/v1/chat/completions)
+# temperature: 0.2, max_tokens: 1400
+# sent: 2026-12-07T16:42:50; written by tools/model_docs.py
+
+======== SYSTEM ========
+You write short, accurate catalogue descriptions of actuarial models from lifelib, an open-source library of Python life-insurance models. You use ONLY the documentation and formula code you are given: if they don't say something, leave it out. Never invent numbers, regulations, formulas, features or limitations. Keep the sources' terminology. Output GitHub-flavoured Markdown only.
+
+======== USER ========
+Write the catalogue entry for the lifelib model `Term_UK_S` (Term Assurance).
+Library: uklib (Reference Liability Models). Market: UK.
+
+Readers are actuaries deciding which model to explore. Aim for 150-260 words. Use these `###` sections, in this order, and leave a section out only if the sources say nothing for it:
+
+### What it models
+### How it projects
+(time step and horizon, new business or in-force, one model point at a time or vectorised over all points, deterministic or stochastic)
+### Key inputs and assumptions
+### Outputs
+### Worth knowing
+(simplifications, limitations, how it relates to other lifelib models)
+
+Short bullet points are fine. Put cell, space and file names in `backticks`, and only if they appear in the sources. No title, no preamble, no closing remarks, no links.
+
+Facts measured by running the model in the explorer (reliable, use if relevant):
+- 8 sample model points, 21 fields each
+- 300 projection steps in result_cf
+- present-value results: no (cash flows only)
+- one model point per projection
+
+The documentation says what the model is meant to do; the formula code (modelx cells, with their docstrings and comments) is what it actually computes. Describe from the documentation and use the code to confirm and make specifics concrete (time step, horizon, which cells produce the results). If the two disagree, describe what the code does and say so in "Worth knowing".
+
+=== DOCUMENTATION (lifelib docs for this model) ===
+--- Term_UK_S model docstring ---
+Reference liability cash flow model for UK guaranteed-premium term assurance.
+
+:mod:`~.Term_UK_S` is the executable counterpart of
+``products/term_assurance/technical-notes.md`` in the lifelib-products library. It
+projects gross best-estimate liability cash flows for a single-policy model point of
+UK term assurance in the three benefit shapes the representative product offers —
+**level**, **decreasing** at a client-selected schedule rate, and **family income
+benefit** — with terminal illness inside the death decrement, an optional RPI
+indexation option, and **no tail states of any kind**: cover ceases at the end of the
+term with no maturity value, no renewal and no conversion.
+
+That last point is the structural difference from :mod:`.Term_US_S`, the U.S. model in
+the same library. A U.S. level premium term policy jumps to ART rates at the end of
+the level period and runs on to attained age 95; a UK policy simply stops. There is no
+post-level-term phase, no shock lapse, no jump ratio and no mortality deterioration
+factor here, and importing them would materially misstate UK term liabilities.
+
+**Spaces.** The model contains two:
+
+:mod:`~.Term_UK_S.Data`
+    Reads the four input CSVs and holds their filename References. It takes no
+    parameters, so each file is read **once per model**.
+
+:mod:`~.Term_UK_S.Projection`
+    The by-policy projection, parameterized by ``point_id``: ``Projection[1]`` is an
+    ItemSpace projecting model point 1. It reaches the input tables through its
+    ``data`` Reference, which resolves to the single :mod:`~.Term_UK_S.Data` Space.
+
+The split matters for more than tidiness. Because ``Projection`` is parameterized,
+every ``Projection[N]`` is a separate ItemSpace with its own cells cache; readers
+placed there would re-read every file for every policy. In ``Data`` they are evaluated
+once, however many policies are projected.
+
+Input data is **external**: CSVs in the model folder's parent directory, read at run
+time rather than stored inside the model. The model folder itself holds no data, so
+the model and its inputs must travel together.
+
+**Projection basis.** Monthly steps. The time index ``t`` is 0-based and counts policy
+months from issue: ``t = 0`` is the issue month, the policy year containing month ``t``
+is ``t // 12 + 1``, and the frame runs ``t = 0, 1, ..., proj_len() - 1``, where
+``proj_len() = term_mths() = 12 x policy_term()`` is the number of policy months; an
+in-force model point opens at ``t = 12 x duration_inforce()``. Premiums, maintenance
+expense and renewal commission fall at the start of the month; death and terminal
+illness claims and their claim expense at the end; lapses act on the survivors of
+mortality, death before lapse. Acquisition expense and initial commission fall at
+issue, in ``t = 0``.
+
+The notes take an annual grid as their base and name a monthly one as the arbiter of
+its two approximations — the mid-year benefit balance of the decreasing shape and the
+annual-in-advance premium, which they call an offsetting pair. This model is that
+monthly grid, so neither approximation is here: the decreasing benefit is the exact
+schedule balance of the month the claim falls in, the premium is the contractual
+monthly one and stops the month the policy leaves, and family income benefit
+instalments are counted one by one rather than rounded to six in the year of death and
+twelve thereafter. ``premium_mode`` is live rather than inert — an annual payer is
+charged twelve months' premium in the first month of each policy year — and the waiver
+rider's 26-week deferred period is carried as six months between incidence and the
+first waived premium. The assumption tables stay in the annual units they are quoted
+in, converted month by month with ``1 - (1 - r)^(1/12)``, the notes' own convention.
+
+**What is sourced and what is not.** The contractual mechanics are sourced: the
+decreasing-shape amortization, the family income benefit as an annuity-certain to the
+end of the term, terminal illness as a 100% acceleration rather than an extra benefit,
+the absence of any surrender value, and the indexation option's cover and premium
+caps. Everything quantitative is a standardization introduced for the reference
+implementation. No UK insurer publishes premium rate tables — pricing is quote-driven,
+and only the £5/month minimum is public — and the current CMI "16" Series assured
+lives tables are subscriber-restricted, so both the premium and the mortality basis
+shipped here are constructed. **This model is a mechanics demonstration, not a pricing
+or reserving result.** Replace the assumption tables with company data, and the
+mortality basis with licensed tables, before drawing any conclusion from the output.
+
+**Model points.** Eight, covering all three benefit shapes, both mortality bases, the
+indexation option, a joint first-death policy, waiver of premium, family income
+benefit commutation, and one policy already in force at duration 5. Model point 1 is
+the anchor cell of the worked example in the technical notes.
+
+**Verification.** ``tests/test_term_assurance_uk.py`` asserts the notes' worked-example
+rows and their policy-year totals to the penny and the in-force column to six decimals,
+the anniversary identity that ties ``pols_if(12y)`` to an annual-grid roll-forward of
+the same table, the ``B(60) = £134,588`` decreasing-schedule anchor, and the family
+income benefit ledger against an independent rebuild.
+
+Example:
+
+    >>> import modelx as mx
+    >>> model = mx.read_model("products/term_assurance/Term_UK_S")
+    >>> model.Projection[1].result_cf()
+
+--- docs page libraries/uklib/products/term_assurance/Term_UK_S/Term_UK_S.rst ---
+The **Term_UK_S** Model
+=======================
+
+Reference liability cash flow model for UK guaranteed-premium term assurance.
+
+:mod:`~.Term_UK_S` is the executable counterpart of
+``products/term_assurance/technical-notes.md`` in the lifelib-products library. It
+projects gross best-estimate liability cash flows for a single-policy model point of
+UK term assurance in the three benefit shapes the representative product offers —
+**level**, **decreasing** at a client-selected schedule rate, and **family income
+benefit** — with terminal illness inside the death decrement, an optional RPI
+indexation option, and **no tail states of any kind**: cover ceases at the end of the
+term with no maturity value, no renewal and no conversion.
+
+That last point is the structural difference from :mod:`.Term_US_S`, the U.S. model in
+the same library. A U.S. level premium term policy jumps to ART rates at the end of
+the level period and runs on to attained age 95; a UK policy simply stops. There is no
+post-level-term phase, no shock lapse, no jump ratio and no mortality deterioration
+factor here, and importing them would materially misstate UK term liabilities.
+
+**Spaces.** The model contains two:
+
+:mod:`~.Term_UK_S.Data`
+    Reads the four input CSVs and holds their filename References. It takes no
+    parameters, so each file is read **once per model**.
+
+:mod:`~.Term_UK_S.Projection`
+    The by-policy projection, parameterized by ``point_id``: ``Projection[1]`` is an
+    ItemSpace projecting model point 1. It reaches the input tables through its
+    ``data`` Reference, which resolves to the single :mod:`~.Term_UK_S.Data` Space.
+
+The split matters for more than tidiness. Because ``Projection`` is parameterized,
+every ``Projection[N]`` is a separate ItemSpace with its own cells cache; readers
+placed there would re-read every file for every policy. In ``Data`` they are evaluated
+once, however many policies are projected.
+
+Input data is **external**: CSVs in the model folder's parent directory, read at run
+time rather than stored inside the model. The model folder itself holds no data, so
+the model and its inputs must travel together.
+
+**Projection basis.** Monthly steps. The time index ``t`` is 0-based and counts policy
+months from issue: ``t = 0`` is the issue month, the policy year containing month ``t``
+is ``t // 12 + 1``, and the frame runs ``t = 0, 1, ..., proj_len() - 1``, where
+``proj_len() = term_mths() = 12 x policy_term()`` is the number of policy months; an
+in-force model point opens at ``t = 12 x duration_inforce()``. Premiums, maintenance
+expense and renewal commission fall at the start of the month; death and terminal
+illness claims and their claim expense at the end; lapses act on the survivors of
+mortality, death before lapse. Acquisition expense and initial commission fall at
+issue, in ``t = 0``.
+
+The notes take an annual grid as their base and name a monthly one as the arbiter of
+its two approximations — the mid-year benefit balance of the decreasing shape and the
+annual-in-advance premium, which they call an offsetting pair. This model is that
+monthly grid, so neither approximation is here: the decreasing benefit is the exact
+schedule balance of the month the claim falls in, the premium is the contractual
+monthly one and stops the month the policy leaves, and family income benefit
+instalments are counted one by one rather than rounded to six in the year of death and
+twelve thereafter. ``premium_mode`` is live rather than inert — an annual payer is
+charged twelve months' premium in the first month of each policy year — and the waiver
+rider's 26-week deferred period is carried as six months between incidence and the
+first waived premium. The assumption tables stay in the annual units they are quoted
+in, converted month by month with ``1 - (1 - r)^(1/12)``, the notes' own convention.
+
+**What is sourced and what is not.** The contractual mechanics are sourced: the
+decreasing-shape amortization, the family income benefit as an annuity-certain to the
+end of the term, terminal illness as a 100% acceleration rather than an extra benefit,
+the absence of any surrender value, and the indexation option's cover and premium
+caps. Everything quantitative is a standardization introduced for the reference
+implementation. No UK insurer publishes premium rate tables — pricing is quote-driven,
+and only the £5/month minimum is public — and the current CMI "16" Series assured
+lives tables are subscriber-restricted, so both the premium and the mortality basis
+shipped here are constructed. **This model is a mechanics demonstration, not a pricing
+or reserving result.** Replace the assumption tables with company data, and the
+mortality basis with licensed tables, before drawing any conclusion from the output.
+
+**Model points.** Eight, covering all three benefit shapes, both mortality bases, the
+indexation option, a joint first-death policy, waiver of premium, family income
+benefit commutation, and one policy already in force at duration 5. Model point 1 is
+the anchor cell of the worked example in the technical notes.
+
+**Verification.** ``tests/test_term_assurance_uk.py`` asserts the notes' worked-example
+rows and their policy-year totals to the penny and the in-force column to six decimals,
+the anniversary identity that ties ``pols_if(12y)`` to an annual-grid roll-forward of
+the same table, the ``B(60) = £134,588`` decreasing-schedule anchor, and the family
+income benefit ledger against an independent rebuild.
+
+Example:
+
+    >>> import modelx as mx
+    >>> model = mx.read_model("products/term_assurance/Term_UK_S")
+    >>> model.Projection[1].result_cf()
+
+.. toctree::
+   :hidden:
+   :maxdepth: 1
+
+   Data
+   Projection
+
+
+--- space Data docstring ---
+Input data shared by every by-policy projection.
+
+The four input CSVs are read here, **once per model**, and referenced from
+:mod:`~.Term_UK_S.Projection` as ``data``. :mod:`~.Term_UK_S.Projection` is
+parameterized by ``point_id``, so each ``Projection[N]`` is a separate ItemSpace with
+its own cells cache; if the readers lived there, every model point would re-read every
+file. Holding them in an unparameterized Space reads each file once no matter how many
+policies are projected.
+
+Inputs are **external files**: plain CSVs in the model folder's parent directory,
+``products/term_assurance/``, rather than data stored inside the model. The model
+folder therefore holds nothing but formulas — no ``_data/``, no IOSpec, no embedded
+values — so a diff of the model shows logic changes only. This follows
+``annuallife.TradLife_A``; contrast ``basiclife.BasicTerm_S``, which keeps its inputs
+*inside* the model through modelx's IOSpec machinery.
+
+The consequence worth knowing: **the model is not portable on its own.** Copying the
+``Term_UK_S`` folder without its parent's CSVs produces a model that reads and then
+fails on first evaluation.
+
+:func:`input_dir` resolves the directory from ``_model.path.parent`` at run time, so
+the model works wherever the repository is checked out. Each table has a filename
+Reference and a reader Cells:
+
+======================  ==========================  ==============================
+Reference               Cells                       File
+======================  ==========================  ==============================
+model_point_file        model_point_table()         model_point_table.csv
+mort_table_file         mort_table()                mort_table.csv
+select_factor_file      select_factor_table()       select_factor_table.csv
+lapse_table_file        lapse_table()               lapse_table.csv
+======================  ==========================  ==============================
+
+To swap in a licensed mortality basis — the CMI "16" Series assured lives tables
+TMNL16/TFNL16, which are subscriber-restricted and cannot be redistributed here —
+replace ``mort_table.csv`` and ``select_factor_table.csv`` with same-schema files, or
+point ``mort_table_file`` and ``select_factor_file`` at different names, then clear the
+cache. No formula changes: the mortality lookup already carries the select-duration
+argument the UK tables need.
+
+--- space Projection docstring ---
+The by-policy projection of the :mod:`~.Term_UK_S` model.
+
+The Space is parameterized by ``point_id``, so ``Projection[1]`` is an ItemSpace
+projecting model point 1::
+
+    >>> Projection[1].result_cf()          # the worked example's anchor cell
+    >>> Projection.point_id = 3            # or switch the default
+
+``t`` counts **policy months from issue, 0-based**, as everywhere in lifelib: ``t = 0``
+is the issue month, ``t = proj_len() - 1 = term_mths() - 1`` is the last, and the policy
+year containing month ``t`` is ``t // 12 + 1``. The frame is
+``range(proj_start(), proj_len())`` — ``range(proj_len())`` for a point projected from
+issue, opening at ``t = proj_start() = 12 x duration_inforce()`` for a point already in
+force. Month ``t`` runs from time ``t`` to time ``t + 1``: ``pols_if(t)`` is the count
+at its start, premiums and maintenance expense fall at its start, claims and lapses at
+its end. There is nothing after the last month — cover ceases at the end of the term
+with no maturity value, no renewal and no conversion.
+
+.. rubric:: Input data
+
+Inputs are **external files**: plain CSVs living in the model folder's parent
+directory, ``products/term_assurance/``, read at run time rather than stored inside
+the model. The model folder therefore holds nothing but formulas — no ``_data/``, no
+IOSpec, no embedded values — so a diff of the model shows logic changes only, and an
+input can be edited or swapped without rewriting the model. This follows
+``annuallife.TradLife_A``; contrast ``basiclife.BasicTerm_S``, which keeps its inputs
+*inside* the model through modelx's IOSpec machinery.
+
+The consequence worth knowing: **the model is not portable on its own.** Copying the
+``Term_UK_S`` folder without its parent's CSVs produces a model that reads and then
+fails on first evaluation.
+
+Each table has a filename Reference and a reader Cells, both on
+:mod:`~.Term_UK_S.Data`, reached here through the ``data`` Reference:
+
+======================  ==============================  ==========================
+Reference               Cells                           File
+======================  ==============================  ==========================
+model_point_file        data.model_point_table()        model_point_table.csv
+mort_table_file         data.mort_table()               mort_table.csv
+select_factor_file      data.select_factor_table()      select_factor_table.csv
+lapse_table_file        data.lapse_table()              lapse_table.csv
+======================  ==============================  ==========================
+
+.. rubric:: Naming
+
+Cells names follow lifelib's ``basiclife.BasicTerm_S`` wherever that model has an
+analogue — ``pols_*`` for policy counts, plural nouns for cash flows, ``*_rate`` for
+annual rates and ``*_rate_mth`` for monthly ones, ``*_pp`` for per-policy amounts,
+``claims(t, kind)`` with an uppercase ``kind`` string, ``pols_if_at(t, timing)`` for the
+within-month in-force reads. The technical notes use compact actuarial symbols instead.
+The mapping is:
+
+=========================  ==============================  ==========================
+Notes symbol               Cells                           Meaning
+=========================  ==============================  ==========================
+shape                      shape()                         level / decreasing / fib
+x                          age_at_entry(life)              Issue age (ANB), life 1 or 2
+x + duration(t)            age(t, life)                    Attained age in month t
+(none)                     sex(life), smoker(life)         Rating factors of each life
+n                          policy_term()                   Term in years
+N = 12n                    term_mths()                     Term in months, = proj_len()
+(none)                     proj_len()                      Months projected; last t is N-1
+(none)                     proj_start()                    First projected t
+(none)                     duration_inforce()              Years elapsed at projection start
+k, duration_mth(t)         duration_mth(t)                 Months elapsed since entry, = t
+(none)                     duration(t)                     Completed years since entry, t//12
+(none)                     policy_year(t)                  Contractual policy year, t//12 + 1
+SA0                        sum_assured()                   Initial sum assured
+I                          fib_income()                    FIB income per month
+j                          sched_rate()                    Decreasing schedule rate p.a.
+j_m                        sched_rate_mth()                (1+j)^(1/12) - 1
+B(k)                       benefit_sched(k)                Decreasing benefit after k months
+DB(t)                      benefit_pp(t)                   Death/TI benefit per policy
+idx(t)                     idx_factor(t)                   Cover indexation factor
+idx_p(t)                   idx_prem_factor(t)              Premium indexation factor
+(RPI scenario)             rpi_rate                        Flat RPI assumption, 3%
+P_m                        premium_mth_pp()                Monthly premium at outset
+P_m x idx_p(t)             premium_pp(t)                   Premium due in month t
+(mode)                     premium_mode()                  monthly or annual collection
+(table)                    mort_rate_base(t, life)         Table rate before adjustment
+(select)                   select_factor(t)                Select-duration factor
+(proxy scaling)            mort_scale                      "00" to "16" Series factor
+(none)                     mort_rate_life(t, life)         Per-life annual rate
+q(t), q_joint              mort_rate(t)                    Annual policy decrement, incl. TI
+q_m(t)                     mort_rate_mth(t)                Monthly policy decrement
+(none)                     mort_basis()                    applied or select run
+lambda                     sel_lapse_lambda                Selective-lapsation loading
+w_ref                      sel_lapse_ref                   Selective-lapsation threshold
+w_cum(t)                   lapse_cum(t)                    Cumulative lapse proportion
+(none)                     sel_lapse_factor(t)             Mortality loading on persisters
+(table)                    lapse_rate_base(t)              Table annual lapse rate
+M_reb(t)                   rebroke_factor(t)               Rebroking multiplier
+w(t)                       lapse_rate(t)                   Annual lapse rate in month t
+w_m(t)                     lapse_rate_mth(t)               Monthly lapse rate
+l(t)                       pols_if(t)                      In force at the start of month t
+l(t)(1-q_m), l(t+1)        pols_if_at(t, timing)           BEF_DECR / BEF_LAPSE / AFT_DECR
+D(t)                       pols_death(t)                   Expected death/TI claims
+(none)                     pols_lapse(t)                   Lapses at the end of month t
+(none)                     pols_maturity(t)                Expiries at the end of the term
+(none)                     pols_payer(t)                   Policies actually paying premium
+inc(t)                     wop_inc_rate                    WOP annual incidence rate
+(recovery)                 wop_rec_rate                    WOP annual recovery rate
+(deferred period)          wop_defer_mths                  26 weeks, read as 6 months
+act(t)                     wop_active_frac(t)              Fraction active, can fall ill
+u(t)                       wop_waived_frac(t)              Fraction with premiums waived
+FIBcum(t)                  fib_cum(t)                      FIB streams already in payment
+a(m)                       annuity_certain_factor(m)       m-month annuity-certain factor
+r_c                        fib_commute_disc_rate           FIB commutation rate, 3%
+CV(k)                      fib_commute_pp(t)               Commuted value of one stream
+(take-up)                  fib_commute_rate()              Proportion of FIB claims commuted
+P_m x idx_p x l            premiums(t)                     Premium income
+DB(t) x D(t), Claims_fib   claims(t, kind)                 Benefit outgo by kind
+ec x D(t)                  claim_expenses(t)               Claim expense outgo
+E0, e(t)                   expenses(t)                     Acquisition + maintenance
+(none)                     inflation_factor(t)             Expense inflation factor
+c0                         comm_init_pp()                  Initial commission per policy
+c_r                        comm_renewal_rate               Renewal commission rate
+(clawback)                 comm_clawback(t)                Commission recovered on lapse
+c0, c_r x premiums         commissions(t)                  Commission outgo, net
+CF(t)                      net_cf(t)                       Net cash flow, income positive
+=========================  ==============================  ==========================
+
+Five names needed care.
+
+The notes use ``q(t)`` both for the per-life table rate and for the decrement actually
+applied to the policy, which on a joint first-death policy is
+``1 - (1-q_1)(1-q_2)``. :func:`mort_rate_life` is the per-life rate and
+:func:`mort_rate` the policy decrement, so the joint combination has somewhere to live
+and the single-life case collapses to the same number.
+
+``q(t)`` and ``w(t)`` are **annual** rates in the notes and stay annual here, with
+:func:`mort_rate_mth` and :func:`lapse_rate_mth` carrying the monthly conversions
+``1 - (1 - q)^(1/12)`` and ``1 - (1 - w)^(1/12)``. That is the library-wide split — a
+bare ``*_rate`` is the annual rate everywhere, and only ``*_rate_mth`` is monthly — and
+it is what lets the assumption tables stay in the annual units they are quoted in.
+
+``w(t)`` is the lapse rate and ``w_cum(t)`` the cumulative lapse proportion that drives
+the selective-lapsation loading on *mortality*. Spelling them ``lapse_rate`` and
+``lapse_cum`` keeps the second from reading as a running total of the first, which it
+is not: it is a proportion of the original cohort, and the loading it feeds moves
+claims, not lapses.
+
+``E0`` and ``e(t)`` are the acquisition and maintenance expenses; both are inside
+:func:`expenses`, which is the library-wide name, with the claim expense ``ec x D(t)``
+kept out of it under :func:`claim_expenses` because the notes' worked-example table
+prints the two as separate columns.
+
+``pols_maturity`` has no symbol in the notes at all. The notes give the roll-forward as
+``l(t+1) = l(t)(1-q_m)(1-w_m)`` and, separately, terminate everything at month ``N``.
+Those do not reconcile in the final month: its survivors neither die nor lapse — their
+cover simply runs out — so without a term for that the roll-forward appears to lose
+lives with no cause. :func:`pols_maturity` names it, zero in every month but the last,
+so that
+
+    pols_if(t) - pols_if(t+1) = pols_death(t) + pols_lapse(t) + pols_maturity(t)
+
+holds for every ``t``; :func:`check_pols_roll_fwd` asserts it. It is bookkeeping
+determined by the notes' own rules, not an added assumption, and the name follows
+``BasicTerm_S.pols_maturity``. Note that it is *not* a maturity **benefit**: the amount
+paid is nil.
+
+.. rubric:: The monthly grid, and what it removes
+
+The notes take an annual grid as their base and a monthly one as its arbiter: the
+annual grid has to read the decreasing shape's monthly step-down as a **mid-year**
+balance ``B(12t + 6)``, to annualize the premium and carry it in advance with no
+allowance for a mid-year death or lapse, and to round the family income benefit's
+instalment count to six in the year of death and twelve thereafter. The notes are
+explicit that the first two are an offsetting pair of biases and that the monthly grid
+is what settles them.
+
+This model is that monthly grid, so none of those approximations is here. The
+decreasing benefit is the exact balance :func:`benefit_sched` ``(t)`` of the month the
+claim falls in; the premium is the contractual monthly premium ``P_m``, collected in
+the months it is actually due, and it stops the month the policy leaves; family income
+benefit instalments are counted one by one. What the annual grid could only offset, the
+monthly grid simply does not incur.
+
+Two further things follow. ``premium_mode`` is no longer inert: a policy paying
+annually is charged ``12 P_m`` in the first month of each policy year and nothing in
+the other eleven, which is a real difference in the timing of income on a grid that can
+see it. And the waiver of premium rider's 26-week deferred period, which the annual
+grid could only read as "incidence in year ``t``, waiver from year ``t + 1``", is
+carried explicitly as ``wop_defer_mths = 6`` months.
+
+The assumption tables are unchanged and stay in the annual units they are quoted in:
+``mort_table.csv`` is an annual rate by attained age, ``lapse_table.csv`` an annual rate
+by policy year. :func:`mort_rate_mth` and :func:`lapse_rate_mth` convert them with
+``1 - (1 - r)^(1/12)`` **[std]**, the notes' own monthly-grid convention, so twelve
+months compound back to the annual rate exactly. Both are stepped by policy year, not by
+month: the attained age advances on the policy anniversary, which is what an age-nearest-
+birthday basis means, and the lapse table is keyed by the contractual policy year.
+
+.. rubric:: No tail states
+
+This is the structural difference from ``Term_US_S``, and the notes list importing a
+U.S.-style post-level-term tail as a modelling pitfall. A UK term policy expires at the
+end of month ``N - 1``: there is no jump to ART rates, no post-level-term shock lapse,
+no mortality deterioration factor and no conversion option, so none of those cells exist
+here. What does exist and has no U.S. analogue is the family income benefit ledger
+below.
+
+.. rubric:: Terminal illness is not an extra benefit
+
+Terminal illness is a 100% **acceleration** of the death benefit under a two-limb
+12-month definition, not an additional cover: one decrement, one payment. Adding a
+separate terminal-illness decrement double-counts claims, which is the notes'
+first-listed pitfall, and the CMI "16" Series assured lives tables already include
+terminal illness. So ``mort_rate`` is the combined death-and-terminal-illness rate and
+there is no ``ti_rate`` anywhere in the model. The acceleration shifts payment earlier
+by up to twelve months; modelling that shift would need a separate terminal-illness
+diagnosis basis, which the subscriber-restricted tables do not provide, so it is left
+out on the monthly grid as it was on the annual one **[std]**.
+
+.. rubric:: The family income benefit ledger
+
+A death in month ``k`` on the ``fib`` shape triggers ``N - k`` monthly instalments of
+``I``, in arrears, ending at month ``N``. The instalments are an **annuity-certain**:
+once the claim is admitted they run to the end of the term regardless of any life, so
+the in-payment stream is decremented by neither mortality nor lapse. Only *new* claims
+carry ``l(t)``. Omitting the ledger — paying only the instalment falling in the month
+of death — understates the liability by up to ``N - 1`` months of income, and the notes
+list it as a pitfall.
+
+:func:`fib_cum` is that ledger: the expected number of streams already in payment at
+the start of month ``t``, ``sum of D(s) for s < t``. Each stream pays one instalment at
+the end of each month from the month of death onwards, so
+
+    claims(t, "FIB") = I x [D(t) + FIBcum(t)]
+
+and the whole stream for a death in month ``s`` totals ``N - s`` instalments, which is
+the notes' count at the exact death month with no rounding — the six-and-twelve
+bookkeeping the annual grid needed is gone. :func:`check_fib_ledger` rebuilds the
+month's instalment count from the death vector, with no reference to the recursion, and
+asserts the two agree in every projected month.
+
+The optional commutation module replaces a proportion :func:`fib_commute_rate` of the
+streams with a lump sum, the present value of the remaining instalments at the
+**[std]** snapshot rate ``r_c = 3%``. Contractually the insurer reduces the sum of the
+remaining instalments "fairly and reasonably" and no insurer publishes the basis, so
+the rate is a standardization; base take-up is zero and model point 4 exercises the
+other extreme.
+
+.. rubric:: Two mortality bases: applied and select
+
+UK assured-lives tables are **select** tables — TMNL16/TFNL16 have a 5-year select
+period, AM92 a 2-year one — so the mortality interface has to accept a rate that
+depends on duration since entry as well as attained age. But the notes' worked example
+is quoted as three applied rates, ``q(0) = 0.00055, q(1) = 0.00060, q(2) = 0.00065``,
+described as illustrative values in the shape of a non-smoker temporary assurance table
+and explicitly *not* taken from any CMI table. Three numbers rising at 9% a year are
+not consistent with a graduated select structure, where the wearing-off of selection
+alone moves the rate faster than that. Forcing them onto one would mean either a
+back-solved ultimate curve that is nearly flat at ages 35-37 or shipped cells that
+deviate from the notes. Both are shipped instead, and which applies is a model point
+column:
+
+``mort_basis = "applied"`` **[std]**
+    ``mort_table.csv`` is read as the annual rate actually applied: no select factor,
+    no proxy scaling. Model points 1-6 and 8; point 1 is the anchor cell and
+    reproduces the worked example to the penny.
+
+``mort_basis = "select"``
+    the same table is read as an **ultimate** basis and multiplied by
+    :func:`select_factor` and by ``mort_scale``, the notes' **[std]** 75% proxy
+    for improvement from the public "00" Series era to the 16-Series era. Model point
+    7. This is the shape a production run takes once licensed tables are dropped in —
+    replacing the two CSVs changes the basis with no formula change.
+
+Both are standardizations. The shipped table is a **[std]** construction throughout:
+the M/N cells at ages 35-37 are the notes' illustrative vector, and every other cell is
+a 9% p.a. geometric extension in age with a 2.2 smoker and a 0.70 female factor, each
+row tagged in the file's ``provenance`` column. It is not a published table and no
+conclusion about UK mortality should be drawn from it.
+
+.. rubric:: Modules that are off in the base run
+
+Four of the notes' optional constructions are implemented and switched off, so that the
+base run reproduces the worked example while the machinery stays visible and testable:
+
+- **Selective lapsation**, ``q_eff = q (1 + lambda max(0, w_cum - w_ref))``, with
+  ``lambda = 0``. Healthier lives lapse, so persisters are progressively impaired; the
+  notes rate it the third-largest lever on a long-term block.
+- **Rebroking**, ``M_reb = min(2, max(1, P_inforce / P_market))`` on the lapse rate,
+  with ``premium_market_ratio`` at 1. Guaranteed premiums rule out premium-shock
+  lapse, so falling market rates for the attained age are the economic driver instead.
+  The Reference is a flat scalar, so the multiplier is level in ``t``; a market premium
+  path would be another input table.
+- **Commission clawback** on lapse inside the clawback window, linear in months in
+  force, with ``clawback_mths`` at 0. Set it to 48 for the notes' four-year rule. The
+  months in force at the end of month ``t`` are ``t + 1`` exactly, so on this grid the
+  linear run-off is read month by month rather than in twelve-month jumps.
+- **Waiver of premium**, with ``wop`` false on every model point but 7: each life in
+  force is active, in the deferred period or waived, and the active fraction follows a
+  two-state incidence/recovery chain, which feeds the waived one. Both its incidence
+  basis and its extra premium are **[std]** placeholders: no public UK incidence basis
+  for the work-tasks definitions exists in the sources. The 26-week deferred period is
+  carried as ``wop_defer_mths = 6`` months between incidence and the first waived
+  premium **[std]**, and mortality and lapse are assumed independent of the waiver
+  state **[std]**, which is what lets the waived population be carried as a fraction
+  rather than as a separate decrement.
+
+.. rubric:: Sign convention
+
+The notes' ``CF(t)`` is already **income positive** — "+ = inflow" — which is the
+library-wide sign of :func:`net_cf`, so unlike the whole life and payout annuity models
+there is no ``liability_cf`` companion to publish: one stream, one sign, one name.
+
+.. rubric:: Lapse pays nothing
+
+There is no surrender value and no paid-up value at any duration, so a lapse is a pure
+decrement: it moves ``pols_if`` and pays nothing. ``claims(t, "LAPSE")`` exists and
+returns zero, and ``result_cf()`` carries the zero column, because the notes list a
+non-zero lapse row as a pitfall imported from US models with cash surrender values —
+a column of zeros states the product fact where a missing column would only hide it.
+
+--- product docs product-spec.md ---
+# Product Specification
+
+**Status:** Draft, 2026-08-03 (all cited sources accessed 2026-08-03).
+
+**Scope note.** This is a *standardized composite specification* assembled for reference
+liability cash-flow modeling. It does not describe any single insurer's product. Facts
+carrying a source tag — [S#] (primary product documents) and [R#] (regulatory/actuarial
+references), both numbered per `_research/term-assurance.md` and resolved in
+`sources.md` (same directory; numbering frozen, never renumbered), and [REG-R#] (the
+cross-product reference library `references/regulatory-and-actuarial-references.md`,
+whose own R-numbering is distinct; research provenance in
+`_research/regulatory-actuarial.md`) — were extracted from the cited document. Values
+marked **[std]** are standardizations introduced for the reference implementation; each
+[std] table row carries a footnote giving the rationale and the observed range across
+insurers. Facts the research file could not verify are flagged [unverified]. The
+composite is drawn from three insurers' current retail products: one carrier's four
+separate level, decreasing, increasing and family-income products [S1]–[S5], a second
+carrier's single combined life policy [S6] [S7], and a third carrier's menu-plan life
+cover [S8] [S9].
+
+---
+
+## Product overview and market role
+
+UK term assurance is long-term insurance business, Regulated Activities Order Class I
+"Life and annuity" — contracts of insurance on human life [R6]. It is a pure protection
+product: a guaranteed level premium buys a death benefit for a fixed term, with **no
+savings or investment element, no surrender value, and no paid-up value** — if premiums
+stop, the policy lapses and nothing is payable regardless of how long it was held
+[S6] [R8]. The FCA's market taxonomy distinguishes level term assurance, decreasing term
+assurance (commonly tracking a repayment mortgage), increasing term assurance,
+renewable term assurance, and family income benefit — the last described by the FCA as
+"an ongoing monthly income" that "can be considered as a decreasing term assurance"
+[R8].
+
+Term assurance was the most purchased UK pure protection product in 2023: 436,000 new
+term assurance policies were issued (against 1,065,000 new accelerated critical illness
+policies) and 3.119m term assurance policies were in force; the top 5 insurers wrote
+approximately 80% of new business premiums, and 79–87% of mortgage-related term
+assurance over 2021–24 [R8]. The ABI average term assurance claim value in 2023 was
+£54,600 [R8]. Distribution is intermediary-dominated with ~96% of commission paid
+upfront, clawback periods of 2–4 years, and insurer Distribution Quality Management
+systems tracking lapses [R9]. Reinsurers take a substantial share of the mortality risk
+and influence pricing and product design [R8]; the frequently cited 70–90%+ cession
+range is [unverified].
+
+All three sourced insurers embed terminal illness cover (accelerated payment of the
+death benefit on a sub-12-month life expectancy) at no extra cost [S1] [S6] [S8] [R8], and
+all three guarantee premiums for life-only cover [S2] [S6] [S9]. **A key contrast with US
+term life:** the UK policy simply expires at the end of the term. There is no US-style
+post-level-term annually-renewable tail, and renewal/conversion options are not
+standard in the current UK retail market (see Contractual mechanics — Expiry).
+
+---
+
+## Representative specification
+
+### Product identity and issue rules
+
+| Parameter | Representative value | Basis |
+|---|---|---|
+| Design type | Guaranteed-premium term assurance; non-participating; no cash values | [S2] [S6] [S9] [R8] |
+| Benefit shape (model-point parameter) | (i) level lump sum; (ii) decreasing lump sum (mortgage protection); (iii) family income benefit (FIB, monthly income) | [S2] [S6] [S8]; packaging **[std]** (1) |
+| Lives basis | Single life, or joint life first death (optional) | [S1] [S2] [S6]; scope **[std]** (2) |
+| Regulatory class | Long-term insurance, Class I (life and annuity) | [R6] |
+| Entry ages | 18–77 (decreasing: 18–74; FIB: 18–64) | [S2] [S3] [S7]; envelope **[std]** (3) |
+| Maximum expiry age | 90th birthday (FIB: 70th birthday) | [S2] [S3] [S7]; envelope **[std]** (3) |
+| Policy term | 1–50 years (decreasing: 5–50; FIB: 5–40); terminal illness cover requires term ≥ 2 years | [S2] [S4] [S7]; envelope **[std]** (3) |
+| Maximum sum assured | £10,000,000 level/decreasing (subject to underwriting); FIB £10,000/month | [S2] [S4]; adoption **[std]** (4) |
+| Minimum premium | £5/month | [S5]; adoption **[std]** (5) |
+| Residence at outset | UK resident (one carrier: living in the UK ≥ 183 days in the last tax year; another also admits Channel Islands/Isle of Man/Gibraltar) | [S1] [S6] |
+| Anchor model cell | Male 35 non-smoker, single life, level shape, term 25 years, sum assured £150,000, premium £12.00/month | **[std]** (6) |
+
+Footnotes to [std] rows:
+
+1. Packaging varies: one carrier writes one policy with three payout bases [S6] [S7];
+   a second, a menu plan with five payout shapes (level/increasing/decreasing lump sum,
+   level/increasing income) [S8]; the third sells the shapes as four separate
+   products [S2]. The composite treats benefit shape as a model-point parameter with
+   three values (increasing-shape products are represented via the indexation option
+   instead).
+2. Joint life first death is the standard joint basis across all three insurers
+   [S1] [S2] [S6]. One carrier additionally writes dual life and joint life second event
+   [S9]; both are excluded from the composite.
+3. Envelope = the limits of two of the three carriers, which agree closely (entry to
+   77, expiry by 90, terms 1–50 [S2] [S3] [S7]); FIB limits per the family-income
+   product of one of them (entry to 64, expiry by 70, terms 5–40 [S2] [S4]). The third
+   carrier is materially wider (entry 18–88, expiry to 89, terms 1–72 [S9]) and is
+   treated as an outlier. The minimum-expiry-age-29 rule seen at one carrier [S2] [S3]
+   is unique to it and not carried into the composite. Terminal illness cover is not
+   provided on that carrier's 1-year (2-year increasing-shape) minimum terms [S2]; TIC
+   automatic for terms of 2+ years [S4].
+4. One carrier publishes £10m (level/decreasing), £4m increasing, £10,000/month family
+   income (£4,000 with CI) [S2] [S4]; a second publishes no monetary maximum [S6]; the
+   third is unlimited (£5m cap with the increasing option) [S9].
+5. Only one carrier publishes a value ("Cover from only £5 a month", "Fixed premiums
+   from £5 a month") [S5]; another references a "minimum premium limit" without a
+   public value [S6]; the often-quoted market range of £5–£10/month is [unverified].
+6. Premium rates are not public — retail premiums are quote-engine outputs, and no
+   insurer publishes per-mille rate tables (research gap; the per-mille
+   characterisation of UK protection pricing is itself [unverified]). The £12.00/month
+   anchor premium is a pure modeling value. Sum assured £150,000 is a round-number
+   standardization; the ABI average term claim of £54,600 (2023, whole in-force) [R8]
+   anchors the order of magnitude, with new mortgage-related business typically larger.
+
+### Premiums
+
+| Parameter | Representative value | Basis |
+|---|---|---|
+| Premium basis | Level, guaranteed for the full policy term (life-only cover) | [S2] [S6] [S9] |
+| Frequency | Monthly (annual available); composite default monthly | [S1] [S6]; default **[std]** (7) |
+| Payment method | Direct debit, in sterling (one carrier: from a UK, Channel Islands, Isle of Man or Gibraltar bank account) | [S6] |
+| Rating factors | Age, smoker status, health, lifestyle, occupation, type/amount of cover; gender-neutral | [S7] [R8]; gender neutrality [unverified] (8) |
+| Rate structure | Not public (quote-engine pricing); the office premium is a model-point input, backed by a **[std]** mortality proxy basis in the technical notes | gap; **[std]** (8) |
+| Annual-mode refund at claim | One carrier refunds the remaining months' premium in the policy year on a full-cover claim; not modeled | [S1]; scope **[std]** (7) |
+
+7. Monthly direct debit is the dominant retail mode (one carrier requires direct debit
+   [S6]); the composite standardizes on monthly and ignores the annual-mode claim-time
+   refund [S1] and that carrier's deduction of grace-window unpaid premiums from claims
+   [S6] as immaterial modal refinements.
+8. Disclosed rating factors: one carrier lists age, occupation, health, lifestyle,
+   smoking habits, type and amount of cover [S7]; FCA adds that reinsurers shape
+   risk-based adjustments [R8]. None of the three insurers lists sex as a rating
+   factor, but the gender-neutral pricing requirement itself was not confirmed from a
+   fetched document [unverified]. No insurer publishes premium rate tables — the
+   technical notes specify a [std] mortality proxy basis from public tables and take
+   the office premium itself as a model-point input (no premium-rate table is
+   constructed).
+
+### Benefit provisions
+
+| Parameter | Representative value | Basis |
+|---|---|---|
+| Death benefit — level shape | Sum assured, constant | [S1] [S6] |
+| Death benefit — decreasing shape | Outstanding balance of a notional capital-and-interest (repayment) mortgage, decreasing monthly at schedule rate `j` | [S1] [S6] [S8] |
+| Decreasing schedule rate `j` | Client-selected at outset; representative default 6% p.a. | observed range [S4] [S8] [S9] [S6]; pick **[std]** (9) |
+| Death benefit — FIB shape | Monthly income `I` from death (paid in arrears) to the end of the term; representative `I` = £1,000/month | [S2] [S6] [S8]; value **[std]** (10) |
+| FIB commutation | Remaining instalments commutable to a lump sum, reduced "fairly and reasonably" for early payment | [S6] [S8] |
+| Terminal illness benefit | 100% acceleration of the death benefit on a two-limb definition: (i) no known cure / progressed beyond cure, and (ii) consultant's opinion of death expected within 12 months; amount = cover calculated at the date the definition is met; included at no extra cost, terms ≥ 2 years | [S1] [S6] [S8] [R8]; term floor [S2] [S4] |
+| Suicide exclusion | No payment if death results from suicide or intentional self-inflicted injury within 12 months of commencement; the only standard exclusion | [S1] [S6] [S8] |
+| Other exclusions | None standard; case-by-case underwriting exclusions may appear in the policy schedule | [S1] [S3] |
+| Payout ends the policy | Policy terminates on payment of the (single) main benefit; joint policies pay once | [S1] [S6] [S8] |
+| Expiry | Cover ceases at the end of the term; no maturity value, no renewal, no conversion | [S1] [S2] [S6] [S8] [R8] |
+
+9. Observed: one carrier — the client chooses the decreasing rate from 5%, 7%, 8% or
+   10% [S4], the rate appearing in the policy schedule [S1]; a second — default
+   schedule at a yearly rate of 6%, or a chosen rate in 0%–15% where the
+   mortgage-interest-rate feature applies [S8] [S9]; the third — a fixed rate set at
+   application and shown in the schedule, value/range not published [S6] [S7]. 6% is
+   chosen as the representative default because it is the only observed insurer
+   *default* [S8] and sits inside both the first carrier's menu range (5–10%) [S4] and
+   the second carrier's selectable range [S8] [S9]. Two of the three carriers warn that
+   cover may not repay the mortgage if the actual loan rate exceeds the schedule rate
+   [S1] [S3] [S8].
+10. FIB benefit is expressed as a monthly amount [S6]; one carrier's family-income
+    product caps it at £10,000/month (£4,000 with CI) [S2]. £1,000/month is a
+    round-number modeling value (£12,000/year, same order as the anchor lump-sum cell
+    over a mid-length run-off).
+
+### Options
+
+| Parameter | Representative value | Basis |
+|---|---|---|
+| Indexation (RPI) option | At each anniversary, cover increases by the 12-month RPI change, capped at 10%; no increase if RPI ≤ 0%; premium increases by 1.5 × the cover increase %, capped at 15%; option removed after 3 consecutive declines | [S1] [S2] [S6] [S7]; composite **[std]** (11) |
+| FIB under indexation | Fixed 3%/5% escalation variants exist with instalments continuing to increase during payment; excluded from the composite | [S6] [S7]; scope **[std]** (11) |
+| Guaranteed insurability option (GIO) | On life events (marriage/civil partnership, divorce/dissolution, birth/adoption, mortgage increase, salary increase): increase without further underwriting, capped at the lower of 100% of original cover and £200,000 across all exercises; exercise within 6 months of the event; all lives under 55; written as a new policy at then-current rates | [S1] [S6]; composite **[std]** (12) |
+| Waiver of premium (WOP) | Optional, extra premium; premiums waived after a 26-week deferred period of incapacity (own-occupation definition, specified-work-tasks fallback), until recovery, claim, or expiry | [S1] [S2]; composite **[std]** (13) |
+
+11. Observed indexation bases: one carrier — RPI, no increase if the change is below
+    1%, cover cap 10%, premium × 1.5 capped 15% [S1] [S2]; a second — RPI (measured
+    over the 12 months ending 12 weeks before the anniversary month) capped 10% with
+    premium × 1.5 capped 15%, or fixed 3%/5%, RPI ≤ 0% → no change [S6] [S7]; the third
+    — RPI with a minimum of 2% and maximum of 10%, or fixed 2–5%, premium × 1.2
+    [S8] [S9]. The composite takes RPI/10%-cap/×1.5/15%-cap (the mode of the first two
+    [S1] [S2] [S6] [S7]), the ≤ 0% floor of the second [S6], and the
+    3-consecutive-declines removal rule (the first two; the third removes after 2
+    [S8]). The second carrier's FIB-shape escalation uniquely carries no premium
+    increase [S6]; the third's income shapes increase premiums × 1.2 [S8]; both
+    excluded.
+12. Observed GIO caps: one carrier — lower of 100% of original cover and £200,000,
+    events exercised within 6 months, not after age 55 [S1] (family-income variant
+    capped at £1,400/month [S2]); a second — total across exercises lower of
+    original cover and £200,000 (FIB: £8,000/year equivalent), new policy within 180
+    days of the event, repeatable until 55 [S6]; the third — lowest of half the
+    original cover and £200,000 (income covers: £10,000/year) [S8]. The composite
+    takes the £200,000/100% cap and 6-month window; all three implement the increase
+    as a separate policy at then-current rates [S1] [S6] [S8].
+13. Observed WOP: one carrier — 26 consecutive weeks of incapacity before waiver;
+    own-occupation, or 3-of-6 specified work tasks if not in paid work [S1] [S2];
+    a second — deferred period per the policy schedule; own-occupation, or 2-of-6 work
+    tasks where work stopped > 12 months before; claims to age 71 [S6] [S7]; the third
+    — no WOP exists on the plan (zero occurrences in the 84-page plan details)
+    [S8]. The composite includes WOP as an optional rider with the first carrier's
+    26-week deferred period [S1] (the only concretely published deferral).
+
+### Termination and values
+
+| Parameter | Representative value | Basis |
+|---|---|---|
+| Surrender value | None ("This isn't the kind of policy that you can 'cash in'") | [S6] [R8] |
+| Paid-up value | None | [S1] [S6] [S8] |
+| Grace period | 60 days from each due date; claims in the window paid net of unpaid premiums; cancellation (lapse) after 60 days, no refund | [S1] [S6] |
+| Cooling-off | 30 days from commencement, full premium refund | [S1] [S6] |
+| Reinstatement | No general contractual reinstatement right in the fetched conditions; not modeled | scope **[std]** (14) |
+| Misrepresentation remedies | Careless: policy amended to the terms that would have applied — if higher premiums would have applied, cover reduced to (premium actually charged × original cover ÷ higher premium); deliberate/reckless: cancellation and refusal of claims | [S1]; statutory frame [REG-R20] |
+
+14. One carrier's suicide clause runs "from the date cover started or restarted"
+    [S8], implying some restart mechanism, but no fetched document sets out a general
+    reinstatement provision; the composite terminates lapsed policies finally.
+
+---
+
+## Contractual mechanics
+
+### Premium provisions
+
+The office premium is level and guaranteed for the full term for life-only cover
+[S2] [S6] [S9]: monthly premium `P_m` (composite default mode), with the annualized
+premium `P_a = 12 × P_m` used where a figure per policy year is wanted. The model runs
+on a monthly grid, so `P_m` is charged in the month it falls due and the annual mode is
+twelve months' premium in the first month of each policy year. Premiums are due
+monthly by direct debit [S6]; a 60-day grace period applies from each due date, after
+which the policy is cancelled with no refund and no residual value [S1] [S6]. There are
+no premium reviews on the composite: reviewable premiums exist in the market only on
+critical illness covers attached to these chassis [S2] [S6] [S8], which are out of
+scope. If the indexation option is exercised, the premium increases by 1.5 × the
+applied cover increase percentage (cap 15% p.a.) — the only in-force mechanism by
+which the premium can change, apart from policyholder-requested alterations, which
+are out of scope [S1] [S2] [S6].
+
+### Death and terminal illness benefit
+
+Let `n` = term in years, `N = 12n` months, `k` = completed policy months at the date
+of claim, `SA0` = initial sum assured.
+
+**Level shape.** Benefit `DB = SA0` (times the cumulative indexation factor if the
+option is exercised) [S1] [S6].
+
+**Decreasing shape (mortgage protection).** The benefit is the outstanding balance of
+a notional repayment (capital-and-interest) loan of `SA0` over `N` months at the
+schedule rate, decreasing monthly, while premiums stay level [S1] [S6] [S8]:
+
+    j_m = (1 + j)^(1/12) − 1                      (monthly effective schedule rate) [std convention]
+    B(k) = SA0 × [(1+j_m)^N − (1+j_m)^k] / [(1+j_m)^N − 1]
+
+with `j` = 6% **[std]** (footnote 9). Since `(1+j_m)^12 = 1+j`, whole-year balances
+reduce to `B(12t) = SA0 × [(1+j)^n − (1+j)^t] / [(1+j)^n − 1]`. The conversion of the
+insurer's quoted "yearly interest rate" [S8] to a monthly rate is standardized as the
+effective-rate root **[std]**; a nominal-/12 convention is a permissible variant and
+the difference is small at these rates.
+
+**Family income benefit shape.** On death (or terminal illness acceptance) at month
+`k`, the policy pays `I` per month, in arrears, from the claim to the end of the term
+— `N − k` instalments [S2] [S6] [S8]. The instalment stream is an annuity-certain: it
+does not depend on any life after the claim. The claimant may commute remaining
+instalments to a lump sum, reduced "fairly and reasonably" to reflect early payment
+[S6] [S8]; the commutation basis is insurer-discretionary (see technical notes,
+assumption class (b)). The FCA characterises FIB as decreasing term assurance in
+present-value terms: the maximum possible remaining payments reduce over time [R8].
+
+**Terminal illness.** The full death benefit is accelerated when both limbs of the
+definition are met — (i) the illness has no known cure or has progressed beyond cure,
+and (ii) the attending consultant expects death within 12 months [S1] [S6] [S8] [R8].
+The amount paid is the cover amount calculated at the date the definition is met, so
+for the decreasing shape a TI payment can be lower than a later death payment would
+have been [S1]. Payment of the benefit ends the policy [S1] [S6] [S8]. For modeling,
+TI is a timing acceleration of the same benefit, not an additional benefit (see
+technical notes).
+
+**Suicide exclusion.** No benefit is paid if death results from suicide or
+intentional self-inflicted injury within 12 months of commencement [S1] [S6] [S8]
+(one carrier frames it as the "first year" [S1]; another runs it from start or restart
+and excludes self-inflicted TI claims at any time [S8]).
+
+### Joint life
+
+The composite joint basis is joint life first death: one benefit, paid on the first
+death or terminal illness of either life, ending the policy [S1] [S2] [S6]. Separation
+options (splitting a joint policy into two single-life policies on divorce/
+dissolution or mortgage change without full underwriting) exist at two of the three
+carriers [S1] [S6] but are out of scope, as is one carrier's replacement-cover option
+for the surviving life after a first-death claim [S1].
+
+### Expiry — no post-term tail (UK vs US)
+
+At the end of the term the policy simply expires: cover ceases, nothing is payable,
+and there is no maturity value [S1] [S6] [S8] [R8]. **There is no US-style post-level-term
+annually-renewable tail.** Renewal and conversion options are not standard in the
+current UK retail market: none of the three insurers' fetched current products
+contains a renewal or conversion option, and one carrier's old conversion option is
+explicitly "no longer offered" [S2]. The FCA records renewable term assurance as
+offered in the UK market [R8], so a renewal feature should be treated as an optional
+extension of the reference model, never as core. A projection model therefore
+terminates all states at month `N` with no tail liability.
+
+---
+
+## Riders and options
+
+**In scope (modeled or parameterized):**
+
+- **Terminal illness benefit** — embedded, no extra premium, terms ≥ 2 years
+  [S1] [S6] [S8] [S2] [S4]; modeled as claim-timing acceleration.
+- **Indexation (RPI) option** — per the Options table; modeled via the cumulative
+  indexation factor with take-up behavior in the technical notes [S1] [S6] [S8].
+- **Guaranteed insurability option** — described; generates new policies at market
+  rates, so it creates no liability on the modeled policy and is not projected
+  **[std scope]** [S1] [S6] [S8].
+- **Waiver of premium** — optional rider; 26-week deferral [S1]; a premium-waiver
+  state is sketched in the technical notes but excluded from the base projection
+  **[std scope]**.
+
+**Out of scope:** critical illness cover and CI riders (guaranteed or reviewable
+premiums) [S2] [S6] [S8]; one carrier's fracture and treatment benefits [S6];
+children's covers; free pre-completion covers (free life cover ≤ £300,000 / accidental
+death benefit ≤ £300,000 at one carrier [S2]; house purchase cover ≤ £500,000 at
+another [S6]); joint-policy separation and replacement options [S1] [S6]; one carrier's
+mortgage repayment guarantee (pays the actual outstanding mortgage balance rather than
+the notional schedule) [S8]; dual life and joint life second event bases [S9];
+renewable/convertible term (not present in any fetched current product [S2] [R8]);
+commutation of FIB during payment is described contractually by one carrier but not
+exercised in the base model [S6].
+
+---
+
+## Variations across insurers
+
+1. **Packaging.** Separate single-shape products ([S2]) vs one policy with three
+   payout bases ([S6]) vs a menu plan with five shapes including income options
+   ([S8]). Composite: one chassis, benefit shape as a parameter — the second of those
+   three structures [S6], which maps cleanly to a model-point field.
+2. **Age/term envelope.** Two of the three carriers agree closely (entry to 77, expiry
+   by 90, terms 1–50) [S2] [S3] [S7]; the third is much wider (18–88, expiry 89, terms
+   to 72) [S9]. Composite: the two-carrier envelope [S2] [S3] [S7] — two of three
+   insurers, and the tighter, more typical bounds.
+3. **Decreasing schedule rate.** Client-picked menu 5/7/8/10% ([S4]) vs default
+   6% or chosen 0–15% ([S8] [S9]) vs fixed rate in the schedule, value unpublished
+   ([S6] [S7]). Composite: client-selected with 6% default (footnote 9). One carrier's
+   actual-balance mortgage repayment guarantee [S8] is a distinctive design
+   and excluded.
+4. **FIB premium under escalation.** At one carrier, escalating FIB instalments carry
+   no premium increase [S6]; at a second, income shapes increase premiums × 1.2 [S8];
+   the third's family-income product increases premiums × 1.5 [S2]. Composite: FIB
+   escalation excluded entirely — the variation is too wide to standardize honestly.
+5. **Indexation loading.** Premium multiplier 1.5 at two carriers ([S1] [S2],
+   [S6] [S7]) vs 1.2 at the third ([S8]); RPI floor: <1% no increase ([S1]) vs ≤0%
+   ([S6]) vs 2% minimum applied ([S8]). Composite: ×1.5 (the mode) with the ≤0%
+   floor [S6].
+6. **GIO caps.** 100% of original cover at two carriers ([S1], [S6]) vs 50% at the
+   third ([S8]); all cap at £200,000. Composite: 100%/£200,000.
+7. **Waiver of premium.** 26-week deferral, 3-of-6 tasks fallback ([S1]) vs
+   schedule-set deferral, 2-of-6 tasks ([S6]) vs not offered at all ([S8]).
+   Composite: optional rider, 26-week deferral — the published mode; the third carrier
+   shows WOP is not universal [S8].
+8. **Suicide clause.** Year one ([S1]) vs 12 months ([S6]) vs 12 months
+   from start or restart ([S8]). Substantively identical; composite: 12 months.
+9. **Minimum premium.** £5/month published at one carrier ([S5]) vs no published value
+   at the other two, one of which references a "minimum premium limit" without giving a
+   value ([S6]). Composite: £5/month, the only public value.
+10. **What does not vary.** Guaranteed level premiums for life-only cover, embedded
+    terminal illness on the two-limb 12-month definition, no surrender or paid-up
+    values, and expiry without value are uniform across all three insurers
+    [S1] [S2] [S6] [S8] [S9]; the 60-day grace and 30-day cooling-off are documented at
+    two of the three carriers [S1] [S6] (not extracted from the third's plan details).
+    These are the invariant core of the composite.
+
+---
+
+## Regulatory context
+
+**Prudential — Solvency UK (PRA).** The PRA concluded the Solvency II Review with
+PS15/24 (15 November 2024); Solvency II assimilated law was replaced by PRA rules "in
+full from the end of 2024", the reformed regime to be known as "Solvency UK" [R5].
+For a term assurance liability model the operative valuation rules are: the best
+estimate is the probability-weighted average of future cash-flows, discounted on the
+relevant risk-free term structure, on realistic assumptions, gross of reinsurance
+(reinsurance recoverables separate) [R1]; the projection must include benefit
+payments, expenses, premiums, intermediary payments and policyholder-charged taxation
+[R2]; and the contract boundary for guaranteed-premium term assurance is the full
+policy term, because the insurer has no unilateral right to reprice — reviewable
+premium business must instead be tested under the "premiums fully reflect the risks"
+rules [R3]. Technical provisions are best estimate plus risk margin [REG-R1]; the
+risk margin uses a 4% cost-of-capital rate with a life risk-tapering factor λ = 0.9
+(floor 0.25) [REG-R4] — cited, not reproduced, in this library.
+
+**Conduct — FCA.** Pure protection distribution is conducted under ICOBS, which
+applies to non-investment insurance contracts [REG-R11]; the customer's best
+interests rule is ICOBS 2.5.-1R, sitting alongside PROD 4 product governance and the
+Consumer Duty [R9] [REG-R12]. The FCA's pure protection market study (MS24/1) is the
+current conduct backdrop, examining commission structures, lapse patterns, and the
+value chain including reinsurer influence [R8] [R9].
+
+**Classification and consumer law.** Term assurance is Class I long-term business
+under the RAO 2001, Schedule 1 Part II [R6]. Consumer misrepresentation remedies
+follow the CIDRA 2012 regime (reasonable-care duty; graduated remedies for
+deliberate/reckless vs careless misrepresentation) [REG-R20], which one carrier's
+policy remedies mirror contractually [S1]. FSCS protection is 100% of a valid claim
+with no upper limit [S1].
+
+**Tax.** Protection policies are written to satisfy the qualifying-policy conditions
+(one carrier's conditions reference para 19(3) of Schedule 15 to ICTA 1988 for option
+compatibility) [S1]; benefits are commonly stated to be free of income and capital
+gains tax [unverified — not confirmed from a fetched document]. Death benefits paid
+to the estate may attract inheritance tax unless the policy is written in trust or
+benefits pass to a spouse/civil partner; trusts are the promoted IHT route [S7]. At
+insurer level, post-2012 protection business is excluded from BLAGAB and taxed on
+trade profits under Finance Act 2012 Part 2 — a per-product tax-basis flag, not a
+cash-flow driver, in this library [REG-R17].
+
+**Professional standards.** Technical actuarial work on UK term assurance (pricing,
+reserving, technical provisions) falls under FRC TAS 100 v2.0 (effective 1 July 2023)
+[R15] and TAS 200: Insurance v2.0 (effective 1 January 2025) [R16].
+
+<!-- BEGIN generated citation links -- regenerate with tools/gen_citation_links.py -->
+[R1]: #uklib-term_assurance-r1
+[R15]: #uklib-term_assurance-r15
+[R16]: #uklib-term_assurance-r16
+[R2]: #uklib-term_assurance-r2
+[R3]: #uklib-term_assurance-r3
+[R5]: #uklib-term_assurance-r5
+[R6]: #uklib-term_assurance-r6
+[R8]: #uklib-term_assurance-r8
+[R9]: #uklib-term_assurance-r9
+[REG-R1]: #uklib-reg-r1
+[REG-R11]: #uklib-reg-r11
+[REG-R12]: #uklib-reg-r12
+[REG-R17]: #uklib-reg-r17
+[REG-R20]: #uklib-reg-r20
+[REG-R4]: #uklib-reg-r4
+[std]: #uklib-std
+[unverified]: #uklib-unverified
+<!-- END generated citation links -->
+
+
+--- product docs model.md ---
+# Implementation Notes
+
+**Status:** Draft, 2026-08-15. Built from
+[`products/term_assurance/technical-notes.md`](technical-notes.md);
+the product it implements is specified in
+[`product-spec.md`](product-spec.md).
+
+> **This is a mechanics demonstration, not a pricing or reserving result.** The
+> contractual mechanics are sourced — the decreasing-shape amortization, the family
+> income benefit as an annuity-certain, terminal illness as an acceleration rather than
+> an extra benefit, the absence of any surrender value, the indexation caps. Every
+> quantitative assumption is a **[std]** standardization: no UK insurer publishes
+> premium rate tables (pricing is quote-driven, and only the £5/month minimum is
+> public [S5]), and the current CMI "16" Series assured lives tables are
+> subscriber-restricted [R11]. Replace them with company data and licensed tables
+> before drawing any conclusion from the numbers.
+
+## Run it
+
+```bash
+python products/term_assurance/run.py
+```
+
+Three lines to the same thing:
+
+```python
+import modelx as mx
+model = mx.read_model("products/term_assurance/Term_UK_S")
+model.Projection[1].result_cf()
+```
+
+`Projection` takes a `point_id`; `Projection[1]` is the worked-example anchor cell.
+`result_cf()` returns a tidy `DataFrame` indexed by `t` — the 0-based **month** index
+from issue, policy year = `t // 12 + 1` — with one column per cash flow line.
+
+The model and its `Projection` Space both carry docstrings — `model.doc` describes the
+product and the projection basis, and `model.Projection.doc` holds the full mapping
+between the technical notes' symbols and the cells names.
+
+## No tail states — the structural contrast with `Term_US_S`
+
+`t` runs 0 … `proj_len() − 1`, where `proj_len()` = `term_mths()` = `12 ×
+policy_term()` is the number of policy months, and **there is nothing after it**. Cover ceases at the end of the term
+with no maturity value, no renewal and no conversion [S1] [S2] [S6] [S8] [R8].
+
+That is the one difference from this library's U.S. term model that changes the shape
+of the liability rather than a parameter. `Term_US_S` runs a *post-level-term* phase:
+premiums jump to ART rates at the end of the level period, a shock lapse takes 80% of
+the block, the survivors are loaded for mortality deterioration, and coverage continues
+to attained age 95. None of that exists here — no `phase`, no `jump_ratio`, no
+`shock_lapse_rate`, no `plt_mort_factor`, no `conv_rate`. The notes list importing a
+U.S.-style post-level-term tail as a modelling pitfall precisely because it materially
+misstates UK term liabilities.
+
+What has no U.S. analogue, in the other direction, is the **family income benefit**
+ledger below.
+
+## Monthly, and what that removes
+
+The grid is monthly, the frequency the contract is written in: the premium is quoted
+and collected per month, the decreasing shape's benefit steps down per month, and the
+family income benefit is paid per month. Two approximations an annual grid would need —
+and which the notes call an offsetting pair, with the monthly grid as their arbiter —
+therefore do not arise here:
+
+- the decreasing shape's death benefit is the **exact** schedule balance `B(t)` of the
+  month the claim falls in, not the mid-year balance `B(12t + 6)`;
+- the premium is the contractual `P_m`, collected in the months it is due and stopping
+  the month the policy leaves, so nothing overstates income.
+
+Applying either correction on top of this grid would double-count a correction for a
+bias that is no longer there, which is why the notes' pitfall list now says so
+explicitly.
+
+Two smaller things follow. `premium_mode` is **live**, not inert: an annual payer is
+charged `12 × P_m` in the first month of each policy year and nothing in the other
+eleven, which is a real difference in the timing of income on a grid that can see it.
+And the waiver rider's 26-week deferred period is carried as `wop_defer_mths = 6`
+months between incidence and the first waived premium, where an annual grid could only
+round it to "incidence in year `t`, waiver from year `t + 1`".
+
+The assumption tables are unchanged and stay in the annual units they are quoted in.
+`mort_rate(t)` and `lapse_rate(t)` are the **annual** rates for the policy year
+containing month `t`, and `mort_rate_mth(t)` and `lapse_rate_mth(t)` convert them with
+`1 − (1 − r)^(1/12)` **[std]**, the notes' own convention. Because that conversion
+compounds back exactly and both rates are constant within a policy year, `pols_if(12y)`
+is the in-force an annual-grid projection of the same table would report at the `y`-th
+anniversary — `pols_if(12) = 0.899505` and `pols_if(24) = 0.827048` on the anchor cell,
+the annual model's own figures. `tests/test_term_assurance_uk.py` asserts that identity
+across the whole projection, and it is the cheapest way to catch a `q/12` conversion.
+
+## The time index
+
+`t` is 0-based and counts policy months from issue, lifelib's own 0-based convention
+for a monthly model (`basiclife/BasicTerm_S`, `savings/CashValue_SE`; contrast
+`annuallife/TradLife_A`, whose `t` is a policy year). So: `t = 0` is the issue month,
+`duration(t) = t // 12` is the completed policy years, `duration_mth(t) = t` is the
+elapsed months, `age(t) = age_at_entry() + duration(t)`, `pols_if(0) = pols_if_init()`,
+and the frame is `range(proj_start(), proj_len())` — `range(proj_len())`,
+`proj_len()` rows, for a point projected from issue. `proj_len() = term_mths() = 12n`
+is the *number* of months, the exclusive end; the last row is `t = proj_len() − 1` and
+`pols_maturity` fires there. Month `t` runs from time `t` to time `t + 1`: `pols_if(t)`
+is the count at its start, premiums and maintenance expense fall at its start, claims
+and lapses at its end, so `pols_if(t + 1) = pols_if_at(t, "AFT_DECR")`.
+
+An in-force model point keeps the same origin and opens later: `proj_start()` is
+`12 × duration_inforce()`, the elapsed months, so model point 8 (`duration_inforce = 5`)
+runs `t = 60 … 299` and its `duration(t)`, `age(t)` and lapse lookups are identical to
+the issued point's at the same `t`. `duration_inforce` stays a count of **years** on the
+model point, because that is the unit a contract speaks in; converting it is
+`proj_start()`'s job.
+
+The contractual **policy year** is the 1-based label `t // 12 + 1`, carried as
+`policy_year(t)` and used in exactly one place — the lapse-table lookup. The input
+files were reviewed column by column:
+
+| File | Column | Decision |
+|---|---|---|
+| `lapse_table.csv` | `policy_year` (1 … 6) | A contractual 1-based label; **unchanged**. `lapse_rate_base(t)` reads the row `policy_year(t) = t // 12 + 1`, and the rate it returns is the annual one |
+| `select_factor_table.csv` | `duration` (0 … 5) | An elapsed count in **years**, already 0-based; **unchanged**. Read at `duration(t) = t // 12` |
+| `mort_table.csv` | `age` | Attained age, not a time index; **unchanged**. Read at `age(t) = age_at_entry() + duration(t)` |
+| `model_point_table.csv` | `duration_inforce` | An elapsed count in **years**, already 0-based; **unchanged**. `proj_start()` is `12 ×` it |
+
+No input file carries a column named `t`, and none was re-keyed to months: a table
+quoted per policy year stays quoted per policy year, and the grid conversion lives in
+the formulas.
+
+## Inputs are external files
+
+The four input CSVs live **in this directory**, beside `run.py` — not inside the model
+folder. `Term_UK_S/` holds nothing but formulas:
+
+```
+products/term_assurance/
+  model_point_table.csv        <- inputs live here
+  mort_table.csv
+  select_factor_table.csv
+  lapse_table.csv
+  run.py
+  model.md
+  product-spec.md              <- the documents this model implements
+  technical-notes.md
+  sources.md
+  Term_UK_S/                  <- formulas only
+    __init__.py                   (model docstring)
+    _system.json
+    Data/__init__.py              (reads the CSVs, once per model)
+    Projection/__init__.py        (the by-policy projection)
+```
+
+This follows lifelib's `annuallife/TradLife_A`, which keeps its input file beside the
+model and reads it at run time. It is the opposite of `basiclife/BasicTerm_S`, which
+stores its inputs *inside* the model through modelx's IOSpec machinery — hence no
+`_data/` directory and no embedded values here at all.
+
+### Read once, in `Data`
+
+`Projection` is parameterized by `point_id`, so every `Projection[N]` is a separate
+ItemSpace with its own cells cache. Readers placed there would re-read every file for
+every policy. They live instead in an unparameterized **`Data`** Space, which
+`Projection` references as `data` — so each file is read once per model no matter how
+many policies are projected. A test counts the reads.
+
+`Data.input_dir()` resolves the location from `_model.path.parent` when the model is
+read, so it works wherever the repository is checked out.
+
+| Reference | Cells | File |
+|---|---|---|
+| `model_point_file` | `model_point_table()` | `model_point_table.csv` |
+| `mort_table_file` | `mort_table()` | `mort_table.csv` |
+| `select_factor_file` | `select_factor_table()` | `select_factor_table.csv` |
+| `lapse_table_file` | `lapse_table()` | `lapse_table.csv` |
+
+**The trade-off:** the model is not portable on its own. Copy `Term_UK_S/` without the
+CSVs and it will read fine, then fail on first evaluation. What you gain is that a diff
+of the model shows logic changes only, and an input can be swapped in place — point
+`Data.mort_table_file` at another same-schema file and the projection follows, with no
+formula change. Tests cover both halves of that bargain.
+
+| File | Contents | Provenance |
+|---|---|---|
+| `model_point_table.csv` | Eight model points. **Point 1 is the worked-example anchor cell** (M35 / non-smoker / level / 25-year / £150,000 / £12.00 per month); points 2–8 exercise the decreasing and FIB shapes, FIB commutation, indexation, joint first death, the select mortality basis with waiver of premium, and one policy already in force at duration 5 | anchor cell **[std]**, technical notes' worked example |
+| `mort_table.csv` | Mortality including terminal illness by sex, smoker status and age 18–100, with a `provenance` column marking each row | M/N ages 35–37 are the notes' illustrative worked-example vector; every other cell is a 9% p.a. geometric extension in age with a 2.2 smoker and a 0.70 female factor — all **[std]**, *not* a published table |
+| `select_factor_table.csv` | Select-duration factors, 0.55 grading to 1.00 over a 5-year select period | **[std]**; the select period is the TMNL16/TFNL16 structure [R12] |
+| `lapse_table.csv` | Annual lapse by contractual policy year (1-based key, read at `policy_year(t) = t // 12 + 1`), 10 / 8 / 7 / 5 / 6 / 4 % | **[std]**, anchored to the FCA 5% in-force average and the clawback-spike pattern [R9] |
+
+## Two mortality bases, and why there are two
+
+UK assured lives tables are **select** tables — TMNL16/TFNL16 have a 5-year select
+period, AM92 a 2-year one [R12] — so the mortality interface has to accept a rate
+depending on duration since entry as well as attained age. `mort_rate_base(t, life)`
+and `select_factor(t)` provide it.
+
+But the notes' worked example is quoted as three *applied* rates, `q(0) = 0.00055`,
+`q(1) = 0.00060`, `q(2) = 0.00065`, described as illustrative values in the shape of a
+non-smoker temporary assurance table and explicitly **not** taken from any CMI table.
+Three numbers rising at 9% a year are not consistent with a graduated select structure,
+where the wearing-off of selection alone moves the applied rate faster than that.
+Forcing them onto one would mean either a back-solved ultimate curve that is nearly
+flat at ages 35–37 or shipped cells that deviate from the notes.
+
+So both readings ship, as a model point column — the same device `SPIA_US_S` uses for
+its `table` / `scenario` split:
+
+| `mort_basis` | What `mort_table.csv` is read as | Model points |
+|---|---|---|
+| `applied` **[std]** | the rate actually applied — no select factor, no proxy scaling | 1–6, 8 |
+| `select` | an **ultimate** basis, multiplied by `select_factor(duration)` and by `mort_scale`, the notes' **[std]** 75% proxy for improvement from the public "00" Series era to the 16-Series era | 7 |
+
+Neither is "correct" — both are standardizations, and the point of shipping both is
+that the gap cannot be closed silently in either direction. A production run replaces
+the two CSVs with licensed tables and uses the `select` basis; no formula changes.
+
+## The family income benefit ledger
+
+A death in month `k` on the `fib` shape triggers `N − k` monthly instalments of `I`, in
+arrears, ending at month `N`. Those instalments are an **annuity-certain**: once the
+claim is admitted they run to the end of the term regardless of any life [S6] [S8]. So
+the in-payment stream is decremented by neither mortality nor lapse — only *new* claims
+carry `l(t)`.
+
+`fib_cum(t)` is the ledger: the expected streams already in payment at the start of
+month `t`. On the monthly grid each stream pays exactly one instalment a month, the
+month of death included, so
+
+```
+claims(t, "FIB") = I × [D(t) + FIBcum(t)]
+```
+
+and one death in month `s` generates `N − s` instalments in total — the contractual
+count at the exact death month, with none of the six-in-the-year-of-death and
+twelve-thereafter rounding an annual grid needs. `check_fib_ledger()` rebuilds each
+month's instalment count straight off the death vector, with no reference to the
+recursion, and asserts the two agree; a ledger decremented by mortality — the notes'
+pitfall — or one paying only the month-of-death instalment fails there.
+
+The commutation factor follows the same simplification: `fib_commute_pp(t)` is
+`I × a(N − t)` at the exact death month, where the annual grid had to place the death
+at `k = 12t + 6`.
+
+The optional commutation module replaces a proportion of the streams with a lump sum,
+the present value of the remaining instalments at the **[std]** snapshot rate
+`r_c = 3%`. Contractually the insurer reduces the remaining instalments "fairly and
+reasonably" [S6] [S8] and no insurer publishes the basis. Base take-up is zero; model
+point 4 exercises the other extreme, and its total outgo is materially lower than point
+3's because commuting at 3% is worth less than paying the instalments out undiscounted.
+
+## Terminal illness is not an extra benefit
+
+Terminal illness is a 100% **acceleration** of the death benefit under a two-limb
+12-month definition [S1] [S6] [S8]: one decrement, one payment. There is no `ti_rate`
+anywhere in the model, and `mort_rate(t)` is the combined death-and-terminal-illness
+rate — the 16-Series tables the shipped table proxies are graduated on that basis
+[R10]. Adding a separate terminal-illness decrement double-counts claims, which is the
+notes' first-listed pitfall.
+
+## `claims_lapse` is a column of zeros, deliberately
+
+There is no surrender value and no paid-up value at any duration [S1] [S6] [S8] [R8], so a
+lapse is a pure decrement: it moves `pols_if` and pays nothing. `claims(t, "LAPSE")`
+exists, returns zero, and appears in `result_cf()` as a zero column, because the notes
+list a non-zero lapse row as a pitfall imported from US models with cash surrender
+values. A column of zeros states the product fact; a missing column would only hide it.
+
+## `pols_maturity` — the one cells the notes do not define
+
+The notes give the roll-forward as `l(t+1) = l(t)(1−q_m)(1−w_m)` and, separately,
+terminate everything at month `N`. Those two do not reconcile in the final month: its
+survivors neither die nor lapse — their cover simply runs out — so the roll-forward
+appears to lose lives with no cause. `pols_maturity(t)` names that quantity, zero in
+every month but the last, which makes the identity close exactly:
+
+```
+pols_if(t) − pols_if(t+1) = pols_death(t) + pols_lapse(t) + pols_maturity(t)
+```
+
+This is bookkeeping, not a new assumption — the value is fully determined by the notes'
+own rules — and it is *not* a maturity benefit: the amount paid is nil. The name follows
+`BasicTerm_S.pols_maturity`, and `Term_US_S` carries the same cells for the same reason.
+
+## Modules that are off in the base run
+
+Four of the notes' optional constructions are implemented and switched off, so the base
+run reproduces the worked example while the machinery stays visible and testable.
+
+| Module | Switch | Off value | What it does |
+|---|---|---|---|
+| Selective lapsation | `sel_lapse_lambda` | `0.0` | Loads persisters' mortality by `1 + λ·max(0, w_cum − w_ref)` once cumulative lapse passes `w_ref = 20%`. Lapsers are healthier, so a block that has shed lives carries impaired mortality on the remainder |
+| Rebroking | `premium_market_ratio` | `1.0` | Multiplies the lapse rate by `min(2, max(1, P_inforce/P_market))`. Guaranteed premiums rule out premium-shock lapse; falling market rates for the attained age are the driver instead |
+| Commission clawback | `clawback_mths` | `0` | Recovers `(48 − months in force)/48` of initial commission on lapses inside the window, with `t + 1` months in force at the end of month `t` — exact on this grid, where the annual one could only step twelve at a time. Set it to `48` for the notes' four-year rule; inside the window it reverses the sign of the early-lapse sensitivity |
+| Waiver of premium | model point `wop` | `False` (point 7 excepted) | Three states, active, in the deferred period and waived, the active fraction following a two-state incidence/recovery chain that feeds the waived one, plus a premium loading. Both its incidence basis and its extra premium are **[std]** placeholders — no public UK incidence basis for the work-tasks definitions appears in the sources |
+
+The waiver module carries the 26-week deferred period [S1] explicitly, as
+`wop_defer_mths = 6` months between incidence and the first waived premium **[std]** —
+the reading a monthly grid can express, where an annual one could only round it to
+"incidence in year `t`, waiver from year `t + 1`". A life in its deferred period still
+pays, and cannot become incapacitated again, so each month's incidence falls on the
+active fraction alone, `wop_active_frac`, which recovery from the deferred and waived
+states replenishes; the waived fraction, `wop_waived_frac`, takes in the incidence of
+six months before, less the recoveries since. Its one remaining simplification is
+that mortality and lapse are assumed independent of the waiver state **[std]**, which
+is what lets the waived population be carried as a fraction of the in-force rather than
+as its own decrement.
+
+The indexation option is a model point flag rather than a module switch. Its base run is
+deterministic and always accepts, as the notes specify, with a flat 3% RPI scenario
+**[std]** — so cover grows at 3% a year and premium at 4.5%, the ×1.5 factor
+[S1] [S2] [S6]. One consequence: with acceptance certain, the rule removing the option
+after three consecutive declines [S1] [S6] (two at one insurer [S8]) is never reached and
+is not implemented. Indexation is restricted to the level shape **[std scope]**, since
+no fetched insurer offers indexed decreasing cover.
+
+## Sign convention
+
+The notes' `CF(t)` is already **income positive** — they write "+ = inflow" — which is
+the library-wide sign of `net_cf`. So unlike `WholeLife_US_S`, `SPIA_US_S` and
+`DIA_US_S`, whose notes print the stream outgo-positive and which therefore publish a
+`liability_cf` companion column, there is one stream here under one name.
+
+## Naming
+
+Cells follow lifelib's `basiclife/BasicTerm_S` wherever that model has an analogue:
+`pols_*` for policy counts, plural nouns for cash flows, `*_rate` for annual rates and
+`*_rate_mth` for monthly ones, `*_pp` for per-policy amounts, `claims(t, kind)` with an
+uppercase `kind` string, and `pols_if_at(t, timing)` for the within-month in-force
+reads. The technical notes use compact actuarial symbols; the full mapping lives in the
+`Projection` Space docstring. Five cases needed care:
+
+| Notes | Cells | Why |
+|---|---|---|
+| `q(t)` | `mort_rate_life` / `mort_rate` | The notes use one symbol for the per-life table rate and for the decrement applied to the policy, which on a joint first-death policy is `1 − (1−q₁)(1−q₂)` |
+| `q(t)`, `w(t)` vs `q_m(t)`, `w_m(t)` | `mort_rate` / `mort_rate_mth`, `lapse_rate` / `lapse_rate_mth` | A bare `*_rate` is the **annual** rate everywhere in the library, and only `*_rate_mth` is monthly, so the assumption tables stay readable in the units they are quoted in |
+| `w(t)` vs `w_cum(t)` | `lapse_rate` / `lapse_cum` | `lapse_cum` is a proportion of the original cohort, not a running total of `lapse_rate`, and the loading it feeds moves *claims* |
+| `E0`, `e(t)`, `ec` | `expenses` / `claim_expenses` | The first two are inside `expenses`, the library-wide name; the claim expense stays out because the worked example prints them as separate columns |
+| *(no symbol)* | `pols_maturity` | See above |
+
+## Standardizations used
+
+Everything in this list is **[std]**: the whole mortality table and its select factors;
+the 75% proxy scaling; the lapse duration table; the premium itself (£12.00 per month);
+acquisition expense £150; maintenance £30 inflating at 3%; claim expense £250; initial
+commission 150% of annualized premium and renewal 2.5% from policy year 2 (`t ≥ 12`);
+the clawback formula; the FIB commutation rate of 3%; the decreasing shape's 6%
+schedule rate and its `j_m = (1+j)^(1/12) − 1` monthly convention; the
+`1 − (1 − r)^(1/12)` conversion of the annual decrement tables; the selective-lapsation
+and rebroking constructions; the waiver incidence, recovery, premium loading and
+six-month deferred period; the flat 3% RPI scenario; and death-before-lapse as the
+processing order.
+
+## Tests
+
+`tests/test_term_assurance_uk.py` asserts the notes' worked-example rows
+(`t = 0, 1, 11, 12, 24`) to the penny and the in-force column to six decimals, their
+policy-year totals, the anniversary identity `pols_if(12y)` against an annual-grid
+roll-forward of the same table, the `B(60) = £134,588` decreasing-schedule anchor and
+the `j_m` convention behind it, that the decreasing death benefit is the month's own
+balance, the FIB ledger against an independent rebuild and against the annuity-certain
+total, that the FIB stream is not decremented by mortality, expiry with no tail states
+(the frame is `range(proj_len())`, `proj_len() = 12n`, `pols_if(proj_len())` is zero),
+the roll-forward identity, the joint first-death decrement, indexation's ×1.5 premium
+factor stepping on anniversaries, the two mortality bases, the two premium modes, the
+four off-by-default modules in both positions, the waiver's three states partitioning
+the in-force month by month against a ladder rebuilt in the test, its resting fractions
+and its waived fraction inside 0 to 1 at an incidence of 1, that an in-force point opens
+at `t = 12 × duration_inforce()`, and that a lapse pays nothing.
+
+```bash
+python -m pytest tests -q
+```
+
+<!-- BEGIN generated citation links -- regenerate with tools/gen_citation_links.py -->
+[R10]: #uklib-term_assurance-r10
+[R11]: #uklib-term_assurance-r11
+[R12]: #uklib-term_assurance-r12
+[R8]: #uklib-term_assurance-r8
+[R9]: #uklib-term_assurance-r9
+[std]: #uklib-std
+<!-- END generated citation links -->
+
+
+--- product docs technical-notes.md ---
+# Technical Notes
+
+**Status:** Draft, 2026-08-03 (all cited sources accessed 2026-08-03).
+
+**Scope note.** These notes specify a reference liability cash-flow projection model
+for the standardized composite product defined in `product-spec.md` (same directory).
+This is not any single insurer's product. [S#]/[R#] tags refer to the source list in
+`sources.md` (numbering carried from `_research/term-assurance.md`; frozen);
+[REG-R#] tags refer to the cross-product reference library
+`references/regulatory-and-actuarial-references.md` (its own R-numbering; research
+provenance in `_research/regulatory-actuarial.md`). **[std]** marks
+standardizations introduced for the reference implementation; [unverified] marks
+claims not confirmed against a retrieved document. Parameter values are identical to
+those in `product-spec.md`.
+
+---
+
+## Model scope and conventions
+
+- **Purpose.** Project gross best-estimate liability cash flows (premiums, death and
+  terminal illness claims by benefit shape, expenses, commission) for a single-policy
+  model point of guaranteed-premium UK term assurance, in the sense required for a
+  Solvency UK best-estimate projection: probability-weighted future cash-flows, gross
+  of reinsurance [R1], covering the cash-flow categories of the PRA cash-flows rule
+  (benefits, expenses, premiums, intermediary payments) [R2]. Discounting, risk
+  margin and capital layers are out of scope (see Valuation and reserve pointers).
+- **Projection frequency.** Monthly grid **[std]**. Every piece of intra-year
+  contractual structure this product has is monthly — the step-down of the
+  decreasing-shape benefit, the FIB instalments, and the premium itself, which is quoted
+  and collected per month [S5] [S6] [S8] — so the grid is the frequency the contract is
+  written in and no mid-year approximation arises. The assumption tables are quoted
+  annually (mortality by attained age, lapse by policy year) and are converted with
+  `q_m = 1 − (1 − q)^(1/12)` and `w_m = 1 − (1 − w)^(1/12)` **[std]**, which compound
+  back to the annual rate exactly, so the in-force at every anniversary is identical to
+  an annual-grid projection of the same table (a useful implementation check — see the
+  worked example).
+- **Time index.** `t` is 0-based and counts policy **months** from issue: the issue
+  month is `t = 0`, the policy year containing month `t` is `t // 12 + 1`, and the frame
+  is `t = 0 … N − 1` where `N = 12n` is the number of months and the exclusive end.
+  Month `t` runs from time `t` to time `t + 1`: `l(t)` is the in-force at its start,
+  start-of-month flows fall at time `t` and end-of-month flows at time `t + 1`. Where
+  the notes say "policy year k" they mean the contractual label, i.e. months
+  `t = 12(k − 1) … 12k − 1`.
+- **Timing conventions [std].** Premiums received at the start of each policy month, in
+  advance, and only from policies still in force at that point; maintenance expenses at
+  the start of each month; death/TI claims paid at the end of the policy month of death;
+  lapses occur at the end of the month, after deaths. Acquisition expenses and initial
+  commission at issue (start of `t = 0`).
+- **Age basis.** Age nearest birthday at entry, plus curtate policy year — attained age
+  in month `t` is `x + t // 12` **[std]**, advancing on the policy anniversary rather
+  than monthly, which is what an age-nearest-birthday basis means. (The fetched product
+  documents do not state an age basis; UK assured-lives tables are select tables — AM92
+  has a 2-year select period, TMNL16/TFNL16 a 5-year select period [R12] — so the
+  mortality interface must accept select-by-duration rates.)
+- **Currency.** GBP throughout. Benefits are paid in sterling to UK bank accounts
+  [S1].
+- **Model points.** Single-policy model points projected on an expected
+  (probability-weighted) basis: survivorship factors multiply per-policy cash flows.
+  No aggregation logic is specified here.
+- **Termination.** All states terminate at the end of the term: cover expires with no
+  maturity value, no renewal, and no conversion — there is no US-style post-level-term
+  ART tail [S1] [S2] [S6] [S8] [R8]. The projection horizon is exactly `N = 12n` months,
+  `t = 0 … N − 1`.
+- **Contract boundary.** Premiums are guaranteed, so the insurer has no unilateral
+  repricing right and the Solvency UK contract boundary is the full term [R3]: all
+  `N` months of premiums and benefits are inside the boundary. (Reviewable-premium
+  variants — CI riders, out of scope — would require the rules 3.3/3.7 test [R3].)
+- **Rounding.** Intermediate values at full precision; displayed cash flows to pence
+  **[std]**.
+
+---
+
+## Model point attributes
+
+| Attribute | Type | Example (anchor cell **[std]**) |
+|---|---|---|
+| `shape` | enum {level, decreasing, fib} | level |
+| `issue_age` | int (age nearest birthday) | 35 |
+| `sex` | enum {M, F} | M |
+| `smoker` | enum {N, S} | N |
+| `term_y` (`n`) | int, years (1–50; decreasing 5–50; FIB 5–40) | 25 |
+| `sum_assured` (`SA0`) | GBP (level/decreasing shapes) | 150,000 |
+| `fib_income` (`I`) | GBP/month (fib shape) | 1,000 |
+| `sched_rate` (`j`) | annual effective (decreasing shape) | 0.06 **[std]** |
+| `joint_first_death` | bool (base model: false) | false |
+| `indexation` | bool (RPI option elected) | false |
+| `wop` | bool (waiver rider; base model: false) | false |
+| `premium_monthly` (`P_m`) | GBP/month | 12.00 **[std]** |
+| `premium_mode` | enum {monthly, annual} | monthly |
+| `issue_date` | date | — |
+
+The anchor premium is a pure modeling value: no UK insurer publishes premium rate
+tables (quote-engine pricing; only the £5/month minimum is public [S5]), so any
+reference premium basis is constructed, not observed **[std]**.
+
+---
+
+## State variables
+
+| Variable | Description | Updated |
+|---|---|---|
+| `l(t)` | In-force probability at the start of month t; `l(0) = 1` | monthly recursion |
+| `q(t)`, `q_m(t)` | Annual mortality rate (incl. TI acceleration) for the policy year containing month t, and its monthly equivalent | annual lookup, monthly conversion |
+| `w(t)`, `w_m(t)` | Annual lapse rate for that policy year, and its monthly equivalent | annual lookup, monthly conversion |
+| `D(t)` | Expected deaths/TI claims in month t = `l(t) × q_m(t)` | monthly |
+| `DB(t)` | Death benefit payable for deaths in month t (shape-dependent) | monthly (schedule) |
+| `idx(t)` | Cumulative indexation factor (1 if option not elected/declined) | on anniversaries; level within the policy year |
+| `FIBcum(t)` | Cumulative expected FIB income streams in payment at start of month t = `Σ_{s<t} D(s)` (fib shape) | monthly |
+| `CF(t)` | Net liability cash flow of month t (insurer perspective, + = inflow) | monthly |
+
+The FIB in-payment ledger is **not** decremented by mortality after the claim: the
+instalments are an annuity-certain to the end of the term regardless of any life
+[S6] [S8].
+
+Two of these step on the policy anniversary rather than every month, and it matters
+which: `q`, `w`, `idx` and the expense inflation factor are constant through a policy
+year, because the mortality table is entered at an attained age that advances on the
+anniversary, the lapse table is keyed by policy year, and the indexation offer is an
+anniversary event. Only the benefit schedule `B(k)` and the FIB ledger move monthly.
+
+---
+
+## Assumption inputs
+
+Three classes are distinguished explicitly.
+
+### (a) Contractual / guaranteed elements (cited; the insurer cannot change them)
+
+| Input | Value | Basis |
+|---|---|---|
+| Premium `P_m` | Level, guaranteed for the full term | guarantee [S2] [S6] [S9]; level **[std]** |
+| Level benefit | `SA0` constant | [S1] [S6] |
+| Decreasing benefit schedule | `B(k)` amortization formula at rate `j` (below) | mechanics [S1] [S6] [S8]; `j` = 6% **[std]** |
+| FIB benefit | `I`/month, in arrears, death to end of term; annuity-certain | [S2] [S6] [S8] |
+| Terminal illness | 100% acceleration, two-limb 12-month definition, terms ≥ 2 years | [S1] [S6] [S8] [R8] [S2] [S4] |
+| Suicide exclusion | 12 months, year-one only | [S1] [S6] [S8] |
+| Grace | 60 days from due date; then lapse without value | [S1] [S6] |
+| Surrender/paid-up value | None | [S1] [S6] [S8] [R8] |
+| Indexation option terms | cover +min(max(RPI,0),10%); premium ×(1 + 1.5×increase), cap 15%; removed after 3 declines | [S1] [S2] [S6] [S7]; composite **[std]** |
+| Expiry | Cover ceases at end of term; no renewal/conversion | [S1] [S2] [S6] [S8] [R8] |
+
+### (b) Insurer-discretionary current elements
+
+For guaranteed-premium life-only term assurance this class is **nearly empty** — a
+deliberate contrast with cash-value products: there are no bonus rates, no MVRs, no
+reviewable premiums, and no non-guaranteed charge scales on the composite. The two
+residual discretionary items:
+
+| Input | Snapshot value | Basis |
+|---|---|---|
+| FIB commutation basis | Commuted value = PV of remaining instalments at `r_c` = 3.0% p.a. **[std]** snapshot; base model take-up 0% | discretion ("fairly and reasonably") [S6] [S8]; rate **[std]** (no insurer publishes the basis) |
+| Underwriting exclusions / rated terms | None on the composite cell (standard rates) | case-by-case schedule exclusions exist [S1] [S3]; scope **[std]** |
+
+Reviewable-premium mechanics (5-yearly reviews on claims experience, reinsurance
+cost, lapses, expenses, etc.) exist on CI-type covers at two of the three carriers
+[S6] [S8] and are documented there as a modeling template, but are out of scope here.
+
+### (c) Behavioral / experience assumptions (modeler's view)
+
+**Mortality.** The current UK protection experience tables are the CMI "16" Series —
+term assurance mortality *including terminal illness* and accelerated CI, graduated
+on 2015–2018 experience [R10] — with public confirmation of the table names
+TMNL16/TFNL16 (male/female non-smoker, 5-year select) via their adoption in the IFoA
+Formulae and Tables 2025 edition [R12]. **However, CMI tables issued after 1 March
+2013 are subscriber-only** [R11], so the full 16-Series set (including
+smoker/duration variants) cannot be redistributed in an open reference
+implementation. The reference basis is therefore a **[std] proxy**, stated honestly:
+
+| Input | Recommended public basis | Basis tags |
+|---|---|---|
+| Best-estimate mortality (incl. TI) | Shape of the public "00" Series temporary assurance tables — TMN00/TMS00 (male non-smoker/smoker), TFN00/TFS00 (female), 1999–2002 experience — scaled by a **[std]** adjustment factor (suggested 75%) to proxy improvement to the 16-Series era; AM92 (2-year select, prior Formulae and Tables basis) is the teaching-table alternative | tables [R13] [R11]; AM92 role [R12]; factor **[std]** |
+| Mortality improvement | None in base **[std]**. The CMI Mortality Projections Model is the market-standard overlay — CMI_2024 (June 2025, WP201) [R14], superseded by CMI_2025 (March 2026, WP211) [REG-R30] — but the model is subscriber-restricted; a production basis would be "x% of TMNL16/TFNL16 with CMI_2025 improvements at a chosen long-term rate", all subscriber inputs | [R14] [REG-R30] [R11] |
+| Population fallback | ONS national life tables (single-age qx, freely redistributable under OGL) — heavier than insured experience; use only as a last-resort open base | [REG-R32] |
+| TI acceleration timing | None modeled: death and TI are one decrement, one benefit. Modelling the acceleration on a monthly grid would need a terminal-illness diagnosis basis separate from the mortality table, which the subscriber-restricted tables do not supply, so the payment stays at the month of the combined decrement **[std]** | definition [S1] [S6] [S8]; 16-Series mortality includes TI [R10] |
+| Suicide-exclusion offset | Year-one claims not reduced for excluded suicides **[std]** (immaterial; no incidence data in fetched sources) | clause [S1] [S6] [S8] |
+
+**Lapse.** FCA evidence (2024, pure protection in force): average lapse rate 5% p.a.;
+highest observed early lapse 23% in policy year 1 (non-advised intermediated sales
+with 4-year clawback); modest lapse spikes just after the 2-year and 4-year
+commission clawback periods end [R9]. A full duration curve is not public, so the
+reference table is **[std]**, anchored to the 5% average and the clawback-spike
+pattern:
+
+| Policy year | 1 | 2 | 3 | 4 | 5 | 6+ |
+|---|---|---|---|---|---|---|
+| Annual lapse `w(t)` **[std]** | 10% | 8% | 7% | 5% | 6% | 4% |
+
+The table is keyed by the contractual policy year; `w(t)` reads the row for policy
+year `t // 12 + 1`, so `w(t) = 10%` for the twelve months `t = 0 … 11`. The rate is
+annual and the projection decrements by `w_m(t) = 1 − (1 − w(t))^(1/12)` **[std]**.
+
+(Year 3 staying elevated after the 2-year clawback period ends, and the year-5
+uptick after the 4-year clawback period ends, echo the post-clawback spike pattern
+[R9]; levels are standardized calibrations to be replaced with the user's
+experience.)
+
+**Expenses and commission (all levels [std]; structure evidence as cited).**
+
+| Input | Value | Basis |
+|---|---|---|
+| Initial (acquisition) expense | £150 per policy at issue | **[std]** |
+| Initial commission | 150% of annualized premium, paid upfront at issue | upfront pattern ~96% of commission [R9]; level **[std]** |
+| Commission clawback | On lapse in months 1–48: clawback of `(48 − months in force)/48` of initial commission, `t + 1` months in force at the end of month `t` (linear, 4-year) — optional module, base model off | clawback periods 2–4 years [R9]; formula **[std]** |
+| Renewal commission | 2.5% of premiums from policy year 2 (`t ≥ 12`) | **[std]** |
+| Maintenance expense | £30 per policy p.a. — a twelfth of it each month — inflating 3% p.a. on each anniversary | **[std]** |
+| Claim expense | £250 per death/TI claim | **[std]** |
+| Expense inflation | 3% p.a. flat | **[std]** |
+
+---
+
+## Cash flow components and recursions
+
+### Notation (defined once, used throughout)
+
+| Symbol | Meaning |
+|---|---|
+| `t`, `k` | policy month index, 0-based from issue, t = 0..N−1, N = 12n; the two are the same index and `k` is written where a benefit schedule is meant |
+| `y(t)` | policy year containing month t = `t // 12 + 1`; attained age in month t = x + t // 12 (x = issue age) |
+| `P_m`, `P_a` | monthly premium = 12.00 (anchor cell) **[std]**; annualized premium = 12 × P_m = 144.00 |
+| `q(t)`, `q_m(t)` | annual mortality (incl. TI) rate for policy year y(t), select-adjusted; monthly rate = 1 − (1 − q)^(1/12) **[std]** |
+| `w(t)`, `w_m(t)` | annual lapse rate for policy year y(t); monthly rate = 1 − (1 − w)^(1/12) **[std]** (end-of-month, after deaths) **[std order]** |
+| `l(t)` | in-force probability at start of month t; l(0) = 1 |
+| `D(t)` | expected claims in month t = l(t) × q_m(t) |
+| `SA0` | initial sum assured (level/decreasing) |
+| `I` | FIB monthly income |
+| `j`, `j_m` | decreasing schedule annual rate; j_m = (1+j)^(1/12) − 1 |
+| `B(k)` | decreasing-shape benefit after k months (formula below) |
+| `idx(t)` | cumulative indexation factor in month t (1 if not indexed); steps on anniversaries |
+| `E0`, `e(t)` | initial expense (150); maintenance expense = (30/12) × 1.03^(y(t)−1) per month |
+| `c0`, `c_r` | initial commission (1.5 × P_a); renewal commission rate (0.025, from t = 12) |
+| `ec` | claim expense (250) |
+| `CF(t)` | net cash flow of month t, insurer perspective (+ inflow, − outflow) |
+
+Dimensional check: `q`, `w` are per-annum probabilities and `q_m`, `w_m` per-month
+probabilities (all dimensionless); `B`, `SA0` are GBP; `I` is GBP/month and the grid is
+monthly, so FIB outgo is one instalment per stream per month and carries no month-count
+multiplier; all `CF` components are GBP per month.
+
+### Benefit amount by shape
+
+**Level:** `DB(t) = SA0 × idx(t)`.
+
+**Decreasing** [S1] [S6] [S8]:
+
+    B(k) = SA0 × [(1+j_m)^N − (1+j_m)^k] / [(1+j_m)^N − 1],   B(0) = SA0, B(N) = 0
+
+The schedule steps down monthly, so the balance is constant through month `t` and the
+death benefit is that balance exactly:
+
+    DB(t) = B(t)
+
+No mid-year reading is needed. (The whole-year identity `(1+j_m)^12 = 1+j` gives the
+anniversary balances in closed form, `B(12u) = SA0 × [(1+j)^n − (1+j)^u] /
+[(1+j)^n − 1]`, which is the quickest way to check an implementation's monthly
+convention against an annual one.) Numeric anchor (SA0 = 150,000, j = 6%, n = 25):
+`B(60) = 150,000 × (1.06^25 − 1.06^5) / (1.06^25 − 1) = 150,000 × (4.291871 −
+1.338226) / 3.291871 = £134,588` — the benefit after 5 years. Indexation and the
+decreasing shape are not combined **[std scope]** (no fetched insurer offers indexed
+decreasing cover).
+
+**Family income benefit** [S2] [S6] [S8]: a death in month k triggers `N − k` monthly
+instalments of `I`, in arrears, ending at month N — an annuity-certain independent of
+survival. On the monthly grid the instalments are counted one by one: each stream in
+payment pays exactly one instalment at the end of each month, the month of death
+included, so
+
+    Claims_fib(t) = I × [ D(t) + FIBcum(t) ],   FIBcum(t) = Σ_{s<t} D(s)
+
+and one death in month s generates `N − s` instalments in all, which is the contractual
+count with no rounding. (An annual grid has to place the death at mid-year and count
+six instalments in the year of death and twelve in each later year; that approximation
+is what the monthly grid removes.)
+
+Optional commutation module **[std]**: replace the instalment stream at death with a
+lump sum `CV(k) = I × a(N−k)` where `a(m) = [1 − (1+r_c)^(−m/12)] / [(1+r_c)^(1/12) − 1]`
+is the m-month annuity-certain factor at the snapshot commutation rate `r_c` = 3%
+**[std]** (contractually the insurer reduces the sum of remaining instalments
+"fairly and reasonably" [S6] [S8]). On the monthly grid the factor is taken at the exact
+death month, `k = t`. Base model: no commutation.
+
+### In-force recursion and processing order
+
+Monthly processing for month t = 0..N−1 **[std]**:
+
+1. **Start of month:** premium income `P_m × idx_p(t) × l(t)` (where `idx_p(t)` is the
+   cumulative *premium* indexation factor — equal to 1 in the base run), or
+   `12 × P_m × idx_p(t) × l(t)` in the first month of each policy year on an
+   annual-mode payer and nil in its other eleven; maintenance expense `e(t) × l(t)`;
+   renewal commission `c_r × P_m × idx_p(t) × l(t)` (from t ≥ 12). At t = 0
+   additionally `E0` and `c0` (per policy issued, l(0) = 1).
+2. **Benefit schedule:** compute `DB(t)` per shape (the month's exact balance `B(t)`
+   for decreasing).
+3. **End of month — claims:** expected death/TI outgo `DB(t) × D(t)` (level/
+   decreasing) or the FIB formula above; claim expense `ec × D(t)`.
+4. **End of month — lapses:** applied to survivors of mortality **[std order: death
+   before lapse]**; lapse pays nothing (no surrender value [S6] [R8]).
+5. **Update:**
+
+       l(t+1) = l(t) × (1 − q_m(t)) × (1 − w_m(t))
+
+6. **Anniversary (if indexation elected):** at each month t with `t mod 12 = 0` and
+   t > 0, with acceptance (behavior section),
+   `idx(t) = idx(t−1) × (1 + min(max(RPI, 0), 0.10))` and
+   `idx_p(t) = idx_p(t−1) × (1 + min(1.5 × increase, 0.15))` [S1] [S2] [S6]; both are
+   held level through the other eleven months of the policy year.
+
+At the end of t = N − 1 the projection ends: no maturity payment, no tail states
+[S1] [S6] [S8] [R8].
+
+Because `q_m` and `w_m` compound back to `q` and `w` exactly over the twelve months of a
+policy year, and because both are constant within the year, the recursion reproduces
+`l(12y) = Π_{u<y} (1 − q(u))(1 − w(u))` — the in-force an annual-grid projection of the
+same table would report at every anniversary. That identity is the cheapest check on a
+monthly implementation, and it holds whatever the decrement levels are.
+
+### Net cash flow
+
+Level/decreasing shapes:
+
+    CF(t) = P_m × idx_p(t) × l(t)                                   (premiums)
+          − DB(t) × D(t)                                            (death/TI claims)
+          − ec × D(t)                                               (claim expense)
+          − e(t) × l(t)                                             (maintenance)
+          − c_r × P_m × idx_p(t) × l(t) × 1{t ≥ 12}                 (renewal commission)
+          − (E0 + c0) × 1{t = 0}                                    (acquisition)
+
+FIB shape: replace the claims term with `Claims_fib(t)` and add `− ec × D(t)` only in
+the month of death. Premiums stop at death, but FIB instalments continue — premium
+income always carries `l(t)`, never the FIB ledger.
+
+What the monthly grid settles. An annual grid has to take the decreasing benefit at the
+mid-year balance `B(12t + 6)` and to collect a full year's premium in advance from lives
+that may leave during the year; the first understates claims slightly and the second
+overstates income slightly, and the two are an offsetting pair whose net effect no
+annual projection can report. Here neither arises: the benefit is the balance of the
+month the claim falls in and the premium is collected month by month from the lives
+still in force. An implementation must not carry a further half-year premium adjustment
+on top — there is nothing left to adjust for.
+
+### Waiver of premium (optional module, base off)
+
+With `wop = true`, an incapacity state is added: incidence `inc(t)` **[std]**
+(no public UK incidence basis for the WOP work-tasks definitions is in the fetched
+sources), 26-week deferred period [S1], premiums waived while incapacitated past the
+deferred period (premium income multiplied by the probability of still paying),
+mortality unchanged. The WOP extra premium and the incidence/recovery basis are both
+**[std]** placeholders.
+
+On the monthly grid the deferred period is carried explicitly, as `defer` = 6 months
+**[std]** — the reading of 26 weeks a monthly grid can express, where an annual one
+could only round it to "incidence in year t, waiver from year t + 1". Each life in force
+is then in one of three states: **active**, paying and able to become incapacitated;
+**deferred**, incapacitated for less than the deferred period and still paying; and
+**waived**. With monthly incidence and recovery rates `inc_m`, `rec_m` converted as
+above, an active life becomes incapacitated at `inc_m`, and a deferred or waived life
+recovers to active at `rec_m` alike. So the active fraction `act(t)` follows a two-state
+chain of its own, and the waived fraction `u(t)` is fed from it:
+
+    act(t+1) = act(t)(1 − inc_m) + [1 − act(t)] × rec_m,     act(0) = 1
+    u(t+1)   = u(t)(1 − rec_m) + inc_m × act(t − defer) × (1 − rec_m)^defer
+
+— the lives entering waiver this month are those who became incapacitated `defer`
+months ago and have not recovered since. Only an active life can become incapacitated,
+so the incidence falls on `act(t − defer)`: `1 − u(t − defer)` would count again the
+lives already in their deferred period, and run the waived fraction high. The deferred
+fraction is the rest, `1 − act(t) − u(t)`. At rest, `act = rec_m / (inc_m + rec_m)` and
+`u = inc_m (1 − rec_m)^defer / (inc_m + rec_m)`: the deferred period's survival factor
+holds the waived fraction below the `inc_m / (inc_m + rec_m)` it would settle at with no
+deferral.
+
+---
+
+## Policyholder behavior modeling
+
+All dynamic formulas are **[std]** reference constructions; calibration evidence is
+cited where it exists.
+
+- **Base lapse [std].** Duration table above, anchored to the FCA 5% in-force average
+  and clawback-spike pattern [R9]. Channel matters: the 23% year-1 observation is
+  specific to non-advised intermediated business with 4-year clawback [R9]; the
+  composite table is channel-blended.
+- **Selective lapsation [std] (optional module).** Lapsers are healthier on average;
+  persisters' mortality is loaded:
+
+      q_eff(t) = q(t) × [1 + λ × max(0, w_cum(t) − w_ref)]
+
+  with `w_cum(t)` = cumulative lapse proportion to date, `w_ref` = 0.20 and λ = 0.25
+  **[std]**. Base run: off (λ = 0).
+- **Rebroking/dynamic lapse [std].** Guaranteed premiums mean no premium-shock lapse;
+  the economic driver is rebroking when quoted market premiums for the attained age
+  fall below the in-force premium (younger select lives, falling mortality). A
+  reference multiplier:
+
+      M_reb(t) = min(2.0, max(1.0, P_inforce / P_market(t)))
+
+  applied to `w(t)`, with `P_market(t)` an external input; base run `P_market =
+  P_inforce`, so M_reb = 1.
+- **Indexation take-up [std].** If `indexation = true`: each anniversary the increase
+  is accepted with probability 80% **[std]**; after 3 consecutive declines the option
+  is removed [S1] [S6] (two at one insurer [S8]). Deterministic base run:
+  always accept, RPI scenario input flat 3% **[std]**, giving a factor of 1.03 on cover
+  and 1.045 on premium at each anniversary (premium factor 1.5 [S1] [S2] [S6]), both
+  held level through the twelve months of the policy year that follows.
+- **GIO exercise.** Not modeled: exercises create *new* policies at then-current
+  rates [S1] [S6] [S8], so they add model points rather than changing this one
+  **[std scope]**.
+
+---
+
+## Worked example
+
+Anchor cell: male 35 non-smoker, single life, level shape, `n` = 25 (`N` = 300
+months), `SA0` = £150,000, `P_m` = £12.00 **[std]**, monthly premium mode; no
+indexation, no WOP, no commutation; base lapse table; no selective-lapse or rebroking
+modules. Mortality placeholders `q = 0.00055, 0.00060, 0.00065` for policy years 1, 2
+and 3 are **[std] illustrative values in the shape of a non-smoker temporary assurance
+table** — they are NOT taken from any CMI table (the current tables are subscriber-only
+[R11]; see assumption class (c)). Expenses per the [std] table: `E0` = 150,
+`c0` = 1.5 × 144 = 216.00, `e(t)` = (30/12) × 1.03^(y−1) per month, `c_r` = 2.5% from
+t = 12, `ec` = 250. Rows are labelled by the 0-based month `t`; policy year
+y = t // 12 + 1.
+
+The monthly decrements the first two policy years run on:
+
+| Policy year | `q` | `q_m = 1 − (1 − q)^(1/12)` | `w` | `w_m = 1 − (1 − w)^(1/12)` |
+|---|---|---|---|---|
+| 1 | 0.00055 | 0.00004584 | 0.10 | 0.00874161 |
+| 2 | 0.00060 | 0.00005001 | 0.08 | 0.00692438 |
+
+| t | y | l(t) | Premiums `P_m·l(t)` | Claims `SA0·D(t)` | Claim exp `ec·D(t)` | Maint. + initial exp | Commission | Net CF(t) |
+|---|---|---|---|---|---|---|---|---|
+| 0 | 1 | 1.000000 | 12.00 | 6.88 | 0.0115 | 152.50 | 216.00 | −363.39 |
+| 1 | 1 | 0.991213 | 11.89 | 6.82 | 0.0114 | 2.48 | 0.00 | +2.59 |
+| 11 | 1 | 0.907479 | 10.89 | 6.24 | 0.0104 | 2.27 | 0.00 | +2.37 |
+| 12 | 2 | 0.899505 | 10.79 | 6.75 | 0.0112 | 2.32 | 0.27 | +1.45 |
+| 24 | 3 | 0.827048 | 9.92 | 6.72 | 0.0112 | 2.19 | 0.25 | +0.75 |
+
+Trace, t = 0 (first month of policy year 1): `D(0) = 1.0 × 0.00004584 = 0.00004584`;
+claims = 150,000 × 0.00004584 = 6.88; claim expense = 250 × 0.00004584 = 0.0115;
+expenses = `E0` + e(0) = 150.00 + 30/12 = 152.50; commission = `c0` = 216.00;
+CF(0) = 12.00 − 6.88 − 0.0115 − 152.50 − 216.00 = −363.39.
+Update: `l(1) = 1.0 × (1 − 0.00004584) × (1 − 0.00874161) = 0.991213`.
+
+Trace, t = 12 (first month of policy year 2): premiums = 12.00 × 0.899505 = 10.79;
+`D(12) = 0.899505 × 0.00005001 = 0.00004499`; claims = 150,000 × 0.00004499 = 6.75;
+claim expense = 0.0112; maintenance = (30/12) × 1.03 × 0.899505 = 2.32; renewal
+commission = 0.025 × 10.79 = 0.27; CF(12) = 10.79 − 6.75 − 0.0112 − 2.32 − 0.27 =
++1.45.
+
+**The anniversary check.** `l(12) = 0.899505` and `l(24) = 0.827048` are exactly the
+in-force an annual-grid projection of the same table reports at the first and second
+anniversaries — `1 × (1 − 0.00055)(1 − 0.10)` and that times
+`(1 − 0.00060)(1 − 0.08)` — because `(1 − q_m)^12 = 1 − q` and `(1 − w_m)^12 = 1 − w`
+and both rates are constant within the policy year. An implementation whose
+anniversary in-force drifts from those figures has the decrement conversion wrong.
+
+Totalled over the policy year, the cash flows are:
+
+| Policy year | Premiums | Claims | Claim exp | Expenses | Commission | Net CF |
+|---|---|---|---|---|---|---|
+| 1 | 137.24 | 78.65 | 0.13 | 178.59 | 216.00 | −336.13 |
+| 2 | 124.67 | 77.94 | 0.13 | 26.75 | 3.12 | +16.73 |
+| 3 | 115.19 | 78.02 | 0.13 | 25.46 | 2.88 | +8.70 |
+
+Premium income is below the annual grid's `P_a × l(t)` in every year — 137.24 against
+144.00 in year 1 — and that difference is the annual-in-advance bias, now removed
+rather than offset: the monthly grid stops collecting from a policy the month it
+leaves.
+
+The pattern is characteristic of guaranteed term: a deep new-business strain in the
+first month, t = 0 (upfront commission and acquisition expense against one month's
+premium [R9]) and thin positive margins thereafter — the level premium prefunds the
+rising mortality cost, so early-duration lapses forfeit margin to the insurer while
+late-duration lapses relieve it.
+
+---
+
+## Valuation and reserve pointers
+
+This library projects gross best-estimate liability cash flows; valuation layers
+consume them and are cited, not reproduced:
+
+- **Solvency UK best estimate.** BEL = probability-weighted average of future
+  cash-flows, discounted at the relevant risk-free term structure, realistic
+  assumptions, gross of reinsurance (recoverables separate) [R1]; required cash-flow
+  categories per the PRA cash-flows rule — benefits, expenses, premiums,
+  intermediary payments, policyholder-charged taxation [R2]; contract boundary =
+  full term for guaranteed premiums [R3]. `BEL = Σ_t v(t) × [outgo(t) − income(t)]`
+  over the recursion above. Note: for profitable guaranteed term assurance the BEL
+  is commonly **negative** at issue (PV premiums > PV claims + expenses) — an asset
+  on the regulatory balance sheet; models must not floor it at zero (derivation, no
+  source).
+- **Risk margin.** Technical provisions = best estimate + risk margin [REG-R1];
+  cost-of-capital method at 4% with life risk-tapering factor λ = 0.9, floor 0.25
+  [REG-R4] — requires an SCR run-off projection, cited-not-specified here.
+- **Regime.** PS15/24 completed the restatement of Solvency II assimilated law into
+  PRA rules from end-2024 ("Solvency UK") [R5].
+- **IFRS 17.** UK-adopted IFRS 17 (adopted 16 May 2022, effective 1 January 2023)
+  applies to IFRS reporters [REG-R38]; the fulfilment-cash-flow engine is the same
+  expected-cash-flow projection; grouping, CSM and risk-adjustment layers are out of
+  scope [mechanics beyond the adoption facts: unverified].
+- **Professional standards.** Technical actuarial work using this model in scope of
+  UK regulation falls under TAS 100 v2.0 [R15] and TAS 200 v2.0 [R16].
+
+---
+
+## Key sensitivities and model risks
+
+Dominant assumptions, in rough order for a protection block:
+
+1. **Mortality basis risk.** The reference basis is a [std] proxy (scaled "00"
+   Series) because the current 16-Series tables are subscriber-only [R11] [R13];
+   the proxy scaling factor (75% [std]) is the single largest lever on claims.
+   Production users should substitute subscriber tables (TMNL16/TFNL16 [R12] [R10])
+   and a CMI projections overlay [R14] [REG-R30].
+2. **Early-duration lapse.** With ~96% of commission upfront and 2–4 year clawback
+   [R9], year-1–4 lapse rates drive new-business strain recovery; the clawback
+   module changes the sign of the sensitivity inside the clawback window.
+3. **Selective lapsation.** Guaranteed premiums plus healthy-life rebroking imply
+   persisting lives are progressively impaired; the λ loading materially moves
+   late-duration claims on long terms.
+4. **Expense inflation on small premiums.** Premiums as low as £5/month [S5] against
+   £30/year maintenance make per-policy expense inflation a solvency-relevant
+   assumption for small-sum-assured blocks.
+5. **Shape-specific risks.** Decreasing: the schedule rate `j` is contractual, so
+   the risk is *specification* error, not experience (mis-implementing the
+   amortization or the monthly convention); FIB: the annuity-certain run-off means
+   claim outgo persists up to `N − 1` months after death — omitting the in-payment
+   ledger understates liabilities.
+6. **Indexation take-up.** The ×1.5 premium factor [S1] [S2] [S6] makes accepted
+   increases premium-margin-accretive if mortality is proportional to cover;
+   selective acceptance (impaired lives accept, healthy decline) reverses the sign
+   **[std]** concern; no public take-up data exists in the fetched sources.
+
+Known modeling pitfalls:
+
+- **TI is not an extra benefit.** Death and terminal illness are one decrement and
+  one payment [S1] [S6] [S8]; adding a separate TI decrement double-counts claims.
+  The 16-Series mortality tables already include terminal illness [R10].
+- **FIB instalments are certain, not contingent.** Do not decrement the in-payment
+  income by mortality or lapse; only *new* claims depend on `l(t)` [S6] [S8]. Paying
+  only the instalment falling in the month of death understates the liability by up to
+  `N − 1` months of income.
+- **Decreasing-schedule conventions.** `j_m = (1+j)^(1/12) − 1` **[std]** vs a
+  nominal `j/12` convention changes `B(k)` slightly; state the convention and use
+  the `B(60) = £134,588` anchor to validate implementations.
+- **Decrement conversion.** Convert the annual table rates with
+  `1 − (1 − q)^(1/12)`, not the nominal `q/12`: twelve months of the latter leave
+  `(1 − q/12)^12 > 1 − q`, so it **understates** the decrement — materially on the
+  10% year-one lapse rate — and it breaks the anniversary identity above, which is the
+  symptom to look for. Keep the annual rate as the quantity the tables are read in and
+  the monthly one as a derived quantity, so the assumption basis is never restated in
+  monthly units.
+- **Do not carry annual-grid corrections onto a monthly grid.** The mid-year benefit
+  balance for the decreasing shape and the half-year premium adjustment are both
+  corrections for an annual step. On this grid the benefit is the month's own balance
+  and the premium is collected monthly from the lives still in force, so applying
+  either on top double-counts a correction for a bias that is no longer there.
+- **Lapse pays nothing.** There is no surrender value [S6] [R8]; a lapse row in the
+  cash-flow output must be zero-valued (it affects only `l(t)`), unlike US models
+  with CSV outflows.
+- **No tail states.** Terminate everything at month N: no renewal, no conversion,
+  no extended coverage [S1] [S2] [S6] [S8] [R8]. Importing a US-style post-level-term
+  tail materially misstates UK term liabilities.
+- **Joint life first death.** Model as a single joint decrement
+  `q_joint = 1 − (1−q_1)(1−q_2)` on one policy **[std]**; the policy pays once and
+  ends [S1] [S6]. Separation/replacement options create new policies and are out of
+  scope.
+- **Boundary discipline.** All guaranteed premiums are inside the contract boundary
+  [R3]; truncating premium income at an assumed "repricing" point (a Solvency II
+  habit from reviewable business) is wrong for this product.
+
+<!-- BEGIN generated citation links -- regenerate with tools/gen_citation_links.py -->
+[R1]: #uklib-term_assurance-r1
+[R10]: #uklib-term_assurance-r10
+[R11]: #uklib-term_assurance-r11
+[R12]: #uklib-term_assurance-r12
+[R13]: #uklib-term_assurance-r13
+[R14]: #uklib-term_assurance-r14
+[R15]: #uklib-term_assurance-r15
+[R16]: #uklib-term_assurance-r16
+[R2]: #uklib-term_assurance-r2
+[R3]: #uklib-term_assurance-r3
+[R5]: #uklib-term_assurance-r5
+[R8]: #uklib-term_assurance-r8
+[R9]: #uklib-term_assurance-r9
+[REG-R1]: #uklib-reg-r1
+[REG-R30]: #uklib-reg-r30
+[REG-R32]: #uklib-reg-r32
+[REG-R38]: #uklib-reg-r38
+[REG-R4]: #uklib-reg-r4
+[std]: #uklib-std
+[unverified]: #uklib-unverified
+<!-- END generated citation links -->
+
+
+=== FORMULA CODE ===
+--- code: space Data (with cell docstrings and comments) ---
+# modelx: pseudo-python
+# This file is part of a modelx model.
+# It can be imported as a Python module, but functions defined herein
+# are model formulas and may not be executable as standard Python.
+
+
+from modelx.serialize.jsonvalues import *
+
+_formula = None
+
+_bases = []
+
+_allow_none = None
+
+_spaces = []
+
+# ---------------------------------------------------------------------------
+# Cells
+
+def input_dir():
+    """The directory holding the input CSVs: the model folder's parent.
+
+    Inputs are *external* files, not data stored inside the model, so the model
+    folder is pure formulas.  The path is resolved at run time from where the model
+    was read, following ``annuallife.TradLife_A``.
+    """
+    return _model.path.parent                                        # noqa: F821
+
+
+def model_point_table():
+    """The model point table, read from *model_point_table.csv*."""
+    return pd.read_csv(                                              # noqa: F821
+        input_dir() / model_point_file, index_col="point_id")        # noqa: F821
+
+
+def mort_table():
+    """The mortality rates by sex, smoker status and age, from *mort_table.csv*.
+
+    Read as the applied best-estimate rate on the ``applied`` mortality basis and as
+    the ultimate rate on the ``select`` basis; see ``Projection.mort_basis``.
+    """
+    return pd.read_csv(                                              # noqa: F821
+        input_dir() / mort_table_file,                               # noqa: F821
+        index_col=["sex", "smoker", "age"])
+
+
+def select_factor_table():
+    """The select-duration factors, read from *select_factor_table.csv*."""
+    return pd.read_csv(                                              # noqa: F821
+        input_dir() / select_factor_file, index_col="duration")      # noqa: F821
+
+
+def lapse_table():
+    """The lapse rates by policy year, read from *lapse_table.csv*.
+
+    The ``policy_year`` key is the contractual 1-based label (1, 2, ..., 6+), not the
+    projection's 0-based month index ``t``; ``Projection.lapse_rate_base`` reads the row
+    ``policy_year(t) = t // 12 + 1``, and the rate it returns is the **annual** one the
+    table is quoted in.
+    """
+    return pd.read_csv(                                              # noqa: F821
+        input_dir() / lapse_table_file, index_col="policy_year")     # noqa: F821
+
+
+# ---------------------------------------------------------------------------
+# References
+
+model_point_file = "model_point_table.csv"
+
+mort_table_file = "mort_table.csv"
+
+select_factor_file = "select_factor_table.csv"
+
+lapse_table_file = "lapse_table.csv"
+
+pd = ("Module", "pandas")
+
+--- code: space Projection (with cell docstrings and comments) ---
+# modelx: pseudo-python
+# This file is part of a modelx model.
+# It can be imported as a Python module, but functions defined herein
+# are model formulas and may not be executable as standard Python.
+
+
+from modelx.serialize.jsonvalues import *
+
+_formula = lambda point_id: None
+
+_bases = []
+
+_allow_none = None
+
+_spaces = []
+
+# ---------------------------------------------------------------------------
+# Cells
+
+def model_point():
+    """The selected model point as a Series."""
+    return data.model_point_table().loc[point_id]                    # noqa: F821
+
+
+def shape():
+    """The benefit shape: ``level``, ``decreasing`` or ``fib`` [S1][S2][S6][S8]."""
+    v = model_point()["shape"]
+    if v not in ("level", "decreasing", "fib"):
+        raise ValueError("invalid shape")
+    return v
+
+
+def is_joint():
+    """True when the policy covers two lives on a first-death basis.
+
+    The policy pays once and ends; separation and replacement options create *new*
+    policies and are out of scope **[std scope]**.
+    """
+    return bool(model_point()["joint_first_death"])
+
+
+def age_at_entry(life=1):
+    """x: the issue age (ANB) of the first (``life = 1``) or second life.
+
+    Age nearest birthday at entry, plus a curtate policy year **[std]**: the fetched
+    product documents state no age basis, and the UK assured lives tables are select
+    tables indexed that way.
+    """
+    if life == 1:
+        return int(model_point()["age_at_entry"])
+    if life == 2 and is_joint():
+        return int(model_point()["joint_age"])
+    raise ValueError("invalid life")
+
+
+def sex(life=1):
+    """The sex (M / F) of the first or second life."""
+    if life == 1:
+        return model_point()["sex"]
+    if life == 2 and is_joint():
+        return model_point()["joint_sex"]
+    raise ValueError("invalid life")
+
+
+def smoker(life=1):
+    """The smoker status (N / S) of the first or second life."""
+    if life == 1:
+        return model_point()["smoker"]
+    if life == 2 and is_joint():
+        return model_point()["joint_smoker"]
+    raise ValueError("invalid life")
+
+
+def policy_term():
+    """n: the term in years; 1-50 level, 5-50 decreasing, 5-40 FIB [S1][S6][S8]."""
+    return int(model_point()["policy_term"])
+
+
+def sum_assured():
+    """SA0: the initial sum assured of the level and decreasing shapes [S1][S6]."""
+    return float(model_point()["sum_assured"])
+
+
+def fib_income():
+    """I: the family income benefit, per month, on the ``fib`` shape [S2][S6][S8]."""
+    return float(model_point()["fib_income"])
+
+
+def sched_rate():
+    """j: the decreasing shape's schedule rate p.a. **[std]**, 6% on the shipped points.
+
+    Contractual, not experience: the client selects it at outset and the benefit
+    amortizes at it whatever happens to interest rates [S1][S6][S8].  The risk it
+    carries is therefore specification error - mis-implementing the amortization or the
+    monthly convention - rather than assumption error.
+    """
+    return float(model_point()["sched_rate"])
+
+
+def indexation():
+    """Whether the RPI indexation option is elected [S1][S2][S6][S7].
+
+    Restricted to the level shape **[std scope]**: no fetched insurer offers indexed
+    decreasing cover, and the notes do not combine indexation with the FIB schedule
+    either.
+    """
+    v = bool(model_point()["indexation"])
+    if v and shape() != "level":
+        raise ValueError("indexation is modelled on the level shape only")
+    return v
+
+
+def wop():
+    """Whether the waiver of premium rider is in force [S1]; false in the base run."""
+    return bool(model_point()["wop"])
+
+
+def premium_mth_pp():
+    """P_m: the guaranteed monthly premium per policy **[std]**.
+
+    A pure modelling value.  No UK insurer publishes premium rate tables - pricing is
+    quote-driven and only the £5/month minimum is public [S5] - so any reference
+    premium basis is constructed rather than observed.  It is guaranteed level for the
+    full term [S2][S6][S9], which is what puts every month of premium inside the
+    Solvency UK contract boundary [R3].
+    """
+    return float(model_point()["premium_mth"])
+
+
+def premium_mode():
+    """Monthly or annual premium collection.
+
+    Live on this grid, unlike the annual one, which annualized either way.  A monthly
+    payer is charged ``P_m`` in every month; an annual payer is charged ``12 P_m`` in
+    the first month of each policy year and nothing in the other eleven.  The amount
+    collected over a policy year is the same and only its timing differs, so the
+    difference is small and one-signed: the annual payer's income arrives earlier and
+    is collected in full from a life that may leave during the year.  No premium
+    discount for annual collection is modelled **[std]**; UK protection pricing is
+    quote-driven and no published scale exists.
+    """
+    v = model_point()["premium_mode"]
+    if v not in ("monthly", "annual"):
+        raise ValueError("invalid premium_mode")
+    return v
+
+
+def mort_basis():
+    """Whether the mortality table is read as the *applied* rate or as an *ultimate* one.
+
+    *applied* **[std]** takes ``mort_table.csv`` as the annual rate actually applied,
+    which is how the notes quote their illustrative worked-example vector; *select*
+    multiplies it by :func:`select_factor` and by ``mort_scale``, the notes' proxy for
+    the unavailable subscriber tables.  See the Space docstring for why both are
+    shipped.
+    """
+    v = model_point()["mort_basis"]
+    if v not in ("applied", "select"):
+        raise ValueError("invalid mort_basis")
+    return v
+
+
+def pols_if_init():
+    """Initial number of policies in force; 1.0 on a single-policy model point."""
+    return float(model_point()["pols_if_init"])
+
+
+def duration_inforce():
+    """Completed policy **years** already elapsed when the projection starts; 0 at issue.
+
+    A policy attribute, carried on the model point in the units a contract speaks in,
+    and converted to the grid's months by :func:`proj_start`.
+    """
+    return int(model_point()["duration_inforce"])
+
+
+def fib_commute_rate():
+    """The proportion of FIB claims commuted to a lump sum **[std]**; 0 in the base run.
+
+    The insurer may replace the remaining instalments with a lump sum determined
+    "fairly and reasonably" [S6][S8]; no insurer publishes the basis, so both the
+    take-up and the discount rate ``fib_commute_disc_rate`` are standardizations.
+    """
+    return float(model_point()["fib_commute_rate"])
+
+
+def proj_start():
+    """The first projected month: ``12 x duration_inforce()``, the elapsed months.
+
+    0 at issue, so the acquisition expense and the initial commission fall inside the
+    projection; an in-force model point starts on the anniversary that opens its next
+    policy year and never sees either.
+    """
+    return 12 * duration_inforce()
+
+
+def proj_len():
+    """The number of policy months counted from issue: ``12n``, exactly ``term_mths()``.
+
+    The exclusive end of the frame, which runs ``t = proj_start(), ..., proj_len() - 1``
+    - ``range(proj_len())`` for a point projected from issue.  Cover ceases at the end of
+    the term with no maturity value, no renewal and no conversion [S1][S2][S6][S8][R8],
+    so the horizon is ``N = 12n`` months and there is nothing after ``t = N - 1`` - the
+    structural contrast with ``Term_US_S``, which runs on to attained age 95.
+    """
+    return term_mths()
+
+
+def term_mths():
+    """N = 12n: the term in months, the horizon of the benefit schedules and the frame."""
+    return 12 * policy_term()
+
+
+def duration(t):
+    """Completed years since entry at the start of month t: ``t // 12``, 0 in the first.
+
+    The select duration, which is what the UK assured lives tables are indexed by
+    alongside attained age.  ``t`` counts from issue for every model point, so an
+    in-force point's duration is measured from entry, not from the projection start.
+    """
+    return t // 12
+
+
+def duration_mth(t):
+    """Months elapsed from issue at the start of month t; equal to ``t``.
+
+    The notes' benefit-schedule index ``k``.  ``t`` is 0-based and counts from issue, so
+    the identity is trivial - the cells exists so the monthly models in this library
+    share one vocabulary.
+    """
+    return t
+
+
+def policy_year(t):
+    """The contractual policy year containing month t: the 1-based label ``t // 12 + 1``.
+
+    Used only where a 1-based schedule is looked up - the lapse table's
+    ``policy_year`` key.  Never the index of anything in the projection.
+    """
+    return duration(t) + 1
+
+
+def age(t, life=1):
+    """The attained age (ANB) of ``life`` in month t: ``x + duration(t)``.
+
+    Advances on the policy anniversary rather than monthly, which is what an
+    age-nearest-birthday basis means and how the mortality table is entered.
+    """
+    return age_at_entry(life) + duration(t)
+
+
+def select_factor(t):
+    """The select-duration factor applying in month t **[std]**.
+
+    A 5-year select period, the structure of TMNL16/TFNL16 [R12], with the factor
+    grading from 0.55 at duration 0 to 1.00 at and beyond ``select_period``.  Stepped by
+    completed policy year, like the table it multiplies.  Read only on the *select*
+    mortality basis; the *applied* basis takes the table as it stands.  The values are a
+    standardization - the real tables are subscriber-only [R11] - and a licensed basis
+    drops in by replacing the CSV.
+    """
+    d = min(duration(t), select_period)                              # noqa: F821
+    return float(data.select_factor_table().loc[d, "factor"])        # noqa: F821
+
+
+def mort_rate_base(t, life=1):
+    """The annual mortality table rate for ``life`` at its attained age in month t.
+
+    Includes terminal illness, which is an acceleration of the death benefit rather
+    than a separate cover [S1][S6][S8]; the 16-Series tables the shipped table proxies
+    are graduated on that basis [R10].
+    """
+    return float(data.mort_table().loc[                              # noqa: F821
+        (sex(life), smoker(life), age(t, life)), "mort_rate"])
+
+
+def mort_rate_life(t, life=1):
+    """The annual mortality (incl. TI) rate applied to ``life`` in month t.
+
+    The table rate, then on the *select* basis the select factor and the **[std]** 75%
+    proxy scaling, then the selective-lapsation loading.  Capped at 1, the bound second,
+    ``min(q, 1.0)``, so that a missing input, a NaN, stays NaN, where ``min(1.0, q)``
+    would read it as 1.
+    """
+    q = mort_rate_base(t, life)
+    if mort_basis() == "select":
+        q = q * select_factor(t) * mort_scale                        # noqa: F821
+    return min(q * sel_lapse_factor(t), 1.0)
+
+
+def mort_rate(t):
+    """q(t): the **annual** mortality (incl. TI) decrement of the *policy* in month t.
+
+    The single life's rate on a single-life policy.  On a joint first-death policy it
+    is the joint decrement ``1 - (1 - q_1)(1 - q_2)`` **[std]** on one policy, which
+    pays once and ends [S1][S6]; modelling the two lives as separate policies would pay
+    twice.  :func:`mort_rate_mth` is what the projection actually decrements by.
+    """
+    q1 = mort_rate_life(t, 1)
+    if not is_joint():
+        return q1
+    q2 = mort_rate_life(t, 2)
+    return 1.0 - (1.0 - q1) * (1.0 - q2)
+
+
+def mort_rate_mth(t):
+    """q_m(t) = 1 - (1 - q(t))^(1/12): the monthly death and TI decrement **[std]**.
+
+    The notes' own monthly-grid conversion, so the twelve months of a policy year
+    compound back to that year's annual rate exactly.  The nominal alternative ``q/12``
+    does not: twelve months of it leave ``(1 - q/12)^12 > 1 - q``, so it **understates**
+    the decrement, by more the larger the rate.  The effective monthly rate is therefore
+    always a little above ``q/12``.
+    """
+    return 1.0 - (1.0 - mort_rate(t)) ** (1.0 / 12.0)
+
+
+def lapse_cum(t):
+    """w_cum(t): the cumulative lapse proportion of the original cohort before month t.
+
+    A proportion of ``pols_if_init()``, not a running total of :func:`lapse_rate`, and
+    it drives a loading on **mortality** rather than on lapse.  Zero in the first
+    projected month.
+    """
+    if t <= proj_start():
+        return 0.0
+    return lapse_cum(t - 1) + pols_lapse(t - 1) / pols_if_init()
+
+
+def sel_lapse_factor(t):
+    """The selective-lapsation loading on mortality in month t **[std]**.
+
+    ``1 + lambda max(0, w_cum(t) - w_ref)``.  Lapsers are healthier than persisters, so
+    a block that has already shed a large proportion of its lives carries impaired
+    mortality on the remainder - guaranteed premiums plus healthy-life rebroking make
+    this a structural feature of UK term rather than an incidental one.  Off in the base
+    run (``sel_lapse_lambda = 0``), where it returns 1 in every month.
+    """
+    return 1.0 + sel_lapse_lambda * max(                             # noqa: F821
+        0.0, lapse_cum(t) - sel_lapse_ref)                           # noqa: F821
+
+
+def lapse_rate_base(t):
+    """The table **annual** lapse rate in month t **[std]**, before any rebroking.
+
+    10 / 8 / 7 / 5 / 6 / 4 percent, anchored to the FCA's 5% average in-force lapse
+    rate for pure protection and to the spike pattern just after the two- and four-year
+    commission clawback periods end [R9].  A full duration curve is not public and the
+    levels are standardized calibrations.  The table is keyed by the contractual
+    1-based policy year, read at :func:`policy_year` ``(t) = t // 12 + 1``; policy years
+    beyond the table take its last row.
+    """
+    tbl = data.lapse_table()                                         # noqa: F821
+    return float(tbl.loc[min(policy_year(t), int(tbl.index.max())), "lapse_rate"])
+
+
+def rebroke_factor(t):
+    """M_reb(t): the rebroking multiplier on the lapse rate **[std]**; 1 in the base run.
+
+    ``min(rebroke_cap, max(1, P_inforce / P_market))``.  Premiums are guaranteed, so
+    there is no premium-shock lapse to model; the economic driver is rebroking when
+    market premiums for the attained age fall below the in-force premium.
+    ``premium_market_ratio`` is a flat scalar, so the multiplier is level in ``t`` -
+    a market premium path would be another input table.
+    """
+    return min(rebroke_cap, max(1.0, premium_market_ratio))          # noqa: F821
+
+
+def lapse_rate(t):
+    """w(t): the **annual** lapse rate applying in month t.
+
+    The table rate times the rebroking multiplier, capped at 1.  A lapse pays nothing:
+    there is no surrender or paid-up value at any duration [S1][S6][S8][R8].
+    """
+    return min(1.0, lapse_rate_base(t) * rebroke_factor(t))
+
+
+def lapse_rate_mth(t):
+    """w_m(t) = 1 - (1 - w(t))^(1/12): the monthly lapse rate **[std]**.
+
+    The notes' monthly-grid conversion, so twelve months of a policy year compound back
+    to that year's table rate exactly.  As with :func:`mort_rate_mth`, a nominal ``w/12``
+    would understate the decrement; the gap is wider here because the lapse rates are an
+    order of magnitude larger than the mortality ones.
+    """
+    return 1.0 - (1.0 - lapse_rate(t)) ** (1.0 / 12.0)
+
+
+def pols_if(t):
+    """l(t): the number of policies in force at the **start** of month t.
+
+    ``pols_if_init()`` in the first projected month ``t = proj_start()`` (``l(0) = 1``
+    at issue), then the notes' monthly recursion
+    ``l(t+1) = l(t)(1 - q_m(t))(1 - w_m(t))``.  This is the weight on every cash flow of
+    the same ``result_cf()`` row.  Zero outside ``proj_start() .. proj_len() - 1``: the
+    cover has not started or has expired.
+    """
+    if t < proj_start() or t >= proj_len():
+        return 0.0
+    if t == proj_start():
+        return pols_if_init()
+    return pols_if_at(t - 1, "AFT_DECR")
+
+
+def pols_if_at(t, timing):
+    """The number of policies in force at a point inside month t.
+
+    ``"BEF_DECR"``
+        l(t), the start of the month, before any decrement; the same number
+        as :func:`pols_if` and the weight on that month's cash flows.
+
+    ``"BEF_LAPSE"``
+        after deaths, before lapses - the notes' processing order is
+        **death before lapse** **[std order]**, so this is the population
+        lapses are taken from.
+
+    ``"AFT_DECR"``
+        l(t+1), the end-of-month state: what is left once the month's deaths
+        and lapses are taken, and zero from the final month ``t = proj_len() - 1``
+        on because the cover expires at its end.
+    """
+    if timing == "BEF_DECR":
+        return pols_if(t)
+    if timing == "BEF_LAPSE":
+        return pols_if(t) * (1.0 - mort_rate_mth(t))
+    if timing == "AFT_DECR":
+        if t < proj_start() or t >= proj_len() - 1:
+            return 0.0
+        return pols_if_at(t, "BEF_LAPSE") * (1.0 - lapse_rate_mth(t))
+    raise ValueError("invalid timing")
+
+
+def pols_death(t):
+    """D(t) = l(t) q_m(t): expected death and terminal illness claims in month t.
+
+    One decrement covering both: terminal illness accelerates the death benefit rather
+    than adding to it [S1][S6][S8].
+    """
+    return pols_if(t) * mort_rate_mth(t)
+
+
+def pols_lapse(t):
+    """Lapses at the end of month t, taken from the survivors of mortality.
+
+    Pays nothing - there is no surrender value [S6][R8] - so this moves
+    :func:`pols_if` and nothing else.
+    """
+    return pols_if_at(t, "BEF_LAPSE") * lapse_rate_mth(t)
+
+
+def pols_maturity(t):
+    """Policies whose cover expires at the end of the term; zero in every other month.
+
+    Non-zero only in the final month ``t = proj_len() - 1``.  Not a decrement and not a
+    benefit - the contract simply runs out, with no maturity value
+    [S1][S2][S6][S8][R8] - but needed for the in-force roll-forward to close; see the
+    Space docstring and :func:`check_pols_roll_fwd`.
+    """
+    if t != proj_len() - 1:
+        return 0.0
+    return pols_if_at(t, "BEF_LAPSE") * (1.0 - lapse_rate_mth(t))
+
+
+def wop_active_frac(t):
+    """act(t): the fraction of in-force policies active at the start of month t.
+
+    The waiver of premium rider puts the life of each policy in force in one of three
+    states **[std]**:
+
+    * *active*: paying premium, and able to fall incapacitated, at ``inc_m`` a month;
+    * *deferred*: incapacitated, and still paying, inside the ``wop_defer_mths`` months
+      of the deferred period [S1] since the incapacity began;
+    * *waived*: incapacitated past the deferred period, its premium waived, the fraction
+      :func:`wop_waived_frac`.
+
+    A deferred life and a waived one recover to active alike, at ``rec_m`` a month, and a
+    deferred life that has not recovered by the end of the deferred period enters waiver.
+    So the active fraction follows a two-state chain of its own, incidence out and
+    recovery in::
+
+        act(t+1) = act(t)(1 - inc_m) + (1 - act(t)) rec_m,   act(proj_start()) = 1
+
+    and the deferred fraction is the rest, ``1 - act(t) - u(t)``.  At rest the chain
+    holds ``act = rec_m / (inc_m + rec_m)``.  :func:`wop_waived_frac` reads it at the
+    month its entrants fell incapacitated, since only an active life can.  1 unless the
+    rider is in force, and in the first projected month, where the waiver opens with no
+    life incapacitated.
+    """
+    if not wop() or t <= proj_start():
+        return 1.0
+    a = wop_active_frac(t - 1)
+    return a * (1.0 - wop_inc_rate_mth()) + (1.0 - a) * wop_rec_rate_mth()
+
+
+def wop_waived_frac(t):
+    """u(t): the fraction of in-force policies with premiums waived at the start of month t.
+
+    The waived state of the three :func:`wop_active_frac` sets out, at monthly rates
+    **[std]**, with the 26-week deferred period [S1] carried explicitly as
+    ``wop_defer_mths`` months between incidence and the first waived premium::
+
+        u(t+1) = u(t)(1 - rec_m) + inc_m act(t - defer) (1 - rec_m)^defer
+
+    The entrants of month ``t + 1`` are the lives who became incapacitated ``defer``
+    months earlier, in month ``t - defer``, and have not recovered since.  That is what
+    the monthly grid buys here: the annual grid could only read the deferred period as
+    "incidence in year ``t``, waiver from year ``t + 1``", rounding 26 weeks to twelve
+    months.  The incidence falls on that month's active fraction alone,
+    :func:`wop_active_frac`: a life already in its deferred period cannot fall
+    incapacitated again, and ``1 - u(t - defer)`` would count it a second time.
+
+    Both rates are placeholders: no public UK incidence basis for the waiver work-tasks
+    definitions appears in the fetched sources.  Mortality and lapse are assumed
+    independent of the waiver state **[std]** - which is what lets the waived population
+    be carried as a fraction of the in-force rather than as its own decrement.  Zero
+    unless the rider is in force.
+    """
+    if not wop() or t <= proj_start():
+        return 0.0
+    u = wop_waived_frac(t - 1)
+    src = t - 1 - wop_defer_mths                                     # noqa: F821
+    if src < proj_start():
+        entrants = 0.0
+    else:
+        entrants = (wop_inc_rate_mth() * wop_active_frac(src)
+                    * (1.0 - wop_rec_rate_mth()) ** wop_defer_mths)  # noqa: F821
+    return u * (1.0 - wop_rec_rate_mth()) + entrants
+
+
+def wop_inc_rate_mth():
+    """inc_m: the monthly waiver incidence rate, ``1 - (1 - inc)^(1/12)`` **[std]**."""
+    return 1.0 - (1.0 - wop_inc_rate) ** (1.0 / 12.0)                # noqa: F821
+
+
+def wop_rec_rate_mth():
+    """rec_m: the monthly waiver recovery rate, ``1 - (1 - rec)^(1/12)`` **[std]**."""
+    return 1.0 - (1.0 - wop_rec_rate) ** (1.0 / 12.0)                # noqa: F821
+
+
+def pols_payer(t):
+    """The number of in-force policies actually paying premium in month t.
+
+    ``l(t)`` less the waived fraction.  Equal to :func:`pols_if` unless the waiver of
+    premium rider is in force.
+    """
+    return pols_if(t) * (1.0 - wop_waived_frac(t))
+
+
+def idx_increase():
+    """The cover increase offered at each anniversary under the indexation option.
+
+    ``min(max(RPI, 0), 10%)`` [S1][S2][S6][S7], times ``idx_accept_rate``.  The
+    notes' base run is deterministic and always accepts, which is what the shipped
+    ``idx_accept_rate = 1`` means; their 80% take-up **[std]** would be a mixture of
+    paths, and scaling the increase instead is a deterministic approximation to it.
+
+    One consequence worth stating: with acceptance certain, the rule removing the option
+    after three consecutive declines [S1][S6] (two at one insurer [S8]) is never
+    reached, so it is not implemented.
+    """
+    return min(max(rpi_rate, 0.0), idx_cover_cap) * idx_accept_rate  # noqa: F821
+
+
+def idx_factor(t):
+    """idx(t): the cumulative **cover** indexation factor in month t.
+
+    Steps on the policy anniversary and is level through the policy year, because the
+    increase is offered at an anniversary and not monthly: 1 in the first projected
+    policy year, then one factor of ``1 + idx_increase()`` per anniversary passed.  1
+    whenever the option is not elected.
+    """
+    if not indexation():
+        return 1.0
+    return (1.0 + idx_increase()) ** max(0, duration(t) - duration(proj_start()))
+
+
+def idx_prem_factor(t):
+    """idx_p(t): the cumulative **premium** indexation factor in month t.
+
+    The premium rises by ``min(1.5 x increase, 15%)`` for a cover increase of
+    ``increase`` [S1][S2][S6], on the same anniversary step as the cover factor.  The
+    1.5 multiplier is what makes an accepted increase premium-margin-accretive if
+    mortality is proportional to cover - and what reverses the sign of that conclusion
+    if acceptance is selective, impaired lives accepting while healthy ones decline
+    **[std]** concern.  No public take-up data exists.
+    """
+    if not indexation():
+        return 1.0
+    step = 1.0 + min(idx_prem_mult * idx_increase(), idx_prem_cap)   # noqa: F821
+    return step ** max(0, duration(t) - duration(proj_start()))
+
+
+def premium_pp(t):
+    """P_m idx_p(t): the gross premium per policy due in month t.
+
+    The contractual monthly premium on a ``monthly`` payer, and ``12 P_m`` in the first
+    month of each policy year and nil in the rest on an ``annual`` one - the timing
+    difference the annual grid could not see.  Indexed if the option is elected, and
+    loaded by ``wop_prem_loading`` where the waiver rider is in force - a **[std]**
+    placeholder, since the rider's extra premium is not published either.
+    """
+    if premium_mode() == "annual":
+        p = 12.0 * premium_mth_pp() if t % 12 == 0 else 0.0
+    else:
+        p = premium_mth_pp()
+    p = p * idx_prem_factor(t)
+    return p * (1.0 + wop_prem_loading) if wop() else p              # noqa: F821
+
+
+def premiums(t):
+    """Premium income at the start of month t, an inflow.
+
+    Carried on :func:`pols_payer`, never on the FIB ledger: premiums stop at death
+    while family income benefit instalments continue.  Collected only from the policies
+    still in force at the start of the month, so the annual grid's overstatement - a
+    full year's premium taken from a life that leaves mid-year - does not arise.
+    """
+    return premium_pp(t) * pols_payer(t)
+
+
+def sched_rate_mth():
+    """j_m = (1+j)^(1/12) - 1: the decreasing schedule's monthly rate **[std]**.
+
+    The effective convention, not a nominal ``j/12``.  The two give slightly different
+    schedules, so the convention has to be stated; ``benefit_sched(60) = £134,588`` on
+    the anchor cell is the notes' validation anchor for an implementation.
+    """
+    return (1.0 + sched_rate()) ** (1.0 / 12.0) - 1.0
+
+
+def benefit_sched(k):
+    """B(k): the decreasing shape's benefit after k months [S1][S6][S8].
+
+    ``SA0 [(1+j_m)^N - (1+j_m)^k] / [(1+j_m)^N - 1]``, a mortgage-style amortization
+    from ``B(0) = SA0`` to ``B(N) = 0``.  A zero schedule rate degenerates to straight
+    line, which the closed form cannot express.
+    """
+    n_m = term_mths()
+    jm = sched_rate_mth()
+    if jm == 0.0:
+        return sum_assured() * (n_m - k) / n_m
+    return sum_assured() * (
+        (1.0 + jm) ** n_m - (1.0 + jm) ** k) / ((1.0 + jm) ** n_m - 1.0)
+
+
+def annuity_certain_factor(m):
+    """a(m): the m-month annuity-certain factor at the FIB commutation rate **[std]**.
+
+    ``[1 - (1+r_c)^(-m/12)] / [(1+r_c)^(1/12) - 1]``, instalments in arrears.  Used
+    only by the commutation module.
+    """
+    if m <= 0:
+        return 0.0
+    j = fib_commute_disc_rate                                        # noqa: F821
+    if j == 0.0:
+        return float(m)
+    return (1.0 - (1.0 + j) ** (-m / 12.0)) / ((1.0 + j) ** (1.0 / 12.0) - 1.0)
+
+
+def fib_commute_pp(t):
+    """CV: the commuted value of one FIB stream arising from a death in month t **[std]**.
+
+    ``I a(N - t)`` at the exact death month ``k = t``, so it falls to zero as the term
+    runs out.  The annual grid had to place the death at mid-year, ``k = 12t + 6``; this
+    grid knows the month.  Zero on the level and decreasing shapes.
+    """
+    if shape() != "fib":
+        return 0.0
+    return fib_income() * annuity_certain_factor(term_mths() - t)
+
+
+def benefit_pp(t):
+    """DB(t): the death and terminal illness benefit per policy in month t.
+
+    Level: ``SA0 idx(t)``.  Decreasing: the exact schedule balance ``B(t)``, the
+    outstanding amount through the month the claim falls in - the annual grid's mid-year
+    reading ``B(12t + 6)`` was an approximation to this and is gone.  FIB: the commuted
+    value of the instalment stream, which is what a commuted claim pays; an uncommuted
+    FIB claim has no lump sum at all and goes through ``claims(t, "FIB")`` instead.
+    """
+    s = shape()
+    if s == "level":
+        return sum_assured() * idx_factor(t)
+    if s == "decreasing":
+        return benefit_sched(duration_mth(t))
+    return fib_commute_pp(t)
+
+
+def fib_cum(t):
+    """FIBcum(t): the expected FIB streams already in payment at the start of month t.
+
+    ``sum of D(s) for s < t``.  **Not decremented** by mortality or lapse: once a claim
+    is admitted the instalments are an annuity-certain to the end of the term whatever
+    happens to any life [S6][S8].  Only *new* claims carry ``l(t)``.
+    """
+    if t <= proj_start():
+        return 0.0
+    return fib_cum(t - 1) + pols_death(t - 1)
+
+
+def claims(t, kind=None):
+    """Benefit outgo in month t, by kind; the total when kind is omitted.
+
+    ``"DEATH"``
+        the lump sum paid at the end of the month of death: ``DB(t) D(t)`` on
+        the level and decreasing shapes, and on the ``fib`` shape only the
+        commuted proportion of the streams.
+
+    ``"FIB"``
+        the family income benefit instalments falling in month t,
+        ``I [D(t) + FIBcum(t)]`` net of the commuted proportion - one
+        instalment for every stream in payment, the month's new claims
+        included, since the instalments are in arrears from the month of
+        death.  Zero on the other two shapes.
+
+    ``"LAPSE"``
+        zero, always.  There is no surrender or paid-up value at any duration
+        [S1][S6][S8][R8]; the kind exists so that the zero is stated rather
+        than left to inference.  See the Space docstring.
+    """
+    if kind is None:
+        return sum(claims(t, k) for k in ("DEATH", "FIB", "LAPSE"))
+    if kind == "DEATH":
+        if shape() == "fib":
+            return fib_commute_rate() * benefit_pp(t) * pols_death(t)
+        return benefit_pp(t) * pols_death(t)
+    if kind == "FIB":
+        if shape() != "fib":
+            return 0.0
+        return ((1.0 - fib_commute_rate()) * fib_income()
+                * (pols_death(t) + fib_cum(t)))
+    if kind == "LAPSE":
+        return 0.0
+    raise ValueError("invalid kind")
+
+
+def claim_expenses(t):
+    """ec D(t): the claim handling expense on the month's death and TI claims **[std]**.
+
+    £250 per claim, uninflated.  Kept out of :func:`expenses` because the notes' worked
+    example prints the two as separate columns.
+    """
+    return expense_claim * pols_death(t)                             # noqa: F821
+
+
+def inflation_factor(t):
+    """The expense inflation factor in month t: ``(1 + pi)^duration(t)`` **[std]**.
+
+    Steps on the policy anniversary rather than monthly, which is how the notes write
+    it: ``e(t) = 30 x 1.03^t`` with ``t`` the policy year.  1 in the first policy year.
+    """
+    return (1.0 + inflation_rate) ** duration(t)                     # noqa: F821
+
+
+def expenses(t):
+    """E0 and e(t): acquisition and inflating maintenance expense in month t **[std]**.
+
+    £150 per policy at issue (``t = 0``), then £30 per policy per year - a twelfth of it
+    each month - inflating at 3% on each anniversary, both at the start of the month.  An
+    in-force model point starts after ``t = 0`` and never sees the acquisition charge.
+    Premiums as low as £5/month against a £30 annual maintenance expense make this
+    assumption solvency-relevant on small-sum-assured blocks, which is why the notes rate
+    expense inflation a first-order lever despite its size.
+    """
+    acq = expense_acq * pols_if(t) if t == 0 else 0.0                # noqa: F821
+    return acq + (expense_maint / 12.0                               # noqa: F821
+                  * inflation_factor(t) * pols_if(t))
+
+
+def comm_init_pp():
+    """c0: initial commission per policy issued **[std]**.
+
+    150% of the annualized premium of the first policy year, ``12 P_m`` on an
+    unindexed point, paid upfront at issue.  Roughly 96% of protection commission is
+    paid upfront [R9], which with the acquisition expense is what produces the deep
+    first-month new business strain in the worked example.
+    """
+    p = 12.0 * premium_mth_pp() * idx_prem_factor(0)
+    if wop():
+        p = p * (1.0 + wop_prem_loading)                             # noqa: F821
+    return comm_init_rate * p                                        # noqa: F821
+
+
+def comm_clawback(t):
+    """Initial commission recovered on lapses inside the clawback window **[std]**.
+
+    ``c0 (clawback_mths - (t+1))/clawback_mths`` per lapsed policy, linear in months in
+    force: a lapse at the end of month t has ``t + 1`` months in force, which this grid
+    counts exactly where the annual one could only step twelve at a time.  Off in the
+    base run (``clawback_mths`` is 0); set it to 48 for the notes' four-year rule.
+    Clawback periods of two to four years are evidenced [R9]; the linear formula is a
+    standardization.  Inside the window it reverses the sign of the early-lapse
+    sensitivity, which is the point of carrying it.
+    """
+    if clawback_mths <= 0:                                           # noqa: F821
+        return 0.0
+    mths = t + 1
+    if mths >= clawback_mths:                                        # noqa: F821
+        return 0.0
+    return (comm_init_pp() * (clawback_mths - mths)                  # noqa: F821
+            / clawback_mths * pols_lapse(t))                         # noqa: F821
+
+
+def commissions(t):
+    """Commission outgo in month t **[std]**, net of any clawback recovered.
+
+    The initial commission at issue (``t = 0``), then 2.5% of premium income from the
+    second policy year (``t >= 12``).  Both are levels chosen for the reference
+    implementation; only the upfront *pattern* is evidenced [R9].
+    """
+    init = comm_init_pp() * pols_if(t) if t == 0 else 0.0
+    renew = comm_renewal_rate * premiums(t) if t >= 12 else 0.0      # noqa: F821
+    return init + renew - comm_clawback(t)
+
+
+def net_cf(t):
+    """CF(t): the net cash flow of month t, **income positive**.
+
+    Premiums less death and terminal illness claims, claim expense, maintenance and
+    acquisition expense and commission.  The notes' own sign - they write ``+ = inflow``
+    - which is also the library-wide convention, so unlike the whole life and payout
+    annuity models there is no outgo-positive ``liability_cf`` companion to publish.
+
+    The shape to expect on guaranteed term is a deep new business strain in the first
+    month (``t = 0``), upfront commission and acquisition expense against a single
+    month's premium, then thin positive margins: the level premium prefunds rising
+    mortality cost, so early lapses forfeit margin to the insurer and late ones
+    relieve it.
+    """
+    return (premiums(t) - claims(t) - claim_expenses(t)
+            - expenses(t) - commissions(t))
+
+
+def check_pols_roll_fwd_resid(t):
+    """The in-force roll-forward residual in month t; zero everywhere.
+
+    ``pols_if(t) - pols_if(t+1) - deaths - lapses - expiries``.  Expiries are non-zero
+    only in the final month ``t = proj_len() - 1``, where the survivors neither die nor
+    lapse: their cover runs out.  Without that term the last month appears to lose lives
+    with no cause.
+    """
+    return (pols_if(t) - pols_if(t + 1)
+            - pols_death(t) - pols_lapse(t) - pols_maturity(t))
+
+
+def check_pols_roll_fwd():
+    """True when the in-force roll-forward closes in every projected policy month.
+
+    The library-wide form of a roll-forward check: no argument, one bool over all t, so
+    one test can call it across every model.  :func:`check_pols_roll_fwd_resid` gives
+    the signed residual of the month that failed.  The tolerance scales with
+    ``pols_if_init()``, since the residual accumulates rounding on that many policies.
+    """
+    return all(abs(check_pols_roll_fwd_resid(t)) <= 1e-10 * max(pols_if_init(), 1.0)
+               for t in range(proj_start(), proj_len()))
+
+
+def check_fib_ledger_resid(t):
+    """The family income benefit ledger residual in month t; zero everywhere.
+
+    :func:`claims` ``(t, "FIB")`` less an independent rebuild of the same figure: one
+    instalment for every death in month t or any earlier month, summed straight off the
+    death vector with no reference to the :func:`fib_cum` recursion.  A ledger that was
+    decremented by mortality or lapse - the notes' pitfall - or one that paid only the
+    month-of-death instalment would show up here.  Zero by definition on the level and
+    decreasing shapes, which have no ledger.
+    """
+    if shape() != "fib":
+        return 0.0
+    built = sum(pols_death(s) for s in range(proj_start(), t + 1))
+    return claims(t, "FIB") - (1.0 - fib_commute_rate()) * fib_income() * built
+
+
+def check_fib_ledger():
+    """True when the family income benefit ledger closes in every projected month.
+
+    No argument, one bool over all t, the library-wide shape of a ``check_*`` cells;
+    :func:`check_fib_ledger_resid` gives the signed residual of the month that failed.
+    """
+    return all(abs(check_fib_ledger_resid(t)) <= 1e-10 * max(pols_if_init(), 1.0)
+               for t in range(proj_start(), proj_len()))
+
+
+def result_cf():
+    """Result table of cashflows, indexed by policy month t.
+
+    One row per month ``t = proj_start(), ..., proj_len() - 1`` - ``proj_len()`` rows
+    for a point projected from issue.  ``pols_if`` is the start-of-month count, which is
+    the weight applied to every cash flow on the same row.  ``net_cf`` carries the
+    notes' own income-positive sign.  ``claims_lapse`` is a column of zeros by product
+    design - there is no surrender value - and is published rather than dropped; see
+    the Space docstring.
+    """
+    ts = list(range(proj_start(), proj_len()))
+    return pd.DataFrame(                                             # noqa: F821
+        {
+            "pols_if": [pols_if(t) for t in ts],
+            "premiums": [premiums(t) for t in ts],
+            "claims_death": [claims(t, "DEATH") for t in ts],
+            "claims_fib": [claims(t, "FIB") for t in ts],
+            "claims_lapse": [claims(t, "LAPSE") for t in ts],
+            "claim_expenses": [claim_expenses(t) for t in ts],
+            "expenses": [expenses(t) for t in ts],
+            "commissions": [commissions(t) for t in ts],
+            "net_cf": [net_cf(t) for t in ts],
+        },
+        index=pd.Index(ts, name="t"),                                # noqa: F821
+    )
+
+
+def result_pols():
+    """Result table of policy counts and decrement rates, indexed by policy month t.
+
+    The same rows as :func:`result_cf`: ``t = proj_start(), ..., proj_len() - 1``.  The
+    two rate columns are the **monthly** decrements the projection actually applies;
+    the annual rates they come from are :func:`mort_rate` and :func:`lapse_rate`.
+    """
+    ts = list(range(proj_start(), proj_len()))
+    return pd.DataFrame(                                             # noqa: F821
+        {
+            "pols_if": [pols_if(t) for t in ts],
+            "pols_death": [pols_death(t) for t in ts],
+            "pols_lapse": [pols_lapse(t) for t in ts],
+            "pols_maturity": [pols_maturity(t) for t in ts],
+            "pols_payer": [pols_payer(t) for t in ts],
+            "fib_cum": [fib_cum(t) for t in ts],
+            "mort_rate_mth": [mort_rate_mth(t) for t in ts],
+            "lapse_rate_mth": [lapse_rate_mth(t) for t in ts],
+        },
+        index=pd.Index(ts, name="t"),                                # noqa: F821
+    )
+
+
+# ---------------------------------------------------------------------------
+# References
+
+data = ("Interface", ("..", "Data"), "auto")
+
+point_id = 1
+
+select_period = 5
+
+mort_scale = 0.75
+
+sel_lapse_lambda = 0.0
+
+sel_lapse_ref = 0.2
+
+premium_market_ratio = 1.0
+
+rebroke_cap = 2.0
+
+rpi_rate = 0.03
+
+idx_cover_cap = 0.1
+
+idx_prem_mult = 1.5
+
+idx_prem_cap = 0.15
+
+idx_accept_rate = 1.0
+
+expense_acq = 150.0
+
+expense_maint = 30.0
+
+expense_claim = 250.0
+
+inflation_rate = 0.03
+
+comm_init_rate = 1.5
+
+comm_renewal_rate = 0.025
+
+clawback_mths = 0
+
+fib_commute_disc_rate = 0.03
+
+wop_inc_rate = 0.004
+
+wop_rec_rate = 0.35
+
+wop_defer_mths = 6
+
+wop_prem_loading = 0.05
+
+pd = ("Module", "pandas")
+
+--- code: model Term_UK_S (with cell docstrings and comments) ---
+# modelx: pseudo-python
+# This file is part of a modelx model.
+# It can be imported as a Python module, but functions defined herein
+# are model formulas and may not be executable as standard Python.
+
+
+from modelx.serialize.jsonvalues import *
+
+_name = "Term_UK_S"
+
+_allow_none = False
+
+_spaces = [
+    "Data",
+    "Projection"
+]

@@ -1,0 +1,2322 @@
+# Prompt sent to generate the lifelib Explorer description of ifrs17sim
+# model: anthropic/claude-opus-5.5 via OpenRouter (https://openrouter.ai/api/v1/chat/completions)
+# temperature: 0.2, max_tokens: 1400
+# sent: 2026-12-07T16:43:55; written by tools/model_docs.py
+
+======== SYSTEM ========
+You write short, accurate catalogue descriptions of actuarial models from lifelib, an open-source library of Python life-insurance models. You use ONLY the documentation and formula code you are given: if they don't say something, leave it out. Never invent numbers, regulations, formulas, features or limitations. Keep the sources' terminology. Output GitHub-flavoured Markdown only.
+
+======== USER ========
+Write the catalogue entry for the lifelib model `ifrs17sim`.
+Library: ifrs17sim (Past Libraries). Market: generic.
+
+Readers are actuaries deciding which model to explore. Aim for 150-260 words. Use these `###` sections, in this order, and leave a section out only if the sources say nothing for it:
+
+### What it models
+### How it projects
+(time step and horizon, new business or in-force, one model point at a time or vectorised over all points, deterministic or stochastic)
+### Key inputs and assumptions
+### Outputs
+### Worth knowing
+(simplifications, limitations, how it relates to other lifelib models)
+
+Short bullet points are fine. Put cell, space and file names in `backticks`, and only if they appear in the sources. No title, no preamble, no closing remarks, no links.
+
+Facts measured by running the model in the explorer (reliable, use if relevant):
+- 300 sample model points, 13 fields each
+- 16 projection steps in result_cf
+- present-value results: yes
+- one model point per projection
+
+The documentation says what the model is meant to do; the formula code (modelx cells, with their docstrings and comments) is what it actually computes. Describe from the documentation and use the code to confirm and make specifics concrete (time step, horizon, which cells produce the results). If the two disagree, describe what the code does and say so in "Worth knowing".
+
+=== DOCUMENTATION (lifelib docs for this model) ===
+--- docs page projects/ifrs17sim.rst ---
+.. module:: ifrs17sim
+
+
+.. Begin colab badge
+
+
+.. |colab badge| image:: https://colab.research.google.com/assets/colab-badge.svg
+    :alt: Open in Colab
+
+
+.. |colab basiclife generate_model_points| raw:: html
+
+    <a target="_blank" href="https://colab.research.google.com/github/lifelib-dev/lifelib/blob/current/lifelib/libraries/basiclife/generate_model_points.ipynb">
+      <img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open In Colab"/>
+    </a>
+
+.. |colab basiclife generate_model_points_with_duration| raw:: html
+
+    <a target="_blank" href="https://colab.research.google.com/github/lifelib-dev/lifelib/blob/current/lifelib/libraries/basiclife/generate_model_points_with_duration.ipynb">
+      <img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open In Colab"/>
+    </a>
+
+.. |colab basiclife generate_model_points_ASL| raw:: html
+
+    <a target="_blank" href="https://colab.research.google.com/github/lifelib-dev/lifelib/blob/current/lifelib/libraries/basiclife/generate_model_points_ASL.ipynb">
+      <img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open In Colab"/>
+    </a>
+
+.. |colab basiclife create_premium_table| raw:: html
+
+    <a target="_blank" href="https://colab.research.google.com/github/lifelib-dev/lifelib/blob/current/lifelib/libraries/basiclife/create_premium_table.ipynb">
+      <img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open In Colab"/>
+    </a>
+
+.. |colab savings savings_example1| raw:: html
+
+    <a target="_blank" href="https://colab.research.google.com/github/lifelib-dev/lifelib/blob/current/lifelib/libraries/savings/savings_example1.ipynb">
+      <img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open In Colab"/>
+    </a>
+
+.. |colab savings savings_example2| raw:: html
+
+    <a target="_blank" href="https://colab.research.google.com/github/lifelib-dev/lifelib/blob/current/lifelib/libraries/savings/savings_example2.ipynb">
+      <img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open In Colab"/>
+    </a>
+
+.. |colab savings savings_example3| raw:: html
+
+    <a target="_blank" href="https://colab.research.google.com/github/lifelib-dev/lifelib/blob/current/lifelib/libraries/savings/savings_example3.ipynb">
+      <img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open In Colab"/>
+    </a>
+
+.. |colab savings savings_example4| raw:: html
+
+    <a target="_blank" href="https://colab.research.google.com/github/lifelib-dev/lifelib/blob/current/lifelib/libraries/savings/savings_example4.ipynb">
+      <img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open In Colab"/>
+    </a>
+
+.. |colab cluster cluster_model_points| raw:: html
+
+    <a target="_blank" href="https://colab.research.google.com/github/lifelib-dev/lifelib/blob/current/lifelib/libraries/cluster/cluster_model_points.ipynb">
+      <img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open In Colab"/>
+    </a>
+
+.. |colab cluster generate_model_points_for_cluster| raw:: html
+
+    <a target="_blank" href="https://colab.research.google.com/github/lifelib-dev/lifelib/blob/current/lifelib/libraries/cluster/generate_model_points_for_cluster.ipynb">
+      <img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open In Colab"/>
+    </a>
+
+.. |colab ifrs17a template_example| raw:: html
+
+    <a target="_blank" href="https://colab.research.google.com/github/lifelib-dev/lifelib/blob/current/lifelib/libraries/ifrs17a/template_example.ipynb">
+      <img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open In Colab"/>
+    </a>
+
+.. |colab ifrs17a template_example2| raw:: html
+
+    <a target="_blank" href="https://colab.research.google.com/github/lifelib-dev/lifelib/blob/current/lifelib/libraries/ifrs17a/template_example2.ipynb">
+      <img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open In Colab"/>
+    </a>
+
+.. |colab ifrs17a present_value_example_ep2| raw:: html
+
+    <a target="_blank" href="https://colab.research.google.com/github/lifelib-dev/lifelib/blob/current/lifelib/libraries/ifrs17a/present_value_example_ep2.ipynb">
+      <img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open In Colab"/>
+    </a>
+
+.. |colab ifrs17a present_value_example_ep3| raw:: html
+
+    <a target="_blank" href="https://colab.research.google.com/github/lifelib-dev/lifelib/blob/current/lifelib/libraries/ifrs17a/present_value_example_ep3.ipynb">
+      <img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open In Colab"/>
+    </a>
+
+.. |colab ifrs17a logic_inspection_example| raw:: html
+
+    <a target="_blank" href="https://colab.research.google.com/github/lifelib-dev/lifelib/blob/current/lifelib/libraries/ifrs17a/logic_inspection_example.ipynb">
+      <img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open In Colab"/>
+    </a>
+
+.. |colab economic hull-white-simulation| raw:: html
+
+    <a target="_blank" href="https://colab.research.google.com/github/lifelib-dev/lifelib/blob/current/lifelib/libraries/economic/hull-white-simulation.ipynb">
+      <img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open In Colab"/>
+    </a>
+
+.. |colab economic g2pp-simulation| raw:: html
+
+    <a target="_blank" href="https://colab.research.google.com/github/lifelib-dev/lifelib/blob/current/lifelib/libraries/economic/g2pp-simulation.ipynb">
+      <img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open In Colab"/>
+    </a>
+
+.. |colab economic g2pp-tvog| raw:: html
+
+    <a target="_blank" href="https://colab.research.google.com/github/lifelib-dev/lifelib/blob/current/lifelib/libraries/economic/g2pp-tvog.ipynb">
+      <img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open In Colab"/>
+    </a>
+
+.. |colab economic lmm-simulation| raw:: html
+
+    <a target="_blank" href="https://colab.research.google.com/github/lifelib-dev/lifelib/blob/current/lifelib/libraries/economic/lmm-simulation.ipynb">
+      <img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open In Colab"/>
+    </a>
+
+.. |colab economic lmm-tvog| raw:: html
+
+    <a target="_blank" href="https://colab.research.google.com/github/lifelib-dev/lifelib/blob/current/lifelib/libraries/economic/lmm-tvog.ipynb">
+      <img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open In Colab"/>
+    </a>
+
+.. |colab assets generate_bond_data| raw:: html
+
+    <a target="_blank" href="https://colab.research.google.com/github/lifelib-dev/lifelib/blob/current/lifelib/libraries/assets/generate_bond_data.ipynb">
+      <img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open In Colab"/>
+    </a>
+
+.. |colab fastlife fastlife-introduction| raw:: html
+
+    <a target="_blank" href="https://colab.research.google.com/github/lifelib-dev/lifelib/blob/current/lifelib/libraries/fastlife/fastlife-introduction.ipynb">
+      <img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open In Colab"/>
+    </a>
+
+.. |colab fastlife fastlife-pvnetcfs| raw:: html
+
+    <a target="_blank" href="https://colab.research.google.com/github/lifelib-dev/lifelib/blob/current/lifelib/libraries/fastlife/fastlife-pvnetcfs.ipynb">
+      <img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open In Colab"/>
+    </a>
+
+.. |colab simplelife simplelife-demo| raw:: html
+
+    <a target="_blank" href="https://colab.research.google.com/github/lifelib-dev/lifelib/blob/current/lifelib/libraries/simplelife/simplelife-demo.ipynb">
+      <img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open In Colab"/>
+    </a>
+
+.. |colab simplelife simplelife-space-overview| raw:: html
+
+    <a target="_blank" href="https://colab.research.google.com/github/lifelib-dev/lifelib/blob/current/lifelib/libraries/simplelife/simplelife-space-overview.ipynb">
+      <img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open In Colab"/>
+    </a>
+
+.. |colab annuallife tradlife_a-demo| raw:: html
+
+    <a target="_blank" href="https://colab.research.google.com/github/lifelib-dev/lifelib/blob/current/lifelib/libraries/annuallife/tradlife_a-demo.ipynb">
+      <img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open In Colab"/>
+    </a>
+
+.. |colab annuallife tradlife_a-space-overview| raw:: html
+
+    <a target="_blank" href="https://colab.research.google.com/github/lifelib-dev/lifelib/blob/current/lifelib/libraries/annuallife/tradlife_a-space-overview.ipynb">
+      <img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open In Colab"/>
+    </a>
+
+.. |colab ifrs17sim ifrs17sim_csm_waterfall| raw:: html
+
+    <a target="_blank" href="https://colab.research.google.com/github/lifelib-dev/lifelib/blob/current/lifelib/libraries/ifrs17sim/ifrs17sim_csm_waterfall.ipynb">
+      <img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open In Colab"/>
+    </a>
+
+.. |colab ifrs17sim ifrs17sim_charts_baseline| raw:: html
+
+    <a target="_blank" href="https://colab.research.google.com/github/lifelib-dev/lifelib/blob/current/lifelib/libraries/ifrs17sim/ifrs17sim_charts_baseline.ipynb">
+      <img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open In Colab"/>
+    </a>
+
+.. |colab ifrs17sim ifrs17sim_charts_lapsescen| raw:: html
+
+    <a target="_blank" href="https://colab.research.google.com/github/lifelib-dev/lifelib/blob/current/lifelib/libraries/ifrs17sim/ifrs17sim_charts_lapsescen.ipynb">
+      <img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open In Colab"/>
+    </a>
+
+.. |colab smithwilson smithwilson-overview| raw:: html
+
+    <a target="_blank" href="https://colab.research.google.com/github/lifelib-dev/lifelib/blob/current/lifelib/libraries/smithwilson/smithwilson-overview.ipynb">
+      <img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open In Colab"/>
+    </a>
+
+
+.. End colab badge
+
+.. Begin modelx badge
+
+.. |modelx badge| raw:: html
+
+   <a href="https://docs.modelx.io" target="_blank">
+   <img alt="modelx" src="https://img.shields.io/badge/modelx-0080FF" /></a>
+
+.. End modelx badge
+
+
+.. Binder is not used since lifelib v0.9.4
+
+.. Begin binder banner
+
+.. Begin binder fastlife_introduction
+
+.. |binder fastlife_introduction| raw:: html
+
+   <a href="https://mybinder.org/v2/gh/lifelib-dev/lifelib/binder?filepath=lifelib%2Flibraries%2Ffastlife%2Ffastlife-introduction.ipynb" target="_blank">
+   <img alt="launch binder" src="https://mybinder.org/badge.svg" /></a>
+
+.. End binder fastlife_introduction
+
+.. Begin binder fastlife_pvnetcfs
+
+.. |binder fastlife_pvnetcfs| raw:: html
+
+   <a href="https://mybinder.org/v2/gh/lifelib-dev/lifelib/binder?filepath=lifelib%2Flibraries%2Ffastlife%2Ffastlife-pvnetcfs.ipynb" target="_blank">
+   <img alt="launch binder" src="https://mybinder.org/badge.svg" /></a>
+
+.. End binder fastlife_pvnetcfs
+
+.. Begin binder simplelife_demo
+
+.. |binder simplelife_demo| raw:: html
+
+   <a href="https://mybinder.org/v2/gh/lifelib-dev/lifelib/binder?filepath=lifelib%2Flibraries%2Fsimplelife%2Fsimplelife-demo.ipynb" target="_blank">
+   <img alt="launch binder" src="https://mybinder.org/badge.svg" /></a>
+
+.. End binder simplelife_demo
+
+.. Begin binder simplelife_space_overview
+
+.. |binder simplelife_space_overview| raw:: html
+
+   <a href="https://mybinder.org/v2/gh/lifelib-dev/lifelib/binder?filepath=lifelib%2Flibraries%2Fsimplelife%2Fsimplelife-space-overview.ipynb" target="_blank">
+   <img alt="launch binder" src="https://mybinder.org/badge.svg" /></a>
+
+.. End binder simplelife_space_overview
+
+.. Begin binder_ifrs17sim
+
+.. Begin binder ifrs17sim_csm_waterfall
+
+.. |binder ifrs17sim_csm_waterfall| raw:: html
+
+   <a href="https://mybinder.org/v2/gh/lifelib-dev/lifelib/binder?filepath=lifelib%2Flibraries%2Fifrs17sim%2Fifrs17sim_csm_waterfall.ipynb" target="_blank">
+   <img alt="launch binder" src="https://mybinder.org/badge.svg" /></a>
+
+.. End binder ifrs17sim_csm_waterfall
+
+.. Begin binder ifrs17sim_charts_baseline
+
+.. |binder ifrs17sim_charts_baseline| raw:: html
+
+   <a href="https://mybinder.org/v2/gh/lifelib-dev/lifelib/binder?filepath=lifelib%2Flibraries%2Fifrs17sim%2Fifrs17sim_charts_baseline.ipynb" target="_blank">
+   <img alt="launch binder" src="https://mybinder.org/badge.svg" /></a>
+
+.. End binder ifrs17sim_charts_baseline
+
+.. Begin binder ifrs17sim_charts_lapsescen
+
+.. |binder ifrs17sim_charts_lapsescen| raw:: html
+
+   <a href="https://mybinder.org/v2/gh/lifelib-dev/lifelib/binder?filepath=lifelib%2Flibraries%2Fifrs17sim%2Fifrs17sim_charts_lapsescen.ipynb" target="_blank">
+   <img alt="launch binder" src="https://mybinder.org/badge.svg" /></a>
+
+.. End binder ifrs17sim_charts_lapsescen
+
+.. End binder_ifrs17sim
+
+.. Begin binder smithwilson_overview
+
+.. |binder smithwilson_overview| raw:: html
+
+   <a href="https://mybinder.org/v2/gh/lifelib-dev/lifelib/binder?filepath=lifelib%2Flibraries%2Fsmithwilson%2Fsmithwilson-overview.ipynb" target="_blank">
+   <img alt="launch binder" src="https://mybinder.org/badge.svg" /></a>
+
+.. End binder smithwilson_overview
+
+.. End binder banner
+
+
+
+.. _project_ifrs17sim:
+
+Project **ifrs17sim**
+=====================
+
+|modelx badge|
+
+.. warning::
+
+   :mod:`ifrs17sim` is obsolete and will be replaced in a future release,
+   because the model is based on :mod:`simplelife`,
+   which has been superseded by :mod:`annuallife`.
+
+**ifrs17sim** is a project for simulating IFRS17
+financial statements on sample insurance contracts.
+
+Files that are unique to this project are :mod:`~ifrs17sim` and
+:mod:`~ifrs17sim.ifrs`.
+Other files in this project are similar to those in :mod:`nestedlife`.
+
+Model Structure
+---------------
+
+Composition Structure
+^^^^^^^^^^^^^^^^^^^^^
+
+The composition structure is almost the same as the structure of
+:mod:`~nestedlife`, except that :mod:`~ifrs17sim.model.OuterProj.InnerProj.PV`
+in this model is a child Space of :mod:`~ifrs17sim.model.OuterProj.InnerProj`
+
+
+.. figure:: /images/projects/ifrs17sim/composition.png
+
+Inheritance Structure
+^^^^^^^^^^^^^^^^^^^^^
+
+.. figure:: /images/projects/ifrs17sim/inheritance1.png
+
+.. figure:: /images/projects/ifrs17sim/inheritance2.png
+
+Jupyter Notebooks
+-----------------
+
+======================================== ======================================================
+:doc:`ifrs17sim_csm_waterfall`           |colab ifrs17sim ifrs17sim_csm_waterfall|
+:doc:`ifrs17sim_charts_baseline`         |colab ifrs17sim ifrs17sim_charts_baseline|
+:doc:`ifrs17sim_charts_lapsescen`        |colab ifrs17sim ifrs17sim_charts_lapsescen|
+======================================== ======================================================
+
+.. toctree::
+   :hidden:
+
+   ifrs17sim_csm_waterfall
+   ifrs17sim_charts_baseline
+   ifrs17sim_charts_lapsescen
+
+
+Space Details
+-------------
+
+.. autosummary::
+   :toctree: generated/
+   :template: llmodule.rst
+
+
+   ~model.BaseProj
+   ~model.BaseProj.Assumptions
+   ~model.Economic
+   ~model.LifeTable
+   ~model.IFRS
+   ~model.OuterProj
+   ~model.OuterProj.Policy
+   ~model.OuterProj.InnerProj
+   ~model.OuterProj.InnerProj.PV
+
+--- space BaseProj docstring ---
+Base Space for the :mod:`~ifrs17sim.model.OuterProj` and :mod:`~ifrs17sim.model.OuterProj.InnerProj`.
+
+This Space serves as a base Space for :mod:`~ifrs17sim.model.OuterProj`
+and :mod:`~ifrs17sim.model.OuterProj.InnerProj`,
+and it contains Cells for cashflow projection.
+
+.. rubric:: Inheritance Structure
+
+.. figure:: /images/projects/ifrs17sim/model/BaseProj/diagram1.png
+
+``Pols``:
+    Cells whose names start with ``Pols`` deal with number of policies.
+    For example, ``PolsDeath(t)`` represents number of deaths between
+    time ``t`` and ``t+1``.
+
+``Size``:
+    Cells whose names start with ``Size`` represents an amount per policy.
+    For example, ``SizeBenefitDeath`` represents sum assured per policy.
+
+``Exps``:
+    Cells whose names start with ``Exps`` represents expense cashflows.
+    For example, ``ExpsCommRen`` means the renewal commission cashflow.
+
+``Benefit``:
+    Cells whose names start with ``Benefit`` represents benefit cashflows.
+    For example, ``BenefitDeath(t)`` death benefits incurred
+    between ``t`` and ``t+1``.
+
+--- space Economic docstring ---
+Economic scenarios
+
+The ``Economic`` spaces provides economic assumptions such as
+interest rate scenarios.
+
+This Space is included in:
+
+* :mod:`simplelife`
+* :mod:`nestedlife`
+* :mod:`ifrs17sim`
+* :mod:`solvency2`
+
+
+.. _ExcelRange:
+   https://docs.modelx.io/en/latest/reference/dataclient.html#excelrange
+
+.. rubric:: Parameters
+
+``Economic`` Space is parameterized with :attr:`ScenID`::
+
+        >>> simplelife.Economic.parameters
+        ('ScenID',)
+
+Each ItemSpace represents economic scenarios for a specific :attr:`ScenID`.
+For example, ``Economic[1]`` contains economic scenarios for ScenID 1.
+
+Attributes:
+    ScenID(:obj:`int`): Scenario ID
+
+.. rubric:: References
+
+Attributes:
+    Scenario: `ExcelRange`_ object holding the data of interest rate
+        assumptions. The data is read from *Scenarios* range in *input.xlsx*.
+
+Example:
+
+    An example of ``Economic`` in the :mod:`simplelife` model::
+
+        >>> simplelife.Economic[1].DiscRate(0)
+        0.015
+
+--- space IFRS docstring ---
+Source module for IFRS17 CSM amortization simulation
+
+This module contains formulas to simulate amortization of
+contract service margin (CSM) defined in IFRS17.
+
+This module is a mix-in module to projection module in nestedlife project.
+
+--- space Input docstring ---
+Input from files
+
+The ``Input`` Space includes References that hold input values read from
+the Excel input file, *input.xlsx*.
+It also includes a few Cells to loock up values from the Referneces.
+
+The References in this Space refer to `ExcelRange`_ objects.
+The `ExcelRange` objects hold values read from ranges in the input
+Excel file, *input.xlsx*. `ExcelRange`_ objects are Python's mapping objects,
+so they support most methods that :obj:`dict` has, and can be
+converted to :obj:`dict`. The table below lists the References
+and their associated named ranges in *input.xlsx*.
+
+==================== ====================
+ References            Named ranges
+==================== ====================
+PolicyData             PolicyData
+MortalityTables        MortalityTables
+AssumptionTables       AsmpByDuration
+Scenarios              Scenarios
+DiscountRate           LargePolDiscount
+==================== ====================
+
+
+.. rubric:: References in this Space
+
+Attributes:
+    PolicyData: `ExcelRange`_ object holding policy data. The data
+        is read from *PolicyData* range in *input.xlsx*.
+
+
+    ProductSpec: `ExcelRange`_ object holding the data of product specs.
+        The data is read from *ProductSpecTable* range in *input.xlsx*.
+
+    Assumption: `ExcelRange`_ object holding the data of the assumption table.
+        The data is read from *AssumptionTable* range in *input.xlsx*.
+
+    MortalityTables: `ExcelRange`_ object holding the data of mortality Tables.
+        The data is read from *MortalityTables* range in *input.xlsx*.
+
+    AssumptionTables: `ExcelRange`_ object holding the data of assumptions by duration.
+        The data is read from *AsmpByDuration* range in *input.xlsx*.
+
+    Scenarios: `ExcelRange`_ object holding the data of economic scenarios.
+        The data is read from *Scenarios* range in *input.xlsx*.
+
+    DiscountRate: `ExcelRange`_ object holding the data of premium discount.
+        The data is read from *LargePolDiscount* range in *input.xlsx*.
+
+
+.. _ExcelRange:
+   https://docs.modelx.io/en/latest/reference/dataclient.html#excelrange
+
+.. _mapping:
+   https://docs.python.org/3/glossary.html#term-mapping
+
+--- space LifeTable docstring ---
+Commutation functions and actuarial notations
+
+The ``LifeTable`` Space provides
+commutation functions and actuarial notations, such as
+:math:`D_{x}` and :math:`\require{enclose}{}_{f|}\overline{A}_{x}`.
+Mortality tables are read from *input.xlsx* into an `ExcelRange`_ object.
+The `ExcelRange`_ object is bound to a Reference, :attr:`MortalityTable`.
+
+This Space is included in:
+
+* :mod:`simplelife`
+* :mod:`nestedlife`
+* :mod:`ifrs17sim`
+* :mod:`solvency2`
+
+.. _ExcelRange:
+   https://docs.modelx.io/en/latest/reference/dataclient.html#excelrange
+
+.. rubric:: Parameters
+
+``LifeTable`` Space is parameterized with :attr:`Sex`,
+:attr:`IntRate` and :attr:`TableID`::
+
+        >>> simplelife.LifeTable.parameters
+        ('Sex', 'IntRate', 'TableID')
+
+Each ItemSpace represents commutations functions actuarial notations
+for a combination of :attr:`Sex`, :attr:`IntRate` and :attr:`TableID`.
+For example, ``LifeTable['M', 0.03, 1]`` contains commutation functions
+and actuarial notations for Male, the interest rate of 3%, mortality table 1.
+
+
+Attributes:
+    Sex(:obj:`str`): 'M' or 'F' to indicate male or female column in the mortality table.
+    IntRate(:obj:`float`): The constant interest rate for discounting.
+    TableID(:obj:`int`): The identifier of the mortality table
+
+
+.. rubric:: References
+
+Attributes:
+    MortalityTable: `ExcelRange`_ object holding mortality tables.
+        The data is read from *MortalityTables* range in *input.xlsx*.
+
+Example:
+
+    An example of ``LifeTable`` in the :mod:`simplelife` model::
+
+        >>> simplelife.LifeTable['M', 0.03, 1].AnnDuenx(40, 10)
+        8.725179890621531
+
+External Links:
+    * `International actuarial notation by F.S.Perryman <https://www.casact.org/pubs/proceed/proceed49/49123.pdf>`_
+    * `Actuarial notations on Wikipedia <https://en.wikipedia.org/wiki/Actuarial_notation>`_
+
+=== FORMULA CODE ===
+--- code: space BaseProj.Assumptions (with cell docstrings and comments) ---
+from modelx.serialize.jsonvalues import *
+
+_formula = None
+
+_bases = []
+
+_allow_none = None
+
+_spaces = []
+
+# ---------------------------------------------------------------------------
+# Cells
+
+def BaseMortRate(x):
+    """Bae mortality rate"""
+
+    table_id = _space.AsmpLookup.match("BaseMort", prod(), polt(), gen()).value
+    return MortalityTables[table_id, sex(), x]
+
+
+def CnsmpTax():
+    """Consumption tax rate"""
+    return AsmpLookup("CnsmpTax")
+
+
+def CommInitPrem():
+    """Initial commission per premium"""
+    result = _space.AsmpLookup.match("CommInitPrem", prod(), polt(), gen()).value
+
+    if result is not None:
+        return result
+    else:
+        raise ValueError('CommInitPrem not found')
+
+
+def CommRenPrem():
+    """Renewal commission per premium"""
+    result = _space.AsmpLookup.match("CommRenPrem", prod(), polt(), gen()).value
+
+    if result is not None:
+        return  result
+    else:
+        raise ValueError('CommRenPrem not found')
+
+
+def CommRenTerm():
+    """Renewal commission term"""
+    result = _space.AsmpLookup.match("CommRenTerm", prod(), polt(), gen()).value
+
+    if result is not None:
+        return result
+    else:
+        raise ValueError('CommRenTerm not found')
+
+
+def ExpsAcqAnnPrem():
+    """Acquisition expense per annualized premium"""
+    return _space.AsmpLookup.match("ExpsAcqAnnPrem", prod(), polt(), gen()).value
+
+
+def ExpsAcqPol():
+    """Acquisition expense per policy"""
+    return _space.AsmpLookup.match("ExpsAcqPol", prod(), polt(), gen()).value
+
+
+def ExpsAcqSA():
+    """Acquisition expense per sum assured"""
+    return _space.AsmpLookup.match("ExpsAcqSA", prod(), polt(), gen()).value
+
+
+def ExpsMaintAnnPrem():
+    """Maintenance expense per annualized premium"""
+    return _space.AsmpLookup.match("ExpsMaintPrem", prod(), polt(), gen()).value
+
+
+def ExpsMaintPol():
+    """Maintenance expense per policy"""
+    return _space.AsmpLookup.match("ExpsMaintPol", prod(), polt(), gen()).value
+
+
+def ExpsMaintSA():
+    """Maintenance expense per sum assured"""
+    return _space.AsmpLookup.match("ExpsMaintSA", prod(), polt(), gen()).value
+
+
+def InflRate():
+    """Inflation rate"""
+    return AsmpLookup("InflRate")
+
+
+def LastAge():
+    """Age at which mortality becomes 1"""
+    x = 0
+    while True:
+        if BaseMortRate(x) == 1:
+            return x
+        x += 1
+
+
+def MortFactor(y):
+    """Mortality factor"""
+    table = _space.AsmpLookup.match("MortFactor", prod(), polt(), gen()).value
+
+    if table is None:
+        raise ValueError('MortFactor not found')
+
+    result = AssumptionTables.get((table, y), None)
+
+    if result is None:
+        return MortFactor(y-1)
+    else:
+        return result
+
+
+def MortTable():
+    """Mortality Table"""
+    result = _space.AsmpLookup.match("BaseMort", prod(), polt(), gen()).value
+
+    if result is not None:
+        return MortalityTables(result).MortalityTable
+    else:
+        raise ValueError('MortTable not found')
+
+
+def SurrRate(y):
+    """Surrender Rate"""
+    table = _space.AsmpLookup.match("Surrender", prod(), polt(), gen()).value
+
+    if table is None:
+        raise ValueError('Surrender not found')
+
+    result =  AssumptionTables.get((table, y), None)
+
+    if result is None:
+        return SurrRate(y-1)
+    else:
+        return result
+
+
+def SurrRateMult(t):
+    """Surrender rate multiple (Default: 1)"""
+    if t == 0:
+        return 1
+    else:
+        return SurrRateMult(t-1)
+
+
+# ---------------------------------------------------------------------------
+# References
+
+AsmpLookup = ("Interface", ("...", "Input", "AsmpLookup"), "auto")
+
+AssumptionTables = ("IOSpec", 2333194254096, 2333194254096)
+
+MortalityTables = ("IOSpec", 2333194470416, 2333194470416)
+
+gen = ("Pickle", 2333190872976)
+
+polt = ("Pickle", 2333216374944)
+
+prod = ("Pickle", 2333216375184)
+
+sex = ("Pickle", 2333216375328)
+
+--- code: space BaseProj (with cell docstrings and comments) ---
+from modelx.serialize.jsonvalues import *
+
+_formula = None
+
+_bases = []
+
+_allow_none = None
+
+_spaces = [
+    "Assumptions"
+]
+
+# ---------------------------------------------------------------------------
+# Cells
+
+def AccumCF(t):
+    """Accumulated cashflows"""
+    if t == 0:
+        return 0
+    else:
+        return (AccumCF(t-1)
+                + IntAccumCF(t-1)
+                + NetInsurCF(t-1))
+
+
+def AttAge(t):
+    """Attained age at time ``t``"""
+    return pol.IssueAge() + t
+
+
+def BenefitAccDth(t):
+    """Accidental death benefits"""
+    return SizeBenefitAccDth(t) * PolsAccDeath(t)
+
+
+def BenefitAccHosp(t):
+    """Accidental hospitalization benefits"""
+    return SizeBenefitAccHosp(t) * PolsAccHosp(t)
+
+
+def BenefitAnn(t):
+    """Annuity benefits"""
+    return SizeBenefitAnn(t) * PolsAnnuity(t)
+
+
+def BenefitDeath(t):
+    """Death benefits"""
+    return SizeBenefitDeath(t) * PolsDeath(t)
+
+
+def BenefitLiving(t):
+    """Living benefits"""
+    return SizeBenefitLiving(t) * PolsLiving(t)
+
+
+def BenefitMat(t):
+    """Matuirty benefits"""
+    return SizeBenefitMat(t) * PolsMaturity(t)
+
+
+def BenefitOther(t):
+    """Other benefits"""
+    return SizeBenefitOther(t) * PolsOther(t)
+
+
+def BenefitSickHosp(t):
+    """Sickness hospitalization benefits"""
+    return SizeBenefitSickHosp(t) * PolsSickHosp(t)
+
+
+def BenefitSurg(t):
+    """Surgery benefits"""
+    return SizeBenefitSurg(t) * PolsSurg(t)
+
+
+def BenefitSurr(t):
+    """Surrender benefits"""
+    return SizeBenefitSurr(t) * PolsSurr(t)
+
+
+def BenefitTotal(t):
+    """Benefit Total"""
+    return (BenefitMat(t)
+            + BenefitDeath(t)
+            + BenefitAccDth(t)
+            + BenefitSurr(t)
+            + BenefitAnn(t)
+            + BenefitAccHosp(t)
+            + BenefitSickHosp(t)
+            + BenefitSurg(t)
+            + BenefitLiving(t)
+            + BenefitOther(t))
+
+
+def ChangeRsrv(t):
+    """Change in reserve"""
+    return ReserveTotal_End(t+1) - ReserveTotal_End(t)
+
+
+def ExpsAcq(t):
+    """Acquisition expenses"""
+    return SizeExpsAcq(t) * (PolsNewBiz(t) + PolsRenewal(t))
+
+
+def ExpsAcqTotal(t):
+    """Commissions and acquisition expenses"""
+    return ExpsCommTotal(t) + ExpsAcq(t)
+
+
+def ExpsCommInit(t):
+    """Initial commissions"""
+    return SizeExpsCommInit(t) * PolsIF_Beg1(t)
+
+
+def ExpsCommRen(t):
+    """Renewal commissions"""
+    return SizeExpsCommRen(t) * PolsIF_Beg1(t)
+
+
+def ExpsCommTotal(t):
+    """Commissions Total"""
+    return ExpsCommInit(t) + ExpsCommRen(t)
+
+
+def ExpsMaint(t):
+    """Maintenance expenses"""
+    return SizeExpsMaint(t) * PolsIF_Beg1(t)
+
+
+def ExpsMaintTotal(t):
+    """Total maintenance expenses including other expenses"""
+    return ExpsMaint(t) + ExpsOther(t)
+
+
+def ExpsOther(t):
+    """Other expenses"""
+    return 0
+
+
+def ExpsTotal(t):
+    """Total expenses"""
+    return (ExpsCommInit(t)
+            + ExpsCommRen(t)
+            + ExpsAcq(t)
+            + ExpsMaint(t)
+            + ExpsOther(t))
+
+
+def IncomeTotal(t):
+    """Income Total"""
+    return PremIncome(t) + InvstIncome(t)
+
+
+def InsurIF_Beg1(t):
+    """Insurance in-force: Beginning of period 1"""
+    return PolsIF_Beg1(t) * SizeSumAssured(t)
+
+
+def InsurIF_End(t):
+    """Insurance in-force: End of period"""
+    return PolsIF_End(t) * SizeSumAssured(t)
+
+
+def IntAccumCF(t):
+    """Intrest on accumulated cashflows"""
+    return (AccumCF(t)
+            + PremIncome(t)
+            - ExpsTotal(t)) * DiscRate(t)
+
+
+def InvstIncome(t):
+    """Investment income"""
+    return SizeInvstIncome(t) * PolsIF_Beg1(t)
+
+
+def NetInsurCF(t):
+    """Net liability cashflow"""
+    return (PremIncome(t)
+            - BenefitTotal(t)
+            - ExpsTotal(t))
+
+
+def PolsAccDeath(t):
+    """Number of policies: Accidental death"""
+    return 0
+
+
+def PolsAccHosp(t):
+    """Number of policies: Accidental Hospitalization"""
+    return 0
+
+
+def PolsAnnuity(t):
+    """Number of policies: Annuity"""
+    return 0
+
+
+def PolsDeath(t):
+    """Number of policies: Death"""
+    return PolsIF_Beg1(t) * asmp.BaseMortRate(AttAge(t)) * asmp.MortFactor(t)
+
+
+def PolsIF_AftMat(t):
+    """Number of policies: Maturity"""
+    return PolsIF_End(t) - PolsMaturity(t)
+
+
+def PolsIF_Beg(t):
+    """Number of policies: Beginning of period"""
+    return PolsIF_AftMat(t)
+
+
+def PolsIF_Beg1(t):
+    """Number of policies: Beginning of period 1"""
+    return PolsIF_Beg(t) + PolsRenewal(t) + PolsNewBiz(t)
+
+
+def PolsIF_End(t):
+    """Number of policies: End of period"""
+    if t == 0:
+        return 0 # pol.PolicyCount
+    else:
+        return PolsIF_Beg1(t-1) - PolsDeath(t-1) - PolsSurr(t-1)
+
+
+def PolsLiving(t):
+    """Number of policies: Living benefits"""
+    return 0
+
+
+def PolsMaturity(t):
+    """Number of policies: Maturity"""
+    if t == pol.PolicyTerm():
+        return PolsIF_End(t)
+    else:
+        return 0
+
+
+def PolsNewBiz(t):
+    """Number of policies: New business"""
+    return pol.PolicyCount() if t == 0 else 0
+
+
+def PolsOther(t):
+    """Number of policies: Other benefits"""
+    return 0
+
+
+def PolsRenewal(t):
+    """Number of policies: Renewal policies"""
+    return 0
+
+
+def PolsSickHosp(t):
+    """Number of policies: Sickness Hospitalization"""
+    return 0
+
+
+def PolsSurg(t):
+    """Number of policies: Surgery"""
+    return 0
+
+
+def PolsSurr(t):
+    """Number of policies: Surrender"""
+    return PolsIF_Beg1(t) * asmp.SurrRate(t) * asmp.SurrRateMult(t)
+
+
+def PremIncome(t):
+    """Premium income"""
+    return SizePremium(t) * PolsIF_Beg1(t)
+
+
+def ProfitBefTax(t):
+    """Profit before Tax"""
+
+    return (PremIncome(t)
+            + InvstIncome(t)
+            - BenefitTotal(t)
+            - ExpsTotal(t)
+            - ChangeRsrv(t))
+
+
+def ReserveHospRsrvEnd(t):
+    """Hospitalization reserve: End of period"""
+    return 0
+
+
+def ReservePremRsrvEnd(t):
+    """Premium reserve: End of period"""
+    return SizeReservePremRsrvEnd(t) * PolsIF_End(t)
+
+
+def ReserveTotal_End(t):
+    """Total reserve: End of period"""
+    return (ReservePremRsrvEnd(t)
+            + ReserveUernPremEnd(t)
+            + ReserveHospRsrvEnd(t))
+
+
+def ReserveUernPremEnd(t):
+    """Unearned Premium: End of period"""
+    return 0
+
+
+def SizeAnnPrem(t):
+    """Annualized premium per policy at time ``t``"""
+    return SizeSumAssured(t) * pol.AnnPremRate()
+
+
+def SizeBenefitAccDth(t):
+    """Accidental death benefit per policy"""
+    return 0
+
+
+def SizeBenefitAccHosp(t):
+    """Accidental hospitalization benefit per policy"""
+    return 0
+
+
+def SizeBenefitAnn(t):
+    """Annuity benefit per policy"""
+    return 0
+
+
+def SizeBenefitDeath(t):
+    """Death benefit per policy"""
+    return SizeSumAssured(t)
+
+
+def SizeBenefitLiving(t):
+    """Living benefit per policy"""
+    return 0
+
+
+def SizeBenefitMat(t):
+    """Maturity benefit per policy"""
+    return 0
+
+
+def SizeBenefitOther(t):
+    """Other benefit per policy"""
+    return 0
+
+
+def SizeBenefitSickHosp(t):
+    """Sickness hospitalization benefit per policy"""
+    return 0
+
+
+def SizeBenefitSurg(t):
+    """Surgery benefit per policy"""
+    return 0
+
+
+def SizeBenefitSurr(t):
+    """Surrender benefit per policy"""
+    return SizeSumAssured(t) * (pol.CashValueRate(t)
+                                + pol.CashValueRate(t+1)) / 2
+
+
+def SizeExpsAcq(t):
+    """Acquisition expense per policy at time t"""
+    if t == 0:
+        return (SizeAnnPrem(t) * asmp.ExpsAcqAnnPrem()
+                + (SizeSumAssured(t) * asmp.ExpsAcqSA() + asmp.ExpsAcqPol())
+                * InflFactor(t) / InflFactor(0))
+    else:
+        return 0
+
+
+def SizeExpsCommInit(t):
+    """Initial commission per policy at time t"""
+    if t == 0:
+        return SizePremium(t) * asmp.CommInitPrem() * (1 + asmp.CnsmpTax())
+    else:
+        return 0
+
+
+def SizeExpsCommRen(t):
+    """Renewal commission per policy at time t"""
+    if t == 0:
+        return 0
+    elif t < asmp.CommRenTerm():
+        return SizePremium(t) * asmp.CommRenPrem() * (1 + asmp.CnsmpTax())
+    else:
+        return 0
+
+
+def SizeExpsMaint(t):
+    """Maintenance expense per policy at time t"""
+    return (SizeAnnPrem(t) * asmp.ExpsMaintAnnPrem()
+            + (SizeSumAssured(t) * asmp.ExpsMaintSA() + asmp.ExpsMaintPol())
+            * InflFactor(t))
+
+
+def SizeExpsOther(t):
+    """Other expenses per policy at time t"""
+    return 0
+
+
+def SizeInvstIncome(t):
+    """Investment Income per policy from t to t+1"""
+    return (SizeReserveTotalAftMat(t) + SizePremium(t)) * InvstRetRate(t)
+
+
+def SizePremium(t):
+    """Premium income per policy from t to t+1"""
+    return SizeSumAssured(t) * pol.GrossPremRate() * pol.PremFreq()
+
+
+def SizeReservePremRsrvAftMat(t):
+    """Premium reserve per policy: After maturity"""
+    return SizeSumAssured(t) * pol.ReserveNLP_Rate('VAL', t)
+
+
+def SizeReservePremRsrvEnd(t):
+    """Premium reserve per policy: End of period"""
+    return SizeSumAssured(t) * pol.ReserveNLP_Rate('VAL', t)
+
+
+def SizeReserveTotalAftMat(t):
+    """Total reserve per policy: After maturity"""
+    return (SizeReservePremRsrvAftMat(t)
+           + SizeReserveUernPremAftMat(t))
+
+
+def SizeReserveUernPremAftMat(t):
+    """Unearned premium: After maturity"""
+    return 0 # SizeSumAssured(t) * polset.UnernPremRate(polset, tt, True)
+
+
+def SizeReserveUernPremEnd(t):
+    """Unearned reserve per policy: End of period"""
+    return 0 # SizeSumAssured(t) * pol.UnernPremRate(polset, tt)
+
+
+def SizeSumAssured(t):
+    """Sum assured per policy at time ``t``"""
+    return  pol.SumAssured()
+
+
+def last_t():
+    return min(asmp.LastAge() - pol.IssueAge(), pol.PolicyTerm())
+
+
+def InflFactor(t):
+    return scen[ScenID].InflFactor(t)
+
+
+def InvstRetRate(t):
+    return scen[ScenID].InvstRetRate(t)
+
+
+def SurrRateMult(t):
+    """Surrender rate multiple (Default: 1)"""
+    return asmp.SurrRateMult(t)
+
+
+# ---------------------------------------------------------------------------
+# References
+
+asmp = ("Interface", (".", "Assumptions"), "auto")
+
+scen = ("Interface", ("..", "Economic"), "auto")
+
+--- code: space Economic (with cell docstrings and comments) ---
+from modelx.serialize.jsonvalues import *
+
+_formula = lambda ScenID: None
+
+_bases = []
+
+_allow_none = None
+
+_spaces = []
+
+# ---------------------------------------------------------------------------
+# Cells
+
+def DiscRate(t):
+    return Scenarios[ScenID, "IntRate", t]
+
+
+def InflFactor(t):
+    if t == 0:
+        return 1
+    else:
+        return InflFactor(t-1) / (1 + AsmpLookup("InflRate"))
+
+
+def InvstRetRate(t):
+    return DiscRate(t)
+
+
+# ---------------------------------------------------------------------------
+# References
+
+ScenID = 1
+
+AsmpLookup = ("Interface", ("..", "Input", "AsmpLookup"), "auto")
+
+Scenarios = ("IOSpec", 2333220036880, 2333220036880)
+
+--- code: space IFRS (with cell docstrings and comments) ---
+from modelx.serialize.jsonvalues import *
+
+_formula = None
+
+_bases = []
+
+_allow_none = None
+
+_spaces = []
+
+# ---------------------------------------------------------------------------
+# Cells
+
+def AccumCF(t):
+    """Accumulated cashflows"""
+    return -NetInsurAssets(t)
+
+
+def AcqPremRatio():
+    """Ratio of PV Acquisiton Cashflows to PV Premiums.
+
+    The ratio is determined by the expectation at issue.
+    """
+    pvs = InnerProj(0).PV(0)
+
+    return ((pvs.PV_ExpsCommTotal(0) + pvs.PV_ExpsAcq(0))
+            / pvs.PV_PremIncome(0))
+
+
+def ActualNetCF(t):
+    """Acutal net cashflow"""
+    return NetInsurCF(t) + IntAccumCF(t)
+
+
+def AdjCSM_FlufCF(t):
+    """Adjustment to CSM for changes in fulfilment cashflows (44(c)->B96-B100)
+
+    Warnings:
+        Only B96(b) changes in PV of the future cashflows are implemented.
+
+    TODO: Risk Adjustment is yet to be implemented. At the momement
+    this adjustment only considers present value of future cashflows.
+
+    TODO: Loss component for onerous contracts are yet to be implemented.
+    At the momemnt this adjustment allows negative CSM.
+    """
+
+    return PV_Cashflow(t + 1, t + 1, 0) - PV_Cashflow(t, t + 1, 0)
+
+
+def AdjLCO_FulfCF(t):
+    """Adjustment to Loss Component for changes in fulfilment cashflows"""
+    if LossComp(t) > 0:
+        return min(LossComp(t), EstClaim(t) + EstExps(t) + RelsRiskAdj(t))
+    else:
+        return 0
+
+
+def AmortAcqCashflow(t):
+    """Amortization of Acquisition Cash Flows
+
+    Warning:
+        Implemented as a constant percentage of actual premiums,
+        thus not totalling the original amount if actual != expected.
+    """
+    return -AcqPremRatio() * PremIncome(t)
+
+
+def AsmpChangeImpact(t):
+    """Non-financial assumption changes"""
+    return PV_Cashflow(t + 1, t + 1, 0) - PV_Cashflow(t, t + 1, 0)
+
+
+def CSM(t):
+    """floored CSM (38, 44)"""
+    if t == 0:
+        # Initial recognition (38)
+        return max(0, PV_FutureCF(t) - RiskAdjustment(t))
+    else:
+        # Subsequent recognition (44)
+        return max(0, (CSM(t - 1)
+                + IntAccrCSM(t - 1)
+                + AdjCSM_FlufCF(t - 1)
+                - TransServices(t - 1)))
+
+
+def CSM_Unfloored(t):
+    """Unfloored CSM (38, 44)"""
+    if t == 0:
+        # Initial recognition (38)
+        return PV_FutureCF(t) - RiskAdjustment(t)
+    else:
+        # Subsequent recognition (44)
+        return (CSM_Unfloored(t-1)
+                + IntAccrCSM(t-1)
+                + AdjCSM_FlufCF(t-1)
+                - TransServices(t-1))
+
+
+def CovUnitsBeg1(t):
+    """The number of coverage units at `t` after new business"""
+    return InsurIF_Beg1(t)
+
+
+def CovUnitsEnd(t):
+    """The number of coverage units at `t`"""
+    return InsurIF_End(t)
+
+
+def EstAcqCashflow(t):
+    """Expected Acquisition Cashflow"""
+
+    est = InnerProj(t)
+    return (est.ExpsCommInit(t)
+            + est.ExpsCommRen(t)
+            + est.ExpsAcq(t))
+
+
+def EstClaim(t):
+    """Expected Claims
+
+    Warning:
+        Using actuarl invest componets as proxy.
+    """
+    est = InnerProj(t)
+    return est.BenefitTotal(t) - InvstComponent(t)
+
+
+def EstExps(t):
+    """Expected Expenses"""
+
+    est = InnerProj(t)
+    return (est.ExpsTotal(t)
+            - est.ExpsCommInit(t)
+            - est.ExpsCommRen(t)
+            - est.ExpsAcq(t))
+
+
+def EstIntOnCF(t):
+    """Expected Interest on future cashflows"""
+    return InnerProj(t).PV(t).InterestNetCF(t)
+
+
+def EstPremIncome(t):
+    """Expected Premium Income"""
+    return InnerProj(t).PremIncome(t)
+
+
+def Incr_LossComp(t):
+    """Increase in Loss Component"""
+    if t == 0:
+        return LossComp(t)
+    else:
+        return max(0, LossComp(t) - LossComp(t - 1))
+
+
+def IncurClaim(t):
+    """Incurred Claims"""
+    return BenefitTotal(t) - InvstComponent(t)
+
+
+def IncurExps(t):
+    """Incurred Expenses"""
+    return (ExpsTotal(t) - ExpsCommTotal(t) - ExpsAcq(t))
+
+
+def InsServiceResult(t):
+    """Insurance Service Result (80(a), 83-86)"""  
+    return InsurRevenue(t) - InsurServiceExps(t)
+
+
+def InsurFinIncomeExps(t):
+    """Insurance Finance Income or Expenses (80(b), 87-92, B128-B136)
+
+    Warning:
+        Accounting Policy Choice 88(b) not implemented.
+    """
+    chg_discrate = (PV_Cashflow(t + 1, t + 1, t + 1)
+                    - PV_Cashflow(t + 1, t + 1, t))
+
+    return (EstIntOnCF(t) + chg_discrate 
+            - IntAccrCSM(t) + IntAccumCF(t))
+
+
+def InsurRevenue(t):
+    """Insurance Revenue (82-85, B120-B125)"""
+    return (EstClaim(t)
+            + EstExps(t)
+            + RelsRiskAdj(t)
+            + TransServices(t)
+            + AmortAcqCashflow(t)
+            - AdjLCO_FulfCF(t))
+
+
+def InsurServiceExps(t):
+    """Insurance Service Expense (103(b))"""
+    return (IncurClaim(t)
+            + IncurExps(t)
+            + AmortAcqCashflow(t)
+            + Incr_LossComp(t)
+            - AdjLCO_FulfCF(t))
+
+
+def IntAccrCSM(t):
+    """Interest accreted on CSM (44(b))"""
+    return CSM(t) * DiscRate(t, 0)
+
+
+def InvstComponent(t):
+    """Investment Components in Incur Claims
+
+    Warning:
+        To be implemented.
+    """
+    return 0
+
+
+def LossComp(t):
+    """Loss Component"""
+    if t == 0:
+        # Initial recognition
+        return - min(0, PV_FutureCF(t) - RiskAdjustment(t))
+    else:
+        # Subsequent recognition
+        return max(0, LossComp(t - 1) - AdjLCO_FulfCF(t - 1))
+
+
+def NetBalance(t):
+    """Net insurance assets plus accumulated cashflows."""
+    return NetInsurAssets(t) + AccumCF(t)
+
+
+def NetInsurAssets(t):
+    """Net Insurance Assets or Liabilities
+
+    Warnings:
+        The liabilities for incurred claims are not implemented. 
+    """    
+    return (PV_FutureCF(t)
+            - RiskAdjustment(t)
+            - CSM(t))
+
+
+def PV_Cashflow(t, t_at, t_rate):
+    """Present value of future cashflows
+
+    This formula takes 3 time parameters.
+    The projection starts from `t`, and the projected cashflows are
+    discounted back to `t_at`.
+    The discount rates applied are the ones at `t_rate`.
+
+    Args:
+        t: Time from which the projection
+        t_at: Time discount rates at which are used.
+        t_rate: Time to which the cashflows are discounted.
+    """
+    return InnerProj(t).PV(t_rate).PV_NetCashflow(t_at)
+
+
+def PV_FutureCF(t):
+    """Present value of future cashflows"""
+    return PV_Cashflow(t, t, t)
+
+
+def PV_SumCovUnits(t, t_rate):
+    """Present value of cumulatvie coverage units
+
+    The non-economic assumptions used for future estimation are the
+    current estimate at time `t`.
+
+    The discount rates used are the ones at time `t_rate`.
+    """
+    return InnerProj(t).PV(t_rate).PV_SumInsurIF(t)
+
+
+def ProfitBefTax(t):
+    """IFRS Profit before tax"""
+    return InsServiceResult(t) + InsurFinIncomeExps(t)
+
+
+def RelsRiskAdj(t):
+    """Release of Risk Adjustment to Revenue
+
+    Warning:
+        To be implemented.
+    """
+    return 0
+
+
+def RiskAdjustment(t):
+    """Risk Adjustment
+
+    Warnings:
+        To be implemented
+    """
+    return 0
+
+
+def TransServices(t):
+    """Transfer of services (44(e)->B119)
+    """
+    csm_pre_rel = (CSM(t)
+                   + IntAccrCSM(t)
+                   + AdjCSM_FlufCF(t))
+
+    diff_covunits = CovUnitsBeg1(t) * (1 + InnerProj(0).scen.DiscRate(t))
+    pv_sumcovunits_end = PV_SumCovUnits(t + 1, 0)
+
+    return csm_pre_rel * diff_covunits / (diff_covunits + pv_sumcovunits_end)
+
+--- code: space Input (with cell docstrings and comments) ---
+from modelx.serialize.jsonvalues import *
+
+_formula = None
+
+_bases = []
+
+_allow_none = True
+
+_spaces = []
+
+# ---------------------------------------------------------------------------
+# Cells
+
+def AsmpLookup(asmp, prod=None, polt=None, gen=None):
+    return  Assumption.get((asmp, prod, polt, gen), None)
+
+
+def SpecLookup(spec, prod=None, polt=None, gen=None):
+    return  ProductSpec.get((spec, prod, polt, gen), None)
+
+
+# ---------------------------------------------------------------------------
+# References
+
+PolicyData = ("IOSpec", 2333178458960, 2333178458960)
+
+MortalityTables = ("IOSpec", 2333194470416, 2333194470416)
+
+AssumptionTables = ("IOSpec", 2333194254096, 2333194254096)
+
+Scenarios = ("IOSpec", 2333220036880, 2333220036880)
+
+DiscountRate = ("IOSpec", 2333220254928, 2333220254928)
+
+PremWaiverCost = ("IOSpec", 2333220276304, 2333220276304)
+
+Assumption = ("IOSpec", 2333220275920, 2333220275920)
+
+ProductSpec = ("IOSpec", 2333220697744, 2333220697744)
+
+--- code: space LifeTable (with cell docstrings and comments) ---
+from modelx.serialize.jsonvalues import *
+
+_formula = lambda Sex, IntRate, TableID: None
+
+_bases = []
+
+_allow_none = None
+
+_spaces = []
+
+# ---------------------------------------------------------------------------
+# Cells
+
+def AnnDuenx(x, n, k=1, f=0):
+    """ The present value of an annuity-due.
+
+    .. math::
+
+        \\require{enclose}{}_{f|}\\ddot{a}_{x:\\enclose{actuarial}{n}}^{(k)}
+
+
+    Args:
+        x(int): age
+        n(int): length of annuity payments in years
+        k(int, optional): number of split payments in a year
+        f(int, optional): waiting period in years
+
+    """
+    if Dx(x) == 0:
+        return 0
+
+    result = (Nx(x+f) - Nx(x+f+n)) / Dx(x)
+
+    if k > 1:
+        return result - (k-1) / (2*k) * (1 - Dx(x+f+n) / Dx(x))
+    else:
+        return result
+
+
+def AnnDuex(x, k, f=0):
+    """The present value of a lifetime annuity due.
+
+    Args:
+        x(int): age
+        k(int, optional): number of split payments in a year
+        f(int, optional): waiting period in years
+    """
+    if Dx(x) == 0:
+        return 0
+
+    result = (Nx(x+f)) / Dx(x)
+
+    if k > 1:
+        return result - (k-1) / (2*k)
+    else:
+        return result
+
+
+def Ax(x, f=0):
+    """The present value of a lifetime assurance on a person at age ``x``
+    payable immediately upon death, optionally with an waiting period of ``f`` years.
+
+    .. math::
+
+        \\require{enclose}{}_{f|}\\overline{A}_{x}
+    """
+    if Dx(x) == 0:
+        return 0
+    else:
+        return Mx(x+f) / Dx(x)
+
+
+def Axn(x, n, f=0):
+    """The present value of an assurance on a person at age ``x`` payable
+    immediately upon death, optionally with an waiting period of ``f`` years.
+
+    .. math::
+
+        \\require{enclose}{}_{f|}\\overline{A}^{1}_{x:\\enclose{actuarial}{n}}
+
+    """
+    if Dx(x) == 0:
+        return 0
+    else:
+        return (Mx(x+f) - Mx(x+f+n)) / Dx(x)
+
+
+def Cx(x):
+    """The commutation column :math:`\\overline{C_x}`.
+    """
+
+    return dx(x) * disc()**(x+1/2)
+
+
+def Dx(x):
+    """The commutation column :math:`D_{x} = l_{x}v^{x}`.
+    """
+    return lx(x) * disc() ** x
+
+
+def Exn(x, n):
+    """ The value of an endowment on a person at age ``x``
+    payable after n years
+
+    .. math::
+
+        {}_{n}E_x
+
+    """
+    if Dx(x) == 0:
+        return 0
+    else:
+        return Dx(x+n) / Dx(x)
+
+
+def Mx(x):
+    """The commutation column :math:`M_x`."""
+
+    if x >= 110:
+        return Dx(x)
+    else:
+        return Mx(x+1) + Cx(x)
+
+
+def Nx(x):
+    """The commutation column :math:`N_x`."""
+    if x >= 110:    # TODO: Get the last age from the table
+        return Dx(x)
+    else:
+        return Nx(x+1) + Dx(x)
+
+
+def disc():
+    """The discount factor :math:`v = 1/(1 + i)`."""
+    return 1 / (1 + IntRate)
+
+
+def dx(x):
+    """The number of persons who die between ages ``x`` and ``x+1``"""
+    return lx(x) * qx(x)
+
+
+def lx(x):
+    """The number of persons remaining at age ``x``. """
+    if x == 0:
+        return 100000
+    else:
+        return lx(x-1) - dx(x-1)
+
+
+def qx(x):
+    """Probability that a person at age ``x`` will die in one year."""
+    return MortalityTable[TableID, Sex, x]
+
+
+# ---------------------------------------------------------------------------
+# References
+
+Sex = "M"
+
+IntRate = 0.01
+
+TableID = 1
+
+MortalityTable = ("IOSpec", 2333194470416, 2333194470416)
+
+--- code: space OuterProj.Assumptions (with cell docstrings and comments) ---
+from modelx.serialize.jsonvalues import *
+
+_formula = None
+
+_bases = [
+    "..BaseProj.Assumptions"
+]
+
+_allow_none = None
+
+_spaces = []
+
+# ---------------------------------------------------------------------------
+# References
+
+gen = ("Interface", ("..", "Policy", "Gen"), "auto")
+
+polt = ("Interface", ("..", "Policy", "PolicyType"), "auto")
+
+prod = ("Interface", ("..", "Policy", "Product"), "auto")
+
+sex = ("Interface", ("..", "Policy", "Sex"), "auto")
+
+--- code: space OuterProj.InnerProj.Assumptions (with cell docstrings and comments) ---
+from modelx.serialize.jsonvalues import *
+
+_formula = None
+
+_bases = [
+    "...BaseProj.Assumptions"
+]
+
+_allow_none = None
+
+_spaces = []
+
+# ---------------------------------------------------------------------------
+# References
+
+gen = ("Interface", ("..", "Gen"), "auto")
+
+polt = ("Interface", ("..", "PolicyType"), "auto")
+
+prod = ("Interface", ("..", "Product"), "auto")
+
+sex = ("Interface", ("..", "Sex"), "auto")
+
+--- code: space OuterProj.InnerProj.PV (with cell docstrings and comments) ---
+from modelx.serialize.jsonvalues import *
+
+def _formula(t_rate):
+    refs = {'last_t': _space.parent.last_t,
+            'InsurIF_Beg1': _space.parent.InsurIF_Beg1,
+            'InsurIF_End': _space.parent.InsurIF_End,
+            'PremIncome': _space.parent.PremIncome,
+            'BenefitSurr': _space.parent.BenefitSurr,
+            'BenefitDeath': _space.parent.BenefitDeath,
+            'BenefitTotal': _space.parent.BenefitTotal,
+            'ExpsCommTotal': _space.parent.ExpsCommTotal,
+            'ExpsAcq': _space.parent.ExpsAcq,
+            'ExpsMaint': _space.parent.ExpsMaint,
+            'ExpsTotal': _space.parent.ExpsTotal,
+            'DiscRate': _space.parent.parent[t_rate].DiscRate}
+
+    return {'refs': refs}
+
+
+_bases = []
+
+_allow_none = None
+
+_spaces = []
+
+# ---------------------------------------------------------------------------
+# Cells
+
+def InterestNetCF(t):
+    """Interest accreted on pv of net cashflows"""
+    if t > last_t():
+        return 0
+    else:
+        return (PV_NetCashflow(t)
+                - PremIncome(t)
+                + ExpsTotal(t)) * DiscRate(t)
+
+
+def PV_BenefitDeath(t):
+    """Present value of death benefits"""
+    if t > last_t():
+        return 0
+    else:
+        return (-BenefitDeath(t) + PV_BenefitDeath(t+1)) / (1 + DiscRate(t))
+
+
+def PV_BenefitMat(t):
+    """Present value of matuirty benefits"""
+    if t > last_t():
+        return 0
+    else:
+        return (-BenefitMat(t) + PV_BenefitMat(t+1)) / (1 + DiscRate(t))
+
+
+def PV_BenefitSurr(t):
+    """Present value of surrender benefits"""
+    if t > last_t():
+        return 0
+    else:
+        return (-BenefitSurr(t) + PV_BenefitSurr(t+1)) / (1 + DiscRate(t))
+
+
+def PV_BenefitTotal(t):
+    """Present value of total benefits"""
+    if t > last_t():
+        return 0
+    else:
+        return (-BenefitTotal(t) + PV_BenefitTotal(t+1)) / (1 + DiscRate(t))
+
+
+def PV_Check(t):
+    return PV_NetCashflow(t) - PV_NetCashflowForCheck(t)
+
+
+def PV_ExpsAcq(t):
+    """Present value of acquisition expenses"""
+    if t > last_t():
+        return 0
+    else:
+        return - ExpsAcq(t) + PV_ExpsAcq(t+1) / (1 + DiscRate(t))
+
+
+def PV_ExpsCommTotal(t):
+    """Present value of commission expenses"""
+    if t > last_t():
+        return 0
+    else:
+        return - ExpsCommTotal(t) + PV_ExpsCommTotal(t+1) / (1 + DiscRate(t))
+
+
+def PV_ExpsMaint(t):
+    """Present value of maintenance expenses"""
+    if t > last_t():
+        return 0
+    else:
+        return - ExpsMaint(t) + PV_ExpsMaint(t+1) / (1 + DiscRate(t))
+
+
+def PV_ExpsTotal(t):
+    """Present value of total expenses"""
+    if t > last_t():
+        return 0
+    else:
+        return - ExpsTotal(t) + PV_ExpsTotal(t+1) / (1 + DiscRate(t))
+
+
+def PV_NetCashflow(t):
+    """Present value of net cashflow"""
+    return (PV_PremIncome(t)
+            + PV_ExpsTotal(t)
+            + PV_BenefitTotal(t))
+
+
+def PV_NetCashflowForCheck(t):
+    """Present value of net cashflow"""
+    if t > last_t():
+        return 0
+    else:
+        return (PremIncome(t)
+                - ExpsTotal(t)
+                - BenefitTotal(t) / (1 + DiscRate(t))
+                + PV_NetCashflow(t+1) / (1 + DiscRate(t)))
+
+
+def PV_PremIncome(t):
+    """Present value of premium income"""
+    if t > last_t():
+        return 0
+    else:
+        return PremIncome(t) + PV_PremIncome(t+1) / (1 + DiscRate(t))
+
+
+def PV_SumInsurIF(t):
+    """Present value of insurance in-force"""
+    if t > last_t():
+        return 0
+    else:
+        return InsurIF_Beg1(t) + PV_SumInsurIF(t+1) / (1 + DiscRate(t))
+
+
+# ---------------------------------------------------------------------------
+# References
+
+scen = ("Interface", ("....", "Economic"), "auto")
+
+--- code: space OuterProj.InnerProj (with cell docstrings and comments) ---
+from modelx.serialize.jsonvalues import *
+
+def _formula(t0):
+    refs = {'outer': _space.parent,
+            'pol': _space.parent.Policy}
+    return {'refs': refs}
+
+
+_bases = [
+    "..BaseProj"
+]
+
+_allow_none = None
+
+_spaces = [
+    "Assumptions",
+    "PV"
+]
+
+# ---------------------------------------------------------------------------
+# Cells
+
+def PolsIF_End(t):
+    """Number of policies: End of period"""
+    if t == t0:
+        return outer.PolsIF_End(t)
+    else:
+        return PolsIF_Beg1(t-1) - PolsDeath(t-1) - PolsSurr(t-1)
+
+
+Product = lambda: _space.parent.parent.Policy.Product()
+
+PolicyType = lambda: _space.parent.parent.Policy.PolicyType()
+
+Gen = lambda: _space.parent.parent.Policy.Gen()
+
+Sex = lambda: _space.parent.parent.Policy.Sex()
+
+def DiscRate(t):
+    """Discount rates for the inner projection"""
+    return outer.DiscRate(t0, t)
+
+--- code: space OuterProj.Policy (with cell docstrings and comments) ---
+from modelx.serialize.jsonvalues import *
+
+_formula = None
+
+_bases = []
+
+_allow_none = None
+
+_spaces = []
+
+# ---------------------------------------------------------------------------
+# Cells
+
+def AnnPremRate():
+    """Annualized Premium Rate per Sum Assured"""
+    return GrossPremRate() * (1/10 if PremFreq() == 0 else PremFreq())
+
+
+def CashValueRate(t):
+    """Cash Value Rate per Sum Assured"""
+    return max(ReserveNLP_Rate('PREM', t) - SurrCharge(t), 0)
+
+
+def GrossPremRate():
+    """Gross Premium Rate per Sum Assured per payment"""
+
+    alpha = LoadAcqSA()
+    beta = LoadMaintPrem()
+    gamma = LoadMaintSA()
+    gamma2 = LoadMaintSA2()
+    delta = LoadMaintPremWaiverPrem()
+
+    x, n, m = IssueAge(), PolicyTerm(), PremTerm()
+
+    comf = LifeTable[Sex(), IntRate('PREM'), TableID('PREM')]
+
+    if Product() == 'TERM' or Product() == 'WL':
+        return (comf.Axn(x, n) + alpha + gamma * comf.AnnDuenx(x, n, PremFreq())
+                + gamma2 * comf.AnnDuenx(x, n-m, 1, m)) / (1-beta-delta) / PremFreq() / comf.AnnDuenx(x, m, PremFreq())
+
+    elif Product() == 'ENDW':
+        return (comf.Exn(x, n) + comf.Axn(x, n) + alpha + gamma * comf.AnnDuenx(x, n, PremFreq())
+                + gamma2 * comf.AnnDuenx(x, n-m, 1, m)) / (1-beta-delta) / PremFreq() / comf.AnnDuenx(x, m, PremFreq())
+    else:
+        raise ValueError('invalid product')
+
+
+def GrossPremTable():
+    """Gross premium table"""
+    return None
+
+
+def InitSurrCharge():
+    """Initial Surrender Charge Rate"""
+
+    param1 = _space.SpecLookup.match("SurrChargeParam1", Product(), PolicyType(), Gen()).value
+    param2 = _space.SpecLookup.match("SurrChargeParam2", Product(), PolicyType(), Gen()).value
+
+    if param1 is None or param2 is None:
+        raise ValueError('SurrChargeParam not found')
+
+    return param1 + param2 * min(PolicyTerm() / 10, 1)
+
+
+def IntRate(RateBasis):
+    """Interest Rate"""
+
+    if RateBasis == 'PREM':
+        basis = 'IntRatePrem'
+    elif RateBasis == 'VAL':
+        basis = 'IntRateVal'
+    else:
+        raise ValueError('invalid RateBasis')
+
+    result = _space.SpecLookup.match(basis, Product(), PolicyType(), Gen()).value
+
+    if result is not None:
+        return result
+    else:
+        raise ValueError('invalid RateBais')
+
+
+def LoadAcqSA():
+    """Acquisition Loading per Sum Assured"""
+    param1 = SpecLookup("LoadAcqSAParam1", Product())
+    param2 = SpecLookup("LoadAcqSAParam2", Product())
+
+    return param1 + param2 * min(PolicyTerm() / 10, 1)
+
+
+def LoadMaintPrem():
+    """Maintenance Loading per Gross Premium"""
+
+    if SpecLookup("LoadMaintPremParam1", Product()) is not None:
+        return SpecLookup("LoadMaintPremParam1", Product())
+
+    elif SpecLookup("LoadMaintPremParam2", Product()) is not None:
+        param = SpecLookup("LoadMaintPremParam2", Product())
+        return (param + min(10, PolicyTerm())) / 100
+
+    else:
+        raise ValueError('LoadMaintPrem parameters not found')
+
+
+def LoadMaintPremWaiverPrem():
+    """Maintenance Loading per Gross Premium for Premium Waiver"""
+
+    if PremTerm() < 5:
+        return 0.0005
+    elif PremTerm() < 10:
+        return 0.001
+    else:
+        return 0.002
+
+
+def LoadMaintSA():
+    """Maintenance Loading per Sum Assured during Premium Payment"""
+
+    result = _space.SpecLookup.match("LoadMaintSA", Product(), PolicyType(), Gen()).value
+
+    if result is not None:
+        return result
+    else:
+        raise ValueError('lookup failed')
+
+
+def LoadMaintSA2():
+    """Maintenance Loading per Sum Assured after Premium Payment"""
+
+    result = _space.SpecLookup.match("LoadMaintSA2", Product(), PolicyType(), Gen()).value
+
+    if result is not None:
+        return result
+    else:
+        raise ValueError('lookup failed')
+
+
+def NetPremRate(basis):
+    """Net Premium Rate"""
+
+    gamma2 = LoadMaintSA2()
+    comf = LifeTable[Sex(), IntRate(basis), TableID(basis)]
+
+    x, n, m = IssueAge(), PolicyTerm(), PremTerm()
+
+    if Product() == 'TERM' or Product() == 'WL':
+        return (comf.Axn(x, n) + gamma2 * comf.AnnDuenx(x, n-m, 1, m)) / comf.AnnDuenx(x, n)
+
+    elif Product() == 'ENDW':
+        return (comf.Axn(x, n) + gamma2 * comf.AnnDuenx(x, n-m, 1, m)) / comf.AnnDuenx(x, n)
+
+    else:
+        raise ValueError('invalid product')
+
+
+def ReserveNLP_Rate(basis, t):
+    """Net level premium reserve rate"""
+
+    gamma2 = LoadMaintSA2()
+
+    lt = LifeTable[Sex(), IntRate(basis), TableID(basis)]
+
+    x, n, m = IssueAge(), PolicyTerm(), PremTerm()
+
+    if t <= m:
+        return lt.Axn(x+t, n-t) + gamma2 * lt.AnnDuenx(x+t, n-m, 1, m-t) \
+                - NetPremRate(basis) * lt.AnnDuenx(x+t, m-t)
+    else:
+        return lt.Axn(x+t, n-t) + gamma2 * lt.AnnDuenx(x+t, n-m, 1, m-t)
+
+
+def ReserveRate():
+    """Valuation Reserve Rate per Sum Assured"""
+    return None
+
+
+def SurrCharge(t):
+    """Surrender Charge Rate per Sum Assured"""
+    m = PremTerm()
+    return InitSurrCharge() * max((min(m, 10) - t) / min(m, 10), 0)
+
+
+def TableID(RateBasis):
+    """Mortality Table ID"""
+
+    if RateBasis == 'PREM':
+        basis = "MortTablePrem"
+    elif RateBasis == 'VAL':
+        basis = "MortTableVal"
+    else:
+        raise ValueError('invalid RateBasis')
+
+    result = _space.SpecLookup.match(basis, Product(), PolicyType(), Gen()).value
+
+    if result is not None:
+        return result
+    else:
+        raise ValueError('invalid RateBais')
+
+
+def UernPremRate():
+    """Unearned Premium Rate"""
+    return None
+
+
+Product = lambda: PolicyData[PolicyID, 'Product']
+
+PolicyType = lambda: PolicyData[PolicyID, 'PolicyType']
+
+Gen = lambda: PolicyData[PolicyID, 'Gen']
+
+Channel = lambda: PolicyData[PolicyID, 'Channel']
+
+Sex = lambda: PolicyData[PolicyID, 'Sex']
+
+Duration = lambda: PolicyData[PolicyID, 'Duration']
+
+IssueAge = lambda: PolicyData[PolicyID, 'IssueAge']
+
+PremFreq = lambda: PolicyData[PolicyID, 'PremFreq']
+
+PolicyTerm = lambda: PolicyData[PolicyID, 'PolicyTerm']
+
+PolicyCount = lambda: PolicyData[PolicyID, 'PolicyCount']
+
+SumAssured = lambda: PolicyData[PolicyID, 'SumAssured']
+
+# ---------------------------------------------------------------------------
+# References
+
+LifeTable = ("Interface", ("...", "LifeTable"), "auto")
+
+PolicyData = ("IOSpec", 2333178458960, 2333178458960)
+
+PremTerm = ("Interface", (".", "PolicyTerm"), "auto")
+
+SpecLookup = ("Interface", ("...", "Input", "SpecLookup"), "auto")
+
+--- code: space OuterProj (with cell docstrings and comments) ---
+from modelx.serialize.jsonvalues import *
+
+_formula = lambda PolicyID, ScenID=1: None
+
+_bases = [
+    ".IFRS",
+    ".BaseProj"
+]
+
+_allow_none = None
+
+_spaces = [
+    "InnerProj",
+    "Policy",
+    "Assumptions"
+]
+
+# ---------------------------------------------------------------------------
+# Cells
+
+def IntAccumCF(t):
+    """Intrest on accumulated cashflows"""
+    return (AccumCF(t)
+            + PremIncome(t)
+            - ExpsTotal(t)) * DiscRate(t, 0)
+
+
+def DiscRate(t, dur):
+    """Discount rates for the outer projection"""
+    return scen.DiscRate(dur) + DiscRateAdj(t)
+
+
+def DiscRateAdj(t):
+    """Adjustment to the outer discount rates"""
+    if t == 0:
+        return 0
+    else:
+        return DiscRateAdj(t-1)
+
+
+# ---------------------------------------------------------------------------
+# References
+
+pol = ("Interface", (".", "Policy"), "auto")
+
+--- code: model ifrs17sim (with cell docstrings and comments) ---
+from modelx.serialize.jsonvalues import *
+
+_name = "ifrs17sim"
+
+_allow_none = False
+
+_spaces = [
+    "Input",
+    "LifeTable",
+    "Economic",
+    "BaseProj",
+    "OuterProj",
+    "IFRS"
+]

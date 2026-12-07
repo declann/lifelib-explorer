@@ -1,0 +1,2639 @@
+# Prompt sent to generate the lifelib Explorer description of ULB_UK_S
+# model: anthropic/claude-opus-5.5 via OpenRouter (https://openrouter.ai/api/v1/chat/completions)
+# temperature: 0.2, max_tokens: 1400
+# sent: 2026-12-07T16:43:01; written by tools/model_docs.py
+
+======== SYSTEM ========
+You write short, accurate catalogue descriptions of actuarial models from lifelib, an open-source library of Python life-insurance models. You use ONLY the documentation and formula code you are given: if they don't say something, leave it out. Never invent numbers, regulations, formulas, features or limitations. Keep the sources' terminology. Output GitHub-flavoured Markdown only.
+
+======== USER ========
+Write the catalogue entry for the lifelib model `ULB_UK_S` (Unit-Linked Investment Bond (ULB)).
+Library: uklib (Reference Liability Models). Market: UK.
+
+Readers are actuaries deciding which model to explore. Aim for 150-260 words. Use these `###` sections, in this order, and leave a section out only if the sources say nothing for it:
+
+### What it models
+### How it projects
+(time step and horizon, new business or in-force, one model point at a time or vectorised over all points, deterministic or stochastic)
+### Key inputs and assumptions
+### Outputs
+### Worth knowing
+(simplifications, limitations, how it relates to other lifelib models)
+
+Short bullet points are fine. Put cell, space and file names in `backticks`, and only if they appear in the sources. No title, no preamble, no closing remarks, no links.
+
+Facts measured by running the model in the explorer (reliable, use if relevant):
+- 6 sample model points, 16 fields each
+- 353 projection steps in result_cf
+- present-value results: no (cash flows only)
+- one model point per projection
+
+The documentation says what the model is meant to do; the formula code (modelx cells, with their docstrings and comments) is what it actually computes. Describe from the documentation and use the code to confirm and make specifics concrete (time step, horizon, which cells produce the results). If the two disagree, describe what the code does and say so in "Worth knowing".
+
+=== DOCUMENTATION (lifelib docs for this model) ===
+--- ULB_UK_S model docstring ---
+Reference liability cash flow model for a UK unit-linked investment bond.
+
+:mod:`~.ULB_UK_S` is the executable counterpart of
+``products/unit_linked_bond/technical-notes.md`` in the lifelib-products library. It
+projects gross liability cash flows for a single-policy model point of a modern
+clean-charge onshore unit-linked bond: a single premium, a death benefit of 100.1% of
+the bid value of units, no surrender penalty, and the 5% a year tax-deferred withdrawal
+pattern the product is sold on.
+
+**The decomposition is the model.** UK practice splits this product into two streams and
+so does this implementation:
+
+*the unit fund* — the bid value of units, matched by the linked assets, which grows with
+the fund, bears the tax provision and the fund-based charges, and is drawn down by
+withdrawals and adviser charges; and
+
+*the non-unit cash flow* — what actually accrues to the insurer: the annual management
+charge and any rider charge, less expenses and the **death strain**, which is only the
+0.1% uplift over the unit fund because the rest of the death benefit is funded by
+cancelling the policyholder's own units.
+
+Getting that split right is most of the work. Every benefit this contract pays —
+death, surrender, withdrawal — is funded by cancelling units, so a naive gross
+presentation would count the same money twice. Equally, the tax provision and the
+fund-borne further costs reduce the unit fund but are **not** insurer income: booking
+them as margin would overstate the insurer's year-one result by more than the annual
+management charge itself.
+
+**Spaces.** The model contains two:
+
+:mod:`~.ULB_UK_S.Data`
+    Reads the three input CSVs and holds their filename References. It takes no
+    parameters, so each file is read **once per model**.
+
+:mod:`~.ULB_UK_S.Projection`
+    The by-policy projection, parameterized by ``point_id``: ``Projection[1]`` is an
+    ItemSpace projecting model point 1. It reaches the input tables through its
+    ``data`` Reference, which resolves to the single :mod:`~.ULB_UK_S.Data` Space.
+
+The split matters for more than tidiness. Because ``Projection`` is parameterized,
+every ``Projection[N]`` is a separate ItemSpace with its own cells cache; readers
+placed there would re-read every file for every policy. In ``Data`` they are evaluated
+once, however many policies are projected.
+
+Input data is **external**: CSVs in the model folder's parent directory, read at run
+time rather than stored inside the model. The model folder itself holds no data, so
+the model and its inputs must travel together.
+
+**Projection basis.** Monthly steps, indexed by the policy month ``t`` counted from
+issue and **0-based**: ``t = 0`` is the first month, month ``t`` runs from time ``t`` to
+time ``t + 1``, and the frame is ``t = 0, 1, ..., proj_len() - 1``, ``proj_len()`` being
+the number of projected months. The policy year is the derived 1-based label
+``t // 12 + 1``. Fund growth, the tax provision and the fund-based charges accrue over
+the month; withdrawals, adviser charges and any rider charge are unit cancellations at
+the end of it; death and surrender follow, deaths before surrenders. Age is **age last
+birthday**. The projection ends at the limiting age or,
+sooner, when the unit fund is exhausted — which on the deterministic base run it is,
+because a 5% withdrawal against a 5% gross return net of tax and charges cannot be
+sustained.
+
+**What is sourced and what is not.** The contractual mechanics are sourced: the 100.1%
+death uplift, the surrender value as the bid value of units with no penalty, the 7.5%
+rolling withdrawal cap, charges accruing daily through the unit price, segmentation into
+100 identical policies, and the liability cap to fund assets. Every rate is a
+standardization. Per-fund charge rate cards are not published, the CMI's assured-lives
+tables are restricted to Authorised Users, and no public UK bond persistency study was
+retrieved, so the charge levels, the mortality basis and the whole surrender table are
+placeholders. **This model is a mechanics demonstration, not a pricing or reserving
+result.**
+
+**Verification.** ``tests/test_unit_linked_bond_uk.py`` asserts the notes' worked
+example to the penny — the month-by-month unit fund recursion, the year-one totals, and
+the reconciliation that closes them — plus the insurer-side extraction beside it.
+
+Example:
+
+    >>> import modelx as mx
+    >>> model = mx.read_model("products/unit_linked_bond/ULB_UK_S")
+    >>> model.Projection[1].result_cf()
+
+--- docs page libraries/uklib/products/unit_linked_bond/ULB_UK_S/ULB_UK_S.rst ---
+The **ULB_UK_S** Model
+======================
+
+Reference liability cash flow model for a UK unit-linked investment bond.
+
+:mod:`~.ULB_UK_S` is the executable counterpart of
+``products/unit_linked_bond/technical-notes.md`` in the lifelib-products library. It
+projects gross liability cash flows for a single-policy model point of a modern
+clean-charge onshore unit-linked bond: a single premium, a death benefit of 100.1% of
+the bid value of units, no surrender penalty, and the 5% a year tax-deferred withdrawal
+pattern the product is sold on.
+
+**The decomposition is the model.** UK practice splits this product into two streams and
+so does this implementation:
+
+*the unit fund* — the bid value of units, matched by the linked assets, which grows with
+the fund, bears the tax provision and the fund-based charges, and is drawn down by
+withdrawals and adviser charges; and
+
+*the non-unit cash flow* — what actually accrues to the insurer: the annual management
+charge and any rider charge, less expenses and the **death strain**, which is only the
+0.1% uplift over the unit fund because the rest of the death benefit is funded by
+cancelling the policyholder's own units.
+
+Getting that split right is most of the work. Every benefit this contract pays —
+death, surrender, withdrawal — is funded by cancelling units, so a naive gross
+presentation would count the same money twice. Equally, the tax provision and the
+fund-borne further costs reduce the unit fund but are **not** insurer income: booking
+them as margin would overstate the insurer's year-one result by more than the annual
+management charge itself.
+
+**Spaces.** The model contains two:
+
+:mod:`~.ULB_UK_S.Data`
+    Reads the three input CSVs and holds their filename References. It takes no
+    parameters, so each file is read **once per model**.
+
+:mod:`~.ULB_UK_S.Projection`
+    The by-policy projection, parameterized by ``point_id``: ``Projection[1]`` is an
+    ItemSpace projecting model point 1. It reaches the input tables through its
+    ``data`` Reference, which resolves to the single :mod:`~.ULB_UK_S.Data` Space.
+
+The split matters for more than tidiness. Because ``Projection`` is parameterized,
+every ``Projection[N]`` is a separate ItemSpace with its own cells cache; readers
+placed there would re-read every file for every policy. In ``Data`` they are evaluated
+once, however many policies are projected.
+
+Input data is **external**: CSVs in the model folder's parent directory, read at run
+time rather than stored inside the model. The model folder itself holds no data, so
+the model and its inputs must travel together.
+
+**Projection basis.** Monthly steps, indexed by the policy month ``t`` counted from
+issue and **0-based**: ``t = 0`` is the first month, month ``t`` runs from time ``t`` to
+time ``t + 1``, and the frame is ``t = 0, 1, ..., proj_len() - 1``, ``proj_len()`` being
+the number of projected months. The policy year is the derived 1-based label
+``t // 12 + 1``. Fund growth, the tax provision and the fund-based charges accrue over
+the month; withdrawals, adviser charges and any rider charge are unit cancellations at
+the end of it; death and surrender follow, deaths before surrenders. Age is **age last
+birthday**. The projection ends at the limiting age or,
+sooner, when the unit fund is exhausted — which on the deterministic base run it is,
+because a 5% withdrawal against a 5% gross return net of tax and charges cannot be
+sustained.
+
+**What is sourced and what is not.** The contractual mechanics are sourced: the 100.1%
+death uplift, the surrender value as the bid value of units with no penalty, the 7.5%
+rolling withdrawal cap, charges accruing daily through the unit price, segmentation into
+100 identical policies, and the liability cap to fund assets. Every rate is a
+standardization. Per-fund charge rate cards are not published, the CMI's assured-lives
+tables are restricted to Authorised Users, and no public UK bond persistency study was
+retrieved, so the charge levels, the mortality basis and the whole surrender table are
+placeholders. **This model is a mechanics demonstration, not a pricing or reserving
+result.**
+
+**Verification.** ``tests/test_unit_linked_bond_uk.py`` asserts the notes' worked
+example to the penny — the month-by-month unit fund recursion, the year-one totals, and
+the reconciliation that closes them — plus the insurer-side extraction beside it.
+
+Example:
+
+    >>> import modelx as mx
+    >>> model = mx.read_model("products/unit_linked_bond/ULB_UK_S")
+    >>> model.Projection[1].result_cf()
+
+.. toctree::
+   :hidden:
+   :maxdepth: 1
+
+   Data
+   Projection
+
+
+--- space Data docstring ---
+Input data shared by every by-policy projection.
+
+The three input CSVs are read here, **once per model**, and referenced from
+:mod:`~.ULB_UK_S.Projection` as ``data``. :mod:`~.ULB_UK_S.Projection` is parameterized by
+``point_id``, so each ``Projection[N]`` is a separate ItemSpace with its own cells
+cache; if the readers lived there, every model point would re-read every file. Holding
+them in an unparameterized Space reads each file once no matter how many policies are
+projected.
+
+Inputs are **external files**: plain CSVs in the model folder's parent directory,
+``products/unit_linked_bond/``, rather than data stored inside the model. The model
+folder therefore holds nothing but formulas — no ``_data/``, no IOSpec, no embedded
+values — so a diff of the model shows logic changes only. This follows
+``annuallife.TradLife_A``; contrast ``basiclife.BasicTerm_S``, which keeps its inputs
+*inside* the model through modelx's IOSpec machinery.
+
+The consequence worth knowing: **the model is not portable on its own.** Copying the
+``ULB_UK_S`` folder without its parent's CSVs produces a model that reads and then fails
+on first evaluation.
+
+:func:`input_dir` resolves the directory from ``_model.path.parent`` at run time, so
+the model works wherever the repository is checked out. Each table has a filename
+Reference and a reader Cells:
+
+======================  ==========================  ==============================
+Reference               Cells                       File
+======================  ==========================  ==============================
+model_point_file        model_point_table()         model_point_table.csv
+mort_table_file         mort_table()                mort_table.csv
+surr_table_file         surr_table()                surr_table.csv
+======================  ==========================  ==============================
+
+Note what is **not** an input file. The charge rates — the annual management charge, the
+fund-borne further costs, the tax provision rate, the death-benefit uplift — are model
+point columns rather than a rate table, because they are per-policy contractual and
+discretionary parameters rather than experience assumptions, and because per-fund charge
+rate cards are not published anyway. The fund return is a single Reference on
+``Projection``, because the base run is deterministic.
+
+--- space Projection docstring ---
+The by-policy projection of the :mod:`~.ULB_UK_S` model.
+
+The Space is parameterized by ``point_id``, so ``Projection[1]`` is an ItemSpace
+projecting model point 1::
+
+    >>> Projection[1].result_cf()          # the worked-example anchor cell
+    >>> Projection.point_id = 2            # the accumulation cell, no withdrawals
+
+``t`` counts **policy months** from issue and is **0-based**: ``t = 0`` is the first
+month, month ``t`` runs from time ``t`` to time ``t + 1``, and the frame is
+``range(proj_len())`` — ``t = 0, 1, ..., proj_len() - 1``. The policy year is the
+1-based contractual label ``policy_year(t) = t // 12 + 1``. The notes index the unit
+fund ``UF(t)`` at **time** ``t`` — the start of month ``t``, with ``UF(0) = P`` — and so
+does :func:`av_pp`: ``av_pp(t)`` is the notes' ``UF(t)``, the column their
+worked-example table prints first, and the notes' ``UF(t + 1)``, the fund after the
+month's cancellations, is ``av_pp_at(t, "AFT_WD")``, which equals ``av_pp(t + 1)``.
+The in-force count is indexed the same way: ``pols_if(t)`` is the notes' ``l(t)``, the
+count at time ``t`` with ``l(0) = 1``.
+
+.. rubric:: Input data
+
+Inputs are **external files**: plain CSVs living in the model folder's parent
+directory, ``products/unit_linked_bond/``, read at run time rather than stored inside
+the model. The model folder therefore holds nothing but formulas — no ``_data/``, no
+IOSpec, no embedded values — so a diff of the model shows logic changes only, and an
+input can be edited or swapped without rewriting the model. This follows
+``annuallife.TradLife_A``; contrast ``basiclife.BasicTerm_S``, which keeps its inputs
+*inside* the model through modelx's IOSpec machinery.
+
+The consequence worth knowing: **the model is not portable on its own.** Copying the
+``ULB_UK_S`` folder without its parent's CSVs produces a model that reads and then fails
+on first evaluation.
+
+Each table has a filename Reference and a reader Cells, both on :mod:`~.ULB_UK_S.Data`,
+reached here through the ``data`` Reference:
+
+======================  ==============================  ==========================
+Reference               Cells                           File
+======================  ==============================  ==========================
+model_point_file        data.model_point_table()        model_point_table.csv
+mort_table_file         data.mort_table()               mort_table.csv
+surr_table_file         data.surr_table()               surr_table.csv
+======================  ==============================  ==========================
+
+.. rubric:: Naming
+
+Cells names follow lifelib's ``savings.CashValue_SE`` and ``basiclife.BasicTerm_S``
+wherever those models have an analogue, and the account-value vocabulary the U.S. models
+in this library settled on — ``av_pp_at(t, timing)`` for the fund read at a point inside
+the month, ``check_av_roll_fwd`` for its identity. The technical notes use compact
+symbols instead. The mapping is:
+
+=========================  ==============================  ==========================
+Notes symbol               Cells                           Meaning
+=========================  ==============================  ==========================
+t                          (the cells argument)            Policy month, 0-based
+y = t // 12 + 1            policy_year(t)                  Policy year containing month t
+a                          age(t)                          Attained age (ALB)
+(none)                     duration(t)                     Completed policy years, t // 12
+(none)                     duration_mth(t)                 Months elapsed at time t, = t
+P                          premium()                       Single premium
+UF(t)                      av_pp(t)                        Unit fund at time t (start of month t)
+UF_g(t), UF'(t), UF(t+1)   av_pp_at(t, timing)             The fund inside month t
+(per segment)              av_per_segment_pp(t)            The fund divided by the segments
+g                          fund_return                     Annual gross fund return
+g_m                        fund_return_mth()               Its monthly equivalent
+G$(t)                      fund_growth_pp(t)               Gross return credited in month t
+t_pf                       tax_provision_rate()            Tax provision rate
+TX(t)                      tax_provision_pp(t)             Tax provision deducted
+c, c_m                     amc_rate(), amc_rate_mth()      Annual management charge
+AMC$(t)                    amc_pp(t)                       AMC collected in month t
+f, f_m                     further_costs_rate()            Fund-borne further costs
+FC$(t)                     further_costs_pp(t)             Further costs borne in month t
+u                          db_uplift()                     Death-benefit uplift, 1.001
+W(t)                       wd_pp(t)                        Withdrawal cancelled at EOM
+(cap)                      wd_cap_pp(t)                    Rolling 12-month withdrawal cap
+(pattern)                  wd_pattern()                    none / allowance_5pct / custom
+AC(t)                      adviser_charge_pp(t)            Ongoing adviser charge
+GC(t)                      gmdb_charge_pp(t)               GMDB rider charge
+G(t)                       gmdb_guarantee_pp(t)            GMDB guaranteed amount
+gmdb_flag                  gmdb_flag()                     Rider elected
+DS(t)                      death_strain_pp(t)              Non-unit cost per death
+q_a, q_m(t)                mort_rate(t), mort_rate_mth(t)  Mortality rates
+w_base(y)                  surr_rate_base(t)               Table surrender rate
+M_perf(t)                  perf_factor(t)                  Performance lapse multiplier
+M_allow(y)                 allow_factor(t)                 Allowance-exhaustion step
+w_ann(y,t), w_m(t)         surr_rate(t), surr_rate_mth(t)  Surrender rates applied
+l(t)                       pols_if(t)                      In force at time t (start of month t)
+l(t+1) (AFT_DECR)          pols_if_at(t, timing)           BEF_DECR / BEF_SURR / AFT_DECR
+(none)                     pols_death(t)                   Deaths in month t
+(none)                     pols_surr(t)                    Surrenders at the end of month t
+(none)                     pols_maturity(t)                In force when the projection ends
+CumWD(n)                   wd_cum_pp(t)                    Cumulative withdrawals + charges
+CumAllow(n)                allowance_cum_pp(t)             Cumulative 5% allowable element
+ExcessGain(n)              excess_gain_pp(t)               Excess-event gain, policyholder side
+E(t)                       expenses(t)                     Acquisition + maintenance
+(none)                     inflation_factor(t)             Expense inflation factor
+(unit cancellations)       claims(t, kind)                 Gross benefit outgo by kind
+(none)                     unit_releases(t)                Units cancelled to fund benefits
+(none)                     withdrawals(t)                  Withdrawal outgo
+AMC$ x l                   amc_charges(t)                  AMC margin collected
+FC$ x l                    further_costs(t)                Further costs, a pass-through
+TX x l                     tax_provisions(t)               Tax provision, a pass-through
+NUCF(t)                    net_cf(t)                       Non-unit cash flow, income positive
+=========================  ==============================  ==========================
+
+Four names needed care.
+
+``UF`` is the unit fund, and the library calls a policyholder-owned fund
+:func:`av_pp_at`. The house name wins, because one concept must not carry two names
+across the library — but the docstrings and the ``result_cf`` columns keep the unit
+vocabulary the product is actually discussed in, and ``av_pp(t)`` is documented
+everywhere as the notes' ``UF(t)``, the fund at time ``t``.
+
+``G`` is used twice in the notes: ``G$(t)`` is the gross fund return credited in the
+month and ``G(t)`` the GMDB guaranteed amount. They become :func:`fund_growth_pp` and
+:func:`gmdb_guarantee_pp`; nothing here is called ``G``.
+
+``net_cf`` on this product is the **non-unit** cash flow, not a gross liability total.
+That is not a departure from the library convention but the consequence of the product:
+every benefit is funded by cancelling the policyholder's own units, so a gross
+presentation adds the same money to both sides. The gross flows are still published —
+``claims_death``, ``claims_surrender``, ``withdrawals`` and ``unit_releases`` are
+``result_cf`` columns — and :func:`check_unit_funding` asserts that they net exactly
+against the fund.
+
+``pols_maturity`` is borrowed from the term models and, as in ``WOL_UK_S``, means
+something different: a bond has no maturity date, so this is the population still in
+force when the projection ends. It pays nothing and exists only so the roll-forward
+closes in the last month.
+
+.. rubric:: The unit fund recursion, and the order the charges come in
+
+Per policy, within month ``t`` (from time ``t`` to time ``t + 1``)::
+
+    UF_g(t) = UF(t) x (1 + g_m(1 - t_pf))            growth, net of the tax provision
+    UF'(t)  = UF_g(t) x (1 - c_m - f_m)              AMC and further costs
+    UF(t+1) = UF'(t) - W(t) - AC(t) - GC(t)          unit cancellations at end of month
+
+The **order matters and is a listed pitfall**. The annual management charge accrues
+daily through the unit price, so it is levied on the post-growth, pre-cancellation fund.
+Charging it on ``UF(t)`` instead, or after the withdrawal, moves the margin by about
+half a month's growth or withdrawal — small in one month and systematic over decades.
+:func:`av_pp_at` exposes all three points so the ordering is inspectable rather than
+buried in one expression.
+
+.. rubric:: What is margin and what is a pass-through
+
+Only two of the four amounts that leave the unit fund are insurer income:
+
+============================  ==============  ===================================
+Amount                        Insurer income  Why
+============================  ==============  ===================================
+AMC                           **yes**         the charge for managing the contract
+GMDB rider charge             **yes**         the price of the guarantee
+Further costs                 no              fund-borne expenses, paid on to the fund
+Tax provision                 no              collected in-price, paid on as tax
+Adviser charges               no              post-RDR pass-throughs facilitated by
+                                              cancelling units
+============================  ==============  ===================================
+
+Booking the pass-throughs as margin is the notes' second-listed pitfall and would
+overstate the year-one non-unit result by more than the AMC itself — the tax provision
+alone is about 97% of the AMC on the anchor cell, and the further costs another 10%.
+:func:`further_costs` and :func:`tax_provisions` are therefore published as their own
+``result_cf`` columns and are **not** in :func:`net_cf`, so the exclusion is visible.
+
+.. rubric:: The death strain is the uplift, not the death benefit
+
+The sum assured is ``u x UF``, of which ``UF`` is funded by cancelling the policyholder's
+own units. The non-unit cost per death is therefore only
+
+    DS(t) = (u - 1) UF(t+1) + max(0, G(t) - u UF(t+1)) 1{gmdb}
+
+— a tenth of a percent of the end-of-month fund on the composite, plus any in-the-money
+guarantee.
+The uplift is a **parameter and never a literal**: 100.1% against 101% is a tenfold
+difference in death strain, which the notes list as a pitfall and model point 5
+exercises.
+
+.. rubric:: The 5% allowance is policyholder tax machinery, not a product feature
+
+:func:`allowance_cum_pp` and :func:`excess_gain_pp` track the cumulative 5% tax-deferred
+allowance and the excess-event gain it produces when exceeded. **Neither generates an
+insurer cash flow.** The allowance never caps what can be withdrawn — the *product* cap
+is the rolling 7.5% of :func:`wd_cap_pp` — and treating it as a product feature is a
+listed pitfall. It is carried because it drives behaviour: the allowance-exhaustion step
+in :func:`allow_factor` raises surrender from policy year 21, once twenty years of
+allowance have been drawn.
+
+.. rubric:: The fund runs out, and the projection ends there
+
+A 5% withdrawal against a 5% gross return is not sustainable once the tax provision and
+the charges are taken: the fund drifts down and, on the deterministic base run, reaches
+zero inside the annuitant's lifetime. :func:`wd_pp` caps the withdrawal at what the fund
+can pay, so the fund never goes negative, and :func:`proj_len` ends the projection at
+:func:`fund_exhaust_mth` — a bond with no units has no liability, no margin and nothing
+left to project. That is a product fact worth seeing rather than an artefact to hide:
+the anchor cell's fund is exhausted around policy year 30, and every margin the insurer
+was counting on stops there.
+
+.. rubric:: Behaviour is the whole valuation
+
+Every margin line is proportional to the unit fund **and** to persistency, and a
+surrender costs nothing at the point of exit — the surrender value is the bid value of
+units, cancelled — while truncating the entire future AMC stream. Two dynamic overlays
+sit on the base table, both **[std]** and both inert in the deterministic base run:
+
+- :func:`perf_factor`, ``min(2, 1 + 2 max(0, g_ref - R_12m))``, raising surrender after
+  poor performance. The base run has ``R_12m = g_ref`` by construction, so it is 1;
+  ``return_shock`` moves the trailing return without disturbing the fund path, which
+  is what makes the multiplier testable in isolation.
+- :func:`allow_factor`, a step to 1.5 from policy year 21, when the tax allowance is
+  spent.
+
+There is no interest-sensitive dynamic lapse and no paid-up state: the product is single
+premium, so there is no premium obligation to stop.
+
+--- product docs product-spec.md ---
+# Product Specification
+
+**Status:** Draft, 2026-08-03 (all cited sources accessed 2026-08-03; see `sources.md`).
+
+**Scope note.** This is a *standardized composite specification* assembled for reference
+liability cash-flow modeling. It does not describe any single insurer's product. Facts
+carrying a source tag — [S#] (primary product documents) and [R#] (regulatory/actuarial
+references), both numbered per `_research/unit-linked-bond.md` — resolve against
+`sources.md` in this directory; [REG-R#] resolves against the cross-product reference
+library `references/regulatory-and-actuarial-references.md` (its own R-numbering;
+research provenance in `_research/regulatory-actuarial.md`). Values marked **[std]**
+are standardizations introduced for the reference implementation; each [std] table row
+carries a footnote giving the rationale and the observed range across insurers.
+Facts the research file could not verify are flagged [unverified]. The implementation
+anchor for mechanics is a single carrier's document pair — Key Features
+Document [S1] plus Policy Provisions [S2] — the most completely specified public source.
+
+---
+
+## Product overview and market role
+
+The onshore unit-linked investment bond is a single-premium ("lump sum") unit-linked
+whole-of-life assurance: it has no fixed term or maturity date and is designed to be
+held for five to ten years or more [S1] [S4] [S5]. It is a "contract of long-term
+insurance" within the meaning of the FSMA 2000 (Regulated Activities) Order 2001
+[S2 §18.5], and its linked benefit design places it in RAO Class III "Linked
+long-term" [R4]. Units are purely notional records of benefit entitlement — the
+policyholder does not own the units or any interest in the underlying assets
+[S2 §3.1.5] [S3 Part D] [S5 Q1] — and the insurer's liability is capped at the value
+derived from the assets underpinning each fund, with no make-whole if an external
+fund manager defaults [S2 §3.1.9] [S4] [S1].
+
+The product is sold as a tax wrapper: no personal capital gains tax applies, and
+policyholder taxation runs through the chargeable-event regime with its cumulative 5%
+per-annum tax-deferred withdrawal allowance [R1] [R2] [S1] [S4] [S5]. Because the insurer
+pays corporation tax on the fund under the I-E/BLAGAB regime, gains carry a basic-rate
+tax credit in the policyholder's hands [R6] [S4] [S5]. The life cover element is nominal
+— a death uplift of 0.1%–1% over unit value [S1] [S2] [S3] [S4] [S5] — so the contract is
+economically a taxed investment account with a thin insurance wrapper.
+
+The market has consolidated around adviser-platform providers: one carrier closed its
+onshore bond to new business on 23 January 2024 (retaining all features for existing
+customers) to concentrate on offshore bonds, and the closed products were under 1% of
+its customer base [S7]. Current open books are platform or platform-style
+"clean-charge" designs (three of the carriers surveyed [S1] [S2] [S4] [S5]);
+legacy back-books carry bid-offer, establishment and early cash-in charge layers
+[S3] (see Variations).
+
+---
+
+## Representative specification
+
+The composite is a modern **clean-charge onshore** single-premium bond on the
+anchor carrier's chassis [S1] [S2], with the explicit life-fund tax pass-through
+documented on the platform products [S4] [S5].
+
+### Product identity and issue rules
+
+| Parameter | Representative value | Basis |
+|---|---|---|
+| Design type | Single-premium unit-linked whole-of-life assurance bond (onshore); no maturity date | [S1] [S2] [S4] [S5] |
+| Legal class | RAO Class III linked long-term; contract of long-term insurance | [R4] [S2 §18.5] |
+| Governing law | England (and Wales) | [S1] [S2 §18.4] [S3] [S4] [S5] |
+| Lives assured | Single or joint lives, benefits on last death; composite models single life | design [S1] [S2 §9.2] [S3] [S4] [S5]; single-life choice **[std]** (1) |
+| Plan owner | Individual 18+, UK resident (trustee/corporate ownership out of scope) | [S1] [S5]; scope **[std]** (1) |
+| Issue ages (life assured) | 3 months to 85 next birthday | [S1]; band choice **[std]** (2) |
+| Policy segmentation | 100 identical mini-policies ("segments"), premium and units divided equally | count **[std]** (3); mechanics [S1] [S2 §2.4] |
+| Minimum single premium | £10,000 (after any set-up adviser charge) | [S1] [S4] [S5] |
+| Top-ups | Permitted any time, minimum £10,000; blocked if no longer UK resident; excluded from base projection | [S1]; exclusion **[std]** (4) |
+| Maximum investment | £5,000,000 (general limit; more by referral) | [S1] |
+| Anchor model cell | Male 65, single life, £100,000 premium, no adviser charges, 5% p.a. regular withdrawals | **[std]** (5) |
+
+Footnotes to [std] rows:
+
+1. All five product sets write single or joint lives on a last-death basis; one
+   platform bond allows up to 10 lives assured [S4] and another accepts companies and
+   trusts [S5]. The composite restricts to a single life assured who is also the sole
+   owner — joint-life last-death mortality is a second-order refinement for a product
+   whose death strain is 0.1% of unit value (see Contractual mechanics).
+2. Observed maxima for a life assured at outset: 85 next birthday [S1]; top-ups while
+   the younger life is not over 84 (legacy) [S3]; 89 [S4]; owner aged 18–90 attained
+   [S5]. The anchor carrier's band [S1] is adopted, since the composite is built on
+   that carrier's document pair.
+3. Observed segment counts: 20 default, up to 999 on request, minimum £1,000 per
+   segment when more than 20 [S1] [S2 §2.4]; 100 [S3]; 1,000 [S4]; 1,000 [S5].
+   Standardized to 100 so each segment is exactly 1% of the bond (£1,000 per segment
+   at the anchor model cell premium, which meets that £1,000 per-segment floor
+   [S2 §2.4]), matching the legacy structure [S3] and keeping segment-level
+   arithmetic transparent. Purpose in every source is tax flexibility: full
+   surrender of individual segments and part surrender across all segments produce
+   different chargeable-event outcomes [S1] [S4] [S5 Q12] [R1 s484/s498](#uklib-unit_linked_bond-r1) [R2].
+4. Top-up minima observed: £10,000 [S1]; £1,000 [S4]; permitted, minimum not stated
+   [S5]. The base projection excludes top-ups; a top-up is modeled as a new model
+   point (its own premium, allowance clock and segment set) — consistent with the
+   statutory per-premium allowance arithmetic [R2].
+5. Pure modeling choice: £100,000 sits inside all observed premium bands; age 65
+   reflects the retirement-lump-sum use case implied by the 5–10-year holding design
+   [S1] [S4] [S5] [unverified as a market-demographics fact]. Withdrawals at exactly
+   the 5% allowance exercise the tax-deferral machinery without triggering excess
+   events [R2].
+
+### Death benefit (sum assured)
+
+| Parameter | Representative value | Basis |
+|---|---|---|
+| Sum assured | 100.1% of the bid value of units (0.1% death uplift) | [S1] [S2 "Sum Assured"] [S5]; choice **[std]** (6) |
+| Unit valuation on death | Units valued on the working day notice of death is received (12:00 cut-off); number of units = units in credit at the date of death, adjusted for post-death transactions | [S1] [S2 §4.2.7, §9] |
+| Adviser charges after death | Ongoing/ad hoc adviser charges paid between death and processing are reclaimed and included in the claim | [S2 §9] |
+| Deferral powers | Do not apply to death benefit payment | [S1] [S2 §8] |
+| On payment | Plan cancelled; no further benefits | [S2 §9.5, §10.5] |
+| Return-of-premium GMDB rider | Optional at outset only; described under Riders; excluded from the base model | [S1] [S2 §5.2, §10] [S5]; exclusion **[std]** (7) |
+
+6. Observed death uplifts: 100.1% of bid value of units [S1] [S2]; 100.1% of plan
+   value, 101% for pre-3-August-2006 plans (legacy) [S3]; 101% [S4]; 100.1% of
+   surrender value, 101% prior to 25 November 2024 [S5]. 100.1% is chosen — it is the
+   anchor-document value [S1] [S2], shared by another currently open product [S5];
+   only one platform writes 101% [S4]. The 101% variant is a one-line parameter change
+   (uplift 1.0% instead of 0.1%).
+7. Both optional guarantees observed (a return-of-premium death benefit
+   [S1] [S2 §5.2, §10]; a capital-protected death benefit [S5]) are elected at
+   outset only, cancellable but not restartable, and charged monthly. Excluded from
+   the base model to keep the death strain at 0.1% of unit value; the rider module is
+   specified under Riders so it can be enabled without changing the core recursion.
+
+### Charges (clean structure; snapshot where insurer-discretionary)
+
+| Parameter | Representative value | Basis |
+|---|---|---|
+| Annual management charge (AMC) | 1.00% p.a. of unit value, accrued daily through the unit price (modeled as 1/12 monthly) | mechanism [S2 §5.1.1]; level **[std]** (8) |
+| Fund-level further costs | 0.10% p.a., borne within the fund (not insurer income) | existence [S1] [S2 §3.1.7]; level **[std]** (9) |
+| AMC fund-size discount | Not modeled; documented option — one carrier's tiers 0.30% (<£25k) to 0.575% (£3m+), applied monthly on AUM per premium | [S1] [S2 §5.1.4]; scope **[std]** (10) |
+| Life-fund tax pass-through | 20% of the gross fund investment return, deducted within the unit price (neutral pass-through to the insurer) | mechanism [S2 §3.2.1] [S3 Part E] [S4] [S5 Q15]; rate proxy **[std]** (11) |
+| Bid-offer spread / allocation rate | None — single-priced units, 100% allocation | [S3 Part D single-priced default] [S4] [S5]; clean scope **[std]** (12) |
+| Establishment / early cash-in charges | None in the clean design | [S4] [S5]; scope **[std]** (12) |
+| Switching | Free, unlimited (right to introduce charges reserved); anti-market-timing powers reserved | [S1] [S2 §6.3.1.2] [S3] [S5 Q10, Q11] |
+| Dilution levy | Reserved power, collected through unit pricing; not modeled | [S2 §3.2.6]; scope **[std]** |
+
+8. Actual AMC percentages are per-fund and live in fund guides that were not fetched
+   (research gap 5 in `_research/unit-linked-bond.md`); only one carrier's
+   fund-size *discount* tier table is public [S1]. 1.00% p.a. is a round
+   representative level for a managed fund net of any discount. The AMC is
+   insurer-reviewable — increase provisions tied to cost/tax/regulatory changes are
+   documented on the legacy booklet [S3 Part D] — so the model treats it as a
+   discretionary current element (class (b) in the technical notes).
+9. Fund-level "further costs" (transaction/underlying costs) are confirmed to exist
+   and be borne within funds [S1] [S2 §3.1.7] but no values are published in the
+   fetched documents; 0.10% p.a. is a placeholder. They reduce the unit fund but are
+   not insurer margin.
+10. The tier table [S1]: <£24,999: 0.30%; £25,000–£49,999: 0.35%; £50,000–£99,999:
+    0.40%; £100,000–£249,999: 0.45%; £250,000–£499,999: 0.475%; £500,000–£999,999:
+    0.50%; £1,000,000–£1,749,999: 0.525%; £1,750,000–£2,999,999: 0.55%; £3,000,000+:
+    0.575%, computed at each Monthly Transaction Date on assets under management per
+    premium [S2 §5.1.4]. Omitted from the base model (a level net AMC is assumed);
+    enabling it makes the AMC margin band-dependent on fund size.
+11. Onshore life funds bear corporation tax on income and gains under I-E/BLAGAB, at
+    the policyholder rate (basic rate, 20% in the HMRC example) on the policyholder
+    slice [R6]. The two insurer-managed fund ranges allow for tax inside the daily unit
+    price [S2 §3.2.1] [S3 Part E]; the platform products levy explicit periodic tax
+    charges to the policy (on income as received, on realised gains at the next bond
+    charge date, an annual deemed-disposal charge, and on full surrender from
+    proceeds) [S4] [S5 Q15]. The composite standardizes to a flat 20% of the gross
+    fund return deducted within the unit price — a deliberate simplification of the
+    I-E timing detail (see technical notes for what the proxy ignores).
+12. The clean design has no initial charge, no allocation-rate machinery and no exit
+    penalties: one platform's withdrawals are "at any time without penalty" [S4] and
+    the other discloses charges via personalised illustration documents with no
+    early-exit layer recorded [S5 Q7]. Legacy layers (bid-offer One-Off Charge,
+    Early Cash-in Charges, Establishment Charge [S3]) are back-book variations only —
+    see Variations across insurers.
+
+### Withdrawals, adviser charges and surrender
+
+| Parameter | Representative value | Basis |
+|---|---|---|
+| Regular withdrawals | Monthly (available frequencies monthly/3-/4-/6-/12-monthly); amount as fixed £, % of premium, or % of unit value; minimum £50 per payment; ≥ £500 must remain per fund | [S1] [S2 §7.1] |
+| Product cap on regular withdrawals | In any 12 months, greater of 7.5% of plan value and 7.5% of total paid in, with ongoing adviser charges aggregated inside the cap | [S1] [S2 §7.1] |
+| One-off partial withdrawal | Any time, part surrender spread across all segments; irrevocable once received | [S2 §7] |
+| Segment surrender | Full surrender of one or more individual segments | [S1] [S2 §2.4.5] [S4] [S5 Q12] |
+| Full surrender value | Bid value of units — no surrender penalty in the clean design | [S4]; composite scope **[std]** (13) |
+| Composite withdrawal behavior (anchor cell) | Regular withdrawals of 5% of the single premium p.a., paid monthly (£416.67/month on £100,000) | **[std]** (14) |
+| Tax-deferred allowance (policyholder side) | Cumulative 5% of each premium per insurance year — statutorily, allowable element = premium × y/20, y capped at 20; unused allowance carries forward; excess over the cumulative allowance is an "excess event" gain at insurance-year end | [R2] [R1 s498/s507](#uklib-unit_linked_bond-r1) [S1] [S4] [S5 Q15] |
+| Adviser charges | Set-up (deducted before investment; remainder is the Premium), ongoing (periodic, by unit cancellation spread across segments), ad hoc (one-off); ongoing/ad hoc treated as withdrawals for tax and counted inside the 7.5% cap; base model carries them at zero | [S1] [S2 §12.1–12.4] [S4] [S5 Q15]; zero **[std]** (15) |
+| Maximum Limit Test | Caps total ongoing + ad hoc adviser charges per policy year; re-tested on partial withdrawals and instruction changes | [S2 §12.3.2, §12.7] |
+| Cooling-off | 30 days from plan documents; refund reduced by any fall in value; adviser fees not refunded | [S1] [S4] [S5 Q19] |
+| Settlement frictions | Same-working-day unit cancellation before 12:00 cut-off; up to 2 working days for large deals; deferral up to 6 months (property funds) / 1 month (others); not modeled | [S2 §4.1.1, §4.4, §8] [S1] [S3]; scope **[std]** |
+
+13. The anchor provisions confirm partial/full withdrawals at any time with no
+    penalty layer in the current product [S1] [S2 §7.2–7.3]; one platform states
+    "without penalty" [S4]. The other caps a one-off part surrender at 95% of value
+    with £1,000 minimum remaining [S5 Q12] — remaining-balance minima are
+    administrative and not modeled. Early cash-in charges exist only in the legacy
+    layer [S3].
+14. 5% of premium p.a. equals the statutory tax-deferred allowance exactly [R2], sits
+    inside the 7.5% product cap [S2 §7.1], and is the pattern every fetched KFD uses
+    to explain the wrapper [S1] [S4] [S5]. Behavioral rationale and the dynamic variant
+    are in the technical notes.
+15. A representative ongoing adviser charge, when the module is enabled, is 0.5% p.a.
+    of unit value — the illustrative rate in the anchor cap example ("0.5% OAC ⇒
+    maximum 7% withdrawals") [S1] [S2 §7.1]. The anchor cell carries all three adviser
+    charges at zero so the worked example stays within the 5% allowance without
+    consuming it on charges (ongoing/ad hoc adviser charges consume the allowance
+    [S2 §12.1.1] [S4] [S5 Q15]).
+
+---
+
+## Contractual mechanics
+
+**Premium and segmentation.** A single premium P (the payment minus any set-up
+adviser charge [S1] [S2 §1, §12.2]) buys units at the bid price across the chosen
+funds; premium and units are divided equally between the 100 segments (**[std]**
+count; mechanics [S1] [S2 §2.4]). Each segment is an identical mini-policy that can be
+assigned or fully surrendered separately [S1] [S2 §2.4].
+
+**Units and unit pricing.** Units are notional [S2 §3.1.5]. The anchor carrier's
+internally-managed funds are valued at least monthly between a maximum value (lowest
+buying price of assets) and minimum value (highest selling price), net of taxes,
+duties, reserves and the AMC, with the basis swinging between purchase and sale
+valuation according to whether the fund is expanding or contracting; bid price ≥
+minimum value / units in issue, rounded to the nearest 0.1p [S2 §3.2.1–3.2.4].
+Externally-linked funds follow the external manager's prices with the same
+expansion/contraction logic [S2 §3.2.3, §3.2.5]; the legacy book values funds every
+business day on the same swinging-basis design [S3 Part E]; platform deals receive
+forward pricing at the next dealing point [S5 Q9]. The reference model abstracts all
+of this to a single daily-priced, single-priced unit fund per policy (**[std]**; see
+technical notes).
+
+**Charges.** For unit-linked funds, 1/365 of the fund's AMC is deducted daily from
+fund value and reflected in the bid price [S2 §5.1.1]. Fund-level further costs are
+borne within the fund [S1] [S2 §3.1.7]. Tax on the life fund's income and gains is
+allowed for inside the unit price (insured funds) [S2 §3.2.1] [S3 Part E] or charged
+explicitly to the policy (platform products) [S4] [S5 Q15]. With AMC rate `c`, further
+costs `f`, gross fund return `g` and tax proxy rate `t_pf` (composite values 1.00%,
+0.10%, scenario input, 20% — all **[std]** as tabulated above), the annual unit-fund
+growth relation the composite standardizes is:
+
+    UF_after = UF_before × (1 + g × (1 − t_pf)) × (1 − c − f) − withdrawals − adviser charges
+
+(the exact monthly discretization, processing order and dimension checks are in the
+technical notes; the same parameter values are used there).
+
+**Death benefit.** On death of the (last) life assured the plan pays the sum assured:
+
+    DB = 100.1% × bid value of units    [S1] [S2]; uplift choice **[std]** (6)
+
+with units counted at the date of death and valued on the working day notice is
+received [S2 §4.2.7, §9]. The insurer's death strain per claim is DB − unit fund
+= 0.1% of unit value (plus any GMDB in-the-money amount if the rider is attached
+[S1] [S2 §5.2, §10]). The plan then terminates [S2 §9.5].
+
+**Withdrawals.** Regular withdrawals run monthly to annually, subject to the £50
+per-payment and £500 residual minima and the 12-month cap = max(7.5% of plan value,
+7.5% of total paid in), with ongoing adviser charges counted inside the cap
+[S1] [S2 §7.1]. One-off partial withdrawals are part surrenders spread across all
+segments; alternatively whole segments are surrendered [S2 §2.4.5, §7] [S4] [S5 Q12].
+All withdrawals and adviser charges are effected by unit cancellation.
+
+**Policyholder tax machinery (contract-external, behavior-relevant).** At each
+insurance-year end a periodic calculation compares cumulative withdrawals (including
+ongoing/ad hoc adviser charges [S2 §12.1.1] [S4] [S5 Q15]) with the cumulative
+allowable element = Σ premiums × y/20 (y = insurance years since payment, capped at
+20) — i.e. 5% of each premium per year, unused amounts carried forward, full premium
+allowable after 20 years [R2] [R1 s498/s507](#uklib-unit_linked_bond-r1). Withdrawals above the cumulative
+allowance create an "excess event" gain; full surrender (of the bond or a segment),
+death giving rise to benefits, and assignment for consideration are chargeable events
+[R1 s484](#uklib-unit_linked_bond-r1), with gain = total benefit value − (allowable deductions + previous gains)
+[R1 s491–s494](#uklib-unit_linked_bond-r1). On death the bond is treated as fully cashed in immediately before
+death [S5 Q15] [R1 s484](#uklib-unit_linked_bond-r1). Gains are taxed as income of the policyholder with a
+basic-rate credit (onshore) [S4] [S5 Q15] [R6]; top-slicing relief (s535–s537) and
+deficiency relief (s539) exist in the statute [R1] [unverified beyond section
+references]. The insurer issues Chargeable Event Certificates [S5 Q15]. None of this
+is an insurer cash flow — it is modeled only through policyholder behavior (see
+technical notes).
+
+**Switching and fund powers.** Switching between funds is free (charge rights
+reserved) [S1] [S2 §6.3.1.2] [S3] [S5 Q11]; the insurer may refuse, limit or charge
+switches on suspicion of market timing [S3] [S5 Q10], and may close, merge or rename
+funds with notice [S2 §3.1.3] [S3]. Fund-count limits vary (10 [S1] [S2 §3.1.4] to
+open architecture [S4] [S5]); the reference model collapses the fund menu to a single
+composite fund (**[std]**).
+
+**Cancellation.** 30-day cooling-off with refund reduced by any fall in value
+[S1] [S4] [S5 Q19]. There is no paid-up mechanism — a single-premium contract carries
+no premium obligation [unverified as an explicit statement; consistent with all of
+S1–S5].
+
+---
+
+## Riders and options
+
+**In scope (described; charged at 0 / disabled in the base model [std]):**
+
+- **Return-of-premium guaranteed minimum death benefit (GMDB).** As written on the
+  anchor documents, the option pays max(Sum Assured, GMDB) where GMDB = total
+  premiums (net of set-up adviser charges) − partial/regular withdrawals −
+  ongoing/ad hoc adviser charges. Monthly charge = (GMDB − Sum Assured, if positive)
+  × a mortality factor depending on age at the last policy anniversary, levied by
+  unit cancellation pro-rata across premiums and funds; the charge is zero while the
+  option is out of the money; elected at outset only, cancellable but not
+  restartable [S1] [S2 §5.2, §10]. A second currently open product carries the
+  same design (greater of premiums-less-withdrawals and 100.1% of value; monthly
+  charge that may exceed growth; unavailable if any life assured is over 90 at
+  outset) [S5]. The mortality-factor scale is not published in the fetched documents
+  — a [std] placeholder scale is given in the technical notes.
+
+**Out of scope (listed):**
+
+- Accidental Death Benefit — 110% of bond value on accidental death within 90 days
+  (legacy layer; war/self-inflicted/aviation exclusions) [S3].
+- PruFund smoothed funds inside the wrapper — Expected Growth Rate accrual, quarterly
+  and daily smoothing limits, 28-day waits, quarter dates [S2 §3.3.7–3.3.10]; see the
+  with-profits folder (`products/with_profits/`) for smoothing mechanics; the
+  smoothing parameters themselves are published separately and change over time
+  [S2 §3.3.10].
+- PruFund Protected Fund guarantee (Guaranteed Minimum Fund Value at a chosen
+  Guarantee Date, fixed guarantee charge, proportional reduction for unit
+  cancellations) [S2 §5.3, §11].
+- With-profits funds within the bond, including Market Value Reduction (MVR) on
+  cash-in or switch-out — MVR never applied on death or on regular withdrawals up to
+  7.5% of plan value p.a. (legacy layer) [S3].
+- Capital guarantee on the trustee-owned variant (greater of net invested premiums
+  less withdrawals and 101% of bond value) [S3].
+- Distribution funds / natural-income options [S1] [S3].
+- Discretionary investment manager (DIM) portfolios and model-portfolio rebalancing
+  [S4] [S5].
+- Capital redemption variant [brief]: the same bond chassis written without lives
+  assured as an RAO Class VI capital redemption contract, so no death-based
+  chargeable event occurs; noted as a market variant only [REG-R14 class list;
+  product-level terms not in any fetched document](#uklib-reg-r14) [unverified].
+
+---
+
+## Variations across insurers
+
+1. **Death uplift.** 100.1% of unit value [S1] [S2] [S5] vs 101% [S4] [S3 pre-2006
+   plans; S5 pre-25/11/2024]. Chosen: 100.1% — anchor-document value, currently
+   marketed norm; the difference is a factor of 10 in the (still tiny) death strain.
+2. **Segment count.** 20 default / up to 999 [S1] [S2] vs 100 [S3] vs 1,000 [S4] [S5].
+   Chosen: 100 **[std]** (footnote 3) — mid-range, clean percentages.
+3. **Charge architecture.** Clean fund-based AMC with tiered discount [S1] [S2] or
+   platform charge plus fund charges plus explicit tax charge [S4] [S5], vs the legacy
+   layer stack: bid-offer "One-Off Charge" implemented as offer price above bid on
+   specified funds, Early Cash-in Charges (percentage of units cashed in before the
+   end of a Schedule period, per payment, never on death, regular withdrawals within
+   the "regular withdrawal percentage" exempt), Establishment Charge accruing daily
+   in the early years collected monthly by unit cancellation, and a daily-accruing
+   Yearly Management Charge [S3 Part C/D]. Chosen: clean structure; the legacy stack
+   is documented here for back-book modeling. Allocation rates and initial/capital
+   units were not present in any retrieved document and remain a [unverified] legacy
+   variation.
+4. **Life-fund tax presentation.** Implicit in daily unit pricing [S2 §3.2.1] [S3
+   Part E] vs explicit periodic "charge in respect of tax" to the policy, including
+   an annual deemed-disposal charge [S4] [S5 Q15]. Chosen: implicit-in-price 20%
+   proxy **[std]** (footnote 11); the explicit variant matters for platform-bond
+   admin reconciliation but not for the net cash flow shape.
+5. **Fund menu.** ~10 concurrent internal/mirror funds [S1] [S2 §3.1.4]; 30 (legacy)
+   [S3]; open architecture with ~3,000 collectives [S5] or unrestricted plus DIM
+   [S4]. Chosen: single composite fund **[std]** — fund-menu breadth affects the
+   return assumption, not the liability mechanics.
+6. **Withdrawal caps.** 7.5%-of-value/paid-in product cap including ongoing adviser
+   charges [S1] [S2 §7.1] vs minima-only (£25 minimum, £1,000 residual [S5]; residual
+   minimum [S4]). Chosen: the 7.5% cap [S2 §7.1], because it is a real constraint
+   that binds the withdrawal-plus-adviser-charge total.
+7. **Smoothed-fund option.** PruFund range with published smoothing mechanics
+   [S2 §3.3] vs a platform's smoothed-managed fund range (quarterly switch limit)
+   [S4] vs with-profits with MVR (legacy) [S3] vs none [S5]. Chosen: excluded —
+   smoothing belongs to the with-profits reference product.
+8. **Guarantee riders.** Return-of-premium GMDB [S1] [S2 §5.2, §10] [S5] vs none
+   observed on one platform KFD [S4]. Chosen: specified as an optional module,
+   disabled in the base cell.
+9. **Settlement frictions.** 28-day PruFund waits, 2-working-day large-deal delay,
+   6-month property deferral [S1] [S2 §4.4, §8]; suspension/deferment powers [S3] [S4];
+   forward pricing and ~10-working-day payout [S5 Q9, Q16]. Chosen: ignored in the
+   monthly-grid model **[std]**; they matter for liquidity risk, not expected cash
+   flows.
+
+---
+
+## Regulatory context
+
+**PRA / Solvency UK.** Technical provisions for the bond equal a best estimate plus a
+risk margin [R5 TP 2.4](#uklib-unit_linked_bond-r5); the best estimate is the probability-weighted average of
+future cash flows discounted at the relevant risk-free term structure, and the
+projection must take into account *all* cash in- and out-flows required to settle the
+obligations [R5 TP 3.1, 3.2](#uklib-unit_linked_bond-r5) — for unit-linked business this is the rule-level anchor
+for projecting fund-based charges, expenses and death strain alongside the unit fund.
+The reformed UK risk margin applies a 4% cost-of-capital rate with a 0.9 risk-tapering
+factor (floor 0.25) for long-term business [R5 TP 1.2, 4A.1](#uklib-unit_linked_bond-r5) [REG-R4]. This library
+projects the gross best-estimate cash flows only (see technical notes).
+
+**FCA conduct rules.** COBS 21.3 restricts what benefits may be linked to for
+natural-person policyholders: only approved indices and the permitted-links asset
+list (approved/listed securities, permitted unlisted securities, permitted land
+and property, loans, deposits,
+scheme interests, money-market instruments, cash, permitted units, stock lending,
+derivatives, and conditional permitted links), classified by economic substance
+[R3] [REG-R10]. This is why every fetched product reserves fund-deferral powers
+aligned to illiquid assets (6-month property deferral [S1] [S2 §8] [S3]). The Consumer
+Duty applies to this retail product; its price-and-value outcome bears on charge
+levels of the kind snapshotted here [REG-R12; outcome-location detail unverified](#uklib-reg-r12).
+
+**Policyholder tax (ITTOIA 2005 Part 4 Ch. 9).** The chargeable-event regime taxes
+bond gains as income: events at s484 (death giving rise to benefits, full surrender,
+assignment for consideration, maturity, part-surrender excess events via s509/s514), gain
+computation at s491–s494, the 5%/20-year allowance machinery per s498/s507 as applied in
+IPTM3560, and top-slicing relief at s535–s537 and deficiency relief at s539 [R1] [R2]. UK-resident
+individuals, personal representatives and trustees are the liable persons
+[R1 s465–s467](#uklib-unit_linked_bond-r1). Gains can affect personal allowances and means-tested benefits
+[S1] [S5 Q15]. All of it is policyholder-side: the model carries it as behavior, not
+cash flow.
+
+**Company tax (I-E / BLAGAB).** Onshore bonds are BLAGAB: the insurer pays
+corporation tax on investment income and chargeable gains allocated to the business
+minus expenses, with the policyholder slice taxed at the basic rate and a minimum
+profits test protecting the shareholder slice [R6] [REG-R17]. This is the source of
+the basic-rate credit on policyholder gains [R6] [S4] [S5] and of the fund-level tax
+drag the composite standardizes at 20% of gross return **[std]** (footnote 11).
+
+<!-- BEGIN generated citation links -- regenerate with tools/gen_citation_links.py -->
+[R1]: #uklib-unit_linked_bond-r1
+[R2]: #uklib-unit_linked_bond-r2
+[R3]: #uklib-unit_linked_bond-r3
+[R4]: #uklib-unit_linked_bond-r4
+[R6]: #uklib-unit_linked_bond-r6
+[REG-R10]: #uklib-reg-r10
+[REG-R17]: #uklib-reg-r17
+[REG-R4]: #uklib-reg-r4
+[std]: #uklib-std
+[unverified]: #uklib-unverified
+<!-- END generated citation links -->
+
+
+--- product docs model.md ---
+# Implementation Notes
+
+**Status:** Draft, 2026-08-15. Built from
+[`products/unit_linked_bond/technical-notes.md`](technical-notes.md);
+the product it implements is specified in
+[`product-spec.md`](product-spec.md).
+
+> **This is a mechanics demonstration, not a pricing or reserving result.** The
+> contractual mechanics are sourced — the 100.1% death uplift, the surrender value as
+> the bid value of units with no penalty, the 7.5% rolling withdrawal cap, charges
+> accruing daily through the unit price, segmentation into 100 identical policies. Every
+> **rate** is a **[std]** standardization: per-fund charge rate cards are not published
+> (research gap), the CMI's assured-lives tables are restricted to Authorised Users
+> [R8] [REG-R30], and no public UK bond persistency study was retrieved — so the charge
+> levels, the mortality basis and the whole surrender table are placeholders.
+
+## Run it
+
+```bash
+python products/unit_linked_bond/run.py         # the anchor cell
+python products/unit_linked_bond/run.py 2       # the accumulation cell
+```
+
+Three lines to the same thing:
+
+```python
+import modelx as mx
+model = mx.read_model("products/unit_linked_bond/ULB_UK_S")
+model.Projection[1].result_cf()
+```
+
+`result_uf()` gives the unit fund recursion column for column as the notes' worked
+example prints it; `result_cf()` gives the cash flows.
+
+Both are indexed by the policy month `t`, counted from issue and **0-based**: `t = 0` is
+the first month, month `t` runs from time `t` to time `t + 1`, and the frame is
+`range(proj_len())` — `t = 0, 1, …, proj_len() − 1`, with `proj_len()` the number of
+projected months (353 rows, `t = 0 … 352`, on the anchor cell). `av_pp(t)` and
+`pols_if(t)` are the notes' `UF(t)` and `l(t)`, values at time `t` — the start of the
+month, so `av_pp(0)` is the premium — and `av_pp_end` in `result_uf()` is `UF(t+1)`, the
+fund after the month's cancellations. The policy year is the derived 1-based label
+`policy_year(t) = t // 12 + 1`, and `duration(t) = t // 12` the completed policy years.
+
+## The unit / non-unit decomposition is the model
+
+UK practice splits this product into two streams, and so does this implementation:
+
+**The unit fund** — the bid value of units, matched by the linked assets. It grows with
+the fund, bears the tax provision and the fund-based charges, and is drawn down by
+withdrawals and adviser charges.
+
+**The non-unit cash flow** — what actually accrues to the insurer: the annual management
+charge and any rider charge, less expenses and the **death strain**.
+
+Getting the split right is most of the work, and the notes list three separate ways to
+get it wrong.
+
+### 1. Every benefit is funded by cancelling units
+
+Death, surrender and withdrawal all come out of the policyholder's own fund, so a naive
+gross presentation counts the same money twice. `net_cf` here is therefore the
+**non-unit** stream:
+
+```
+NUCF(t) = AMC + rider charge − expenses − death strain
+```
+
+The gross flows are still published — `claims_death`, `claims_surrender`, `withdrawals`
+and `unit_releases` are `result_cf()` columns — and `check_unit_funding()` asserts they
+net exactly:
+
+```
+claims(t) − unit_releases(t) − death_strain(t) = 0
+```
+
+### 2. The death strain is the uplift, not the death benefit
+
+The sum assured is `u × UF`, of which `UF` is funded by cancelling units. The insurer's
+cost per death is
+
+```
+DS(t) = (u − 1)·UF(t+1) + max(0, G(t) − u·UF(t+1))·1{gmdb}
+```
+
+— a tenth of a percent of the end-of-month fund on the composite, plus any in-the-money
+guarantee. In the anchor cell's twelfth month (`t = 11`) the death benefit per death is
+£97,876.92 and the strain is **£97.78**.
+
+**The uplift is a parameter and never a literal.** 100.1% against 101% is a *tenfold*
+difference in death strain, which the notes list as a pitfall; model point 5 is the
+anchor cell at 101% and its strain is exactly ten times point 1's.
+
+### 3. Two of the four amounts leaving the fund are not income
+
+| Amount | Insurer income? | Why |
+|---|---|---|
+| AMC | **yes** | the charge for managing the contract |
+| GMDB rider charge | **yes** | the price of the guarantee |
+| Further costs | no | fund-borne expenses, paid on to the fund |
+| Tax provision | no | collected in-price, paid on as corporation tax |
+| Adviser charges | no | post-RDR pass-throughs facilitated by cancelling units |
+
+Booking the pass-throughs as margin would overstate the year-one non-unit result **by
+more than the AMC itself**: on the anchor cell the tax provision is £967.89 against an
+AMC of £993.10 (about 97%) and the further costs another £99.31 (about 10%).
+`further_costs` and `tax_provisions` are published as their own `result_cf()` columns
+precisely so their *exclusion* from `net_cf` is visible rather than merely asserted.
+
+## The charge ordering, and why all three points are exposed
+
+Per policy, within month `t` (from time `t` to time `t + 1`):
+
+```
+UF_g(t) = UF(t) × (1 + g_m(1 − t_pf))          growth, net of the tax provision
+UF'(t)  = UF_g(t) × (1 − c_m − f_m)            AMC and further costs
+UF(t+1) = UF'(t) − W(t) − AC(t) − GC(t)        unit cancellations at end of month
+```
+
+**The order matters and is a listed pitfall.** The AMC accrues daily through the unit
+price, so it is levied on the **post-growth, pre-cancellation** fund. Charging it on
+`UF(t)` instead, or after the withdrawal, moves the margin by about half a month's
+growth or withdrawal — small in one month and systematic over decades.
+
+`av_pp_at(t, timing)` exposes all three points — `"BEF_GROWTH"`, `"AFT_GROWTH"`,
+`"AFT_CHARGE"`, `"AFT_WD"` — so the ordering is inspectable rather than buried in one
+expression, and `check_av_roll_fwd()` asserts the identity every month.
+
+## The fund runs out, and the projection ends there
+
+A 5% withdrawal against a 5% gross return is **not sustainable** once the 20% tax
+provision and the 1.1% of charges are taken. The anchor cell's fund drifts down from
+£100,000 and is drawn to nothing at the end of month **`t = 352`** — its 353rd month,
+in policy year 30, when the policyholder is 94. `fund_exhaust_mth()` is the time point at
+which `av_pp` reaches zero, 353, and it is a time, not a row: the last projected month is
+`t = 352`, whose closing fund is exactly zero. `wd_pp()` caps the withdrawal at what the
+fund can pay, so the fund is drawn to nothing rather than through it, and `proj_len()`
+ends the projection there — 353 months, `t = 0 … 352`: a bond with no units has no
+liability, no margin and nothing left to project.
+
+That is a product fact worth seeing rather than an artefact to hide. Every margin the
+insurer was counting on stops there, after 353 months, and the accumulation cell (model
+point 2, no withdrawals) runs the full 660 months (`t = 0 … 659`) to the limiting age
+instead.
+
+## The 5% allowance is policyholder tax machinery, not a product feature
+
+`allowance_cum_pp()` and `excess_gain_pp()` track the cumulative 5% tax-deferred
+allowance and the excess-event gain it produces when exceeded [R1] [R2]. **Neither
+generates an insurer cash flow.** Two things follow, and both are listed pitfalls:
+
+- the allowance never caps what can be withdrawn — the **product** cap is the rolling
+  7.5% of `wd_cap_pp()` [S2 §7.1], which is a different and larger number; and
+- adviser charges consume the same allowance [S2 §12.1.1], which is why `wd_cum_pp()`
+  adds them in.
+
+It is carried because it drives *behaviour*: `allow_factor()` steps surrender up by half
+from policy year 21, once twenty years of allowance have been drawn and further
+withdrawals generate immediate excess gains.
+
+## Behaviour is the whole valuation
+
+Every margin line is proportional to the unit fund **and** to persistency, and a
+surrender costs nothing at the point of exit — the surrender value is the bid value of
+units, cancelled, with no penalty — while truncating the entire future AMC stream. Two
+dynamic overlays sit on the base table, both **[std]** and both inert in the base run:
+
+| Overlay | Formula | Off value |
+|---|---|---|
+| Performance | `M_perf = min(2, 1 + 2·max(0, g_ref − R_12m))` | `return_shock = 0`, so `R_12m = g_ref` and the multiplier is 1 |
+| Allowance exhaustion | `M_allow = 1.5` from policy year 21 | not a switch — it fires on schedule |
+
+`return_shock` is kept separate from `fund_return` deliberately: it moves the
+*behavioural* driver without disturbing the fund path, which is what makes the
+multiplier testable in isolation. There is no interest-sensitive dynamic lapse and no
+paid-up state — the product is single premium, so there is no premium obligation to
+stop.
+
+## Inputs are external files
+
+The three input CSVs live **in this directory**, beside `run.py` — not inside the model
+folder. `ULB_UK_S/` holds nothing but formulas:
+
+```
+products/unit_linked_bond/
+  model_point_table.csv        <- inputs live here
+  mort_table.csv
+  surr_table.csv
+  run.py
+  model.md
+  product-spec.md              <- the documents this model implements
+  technical-notes.md
+  sources.md
+  ULB_UK_S/                   <- formulas only
+    __init__.py                   (model docstring)
+    _system.json
+    Data/__init__.py              (reads the CSVs, once per model)
+    Projection/__init__.py        (the by-policy projection)
+```
+
+This follows lifelib's `annuallife/TradLife_A`. `Projection` is parameterized by
+`point_id`, so the CSV readers live in an unparameterized **`Data`** Space and each file
+is read once per model rather than once per model point; a test counts the reads.
+
+| Reference | Cells | File |
+|---|---|---|
+| `model_point_file` | `model_point_table()` | `model_point_table.csv` |
+| `mort_table_file` | `mort_table()` | `mort_table.csv` |
+| `surr_table_file` | `surr_table()` | `surr_table.csv` |
+
+Note what is **not** an input file. The charge rates — AMC, further costs, tax provision,
+death uplift — are **model point columns** rather than a rate table, because they are
+per-policy contractual and discretionary parameters rather than experience assumptions,
+and because per-fund rate cards are not published anyway. The fund return is a single
+Reference, because the base run is deterministic.
+
+| File | Contents | Provenance |
+|---|---|---|
+| `model_point_table.csv` | Six model points. **Point 1 is the worked-example anchor cell** (M65, £100,000, 100 segments, AMC 1%, further costs 0.10%, tax 20%, uplift 1.001, 5% withdrawals); point 2 drops the withdrawals; point 3 adds a 0.5% ongoing adviser charge; point 4 elects the GMDB rider; point 5 is the anchor at a 101% uplift; point 6 is a younger female on a larger premium and a 3% custom withdrawal | anchor cell **[std]**, technical notes' worked example |
+| `mort_table.csv` | Base annual mortality by sex and age 18–120, capped at 1 | **[std]** proxy shaped like the ONS national life tables, anchored so that the 80% best-estimate factor gives the notes' `q(65) = 1.0%` placeholder exactly — *not* an assured-lives table |
+| `surr_table.csv` | Annual full-surrender rates by policy year, 2 / 3 / 5 / 8 / 10 % | **[std]**; low early, rising as the advised holding period completes. No public UK bond persistency study was fetched |
+
+None of the three files carries the model's time index `t`, so the 0-based frame changed
+no CSV. The decisions, column by column: `surr_table.csv` is keyed by `policy_year`, a
+contractual 1-based label (1, 2, …, 11+), left as it is — `surr_rate_base(t)` reaches it
+through `policy_year(t) = t // 12 + 1`, clamped to the last row; `mort_table.csv` is keyed
+by `(sex, age)`, not time, and is reached through `age(t) = age_at_entry + t // 12`;
+`model_point_table.csv` has no time-axis column — `uf_init` and `pols_if_init` are the
+opening state at `t = 0`, and nothing in it is a month number or an elapsed count.
+
+## The GMDB rider, and why it never bites in the base run
+
+The return-of-premium rider guarantees `G(t) = premium − withdrawals − adviser charges`,
+so the guarantee **erodes as the policyholder draws the fund down**. On the anchor
+withdrawal pattern it reaches zero at `t = 240`, once twenty years of withdrawals
+(`t = 0 … 239`) have been drawn, well before the fund does — so on the
+base assumptions the guarantee never bites and model point 4's cash flows differ from
+point 1's only by the (zero) rider charge.
+
+That is the honest outcome of the base assumptions rather than a defect, and the tests
+demonstrate the machinery by driving `fund_return` negative, where the guarantee moves
+firmly into the money and the death strain becomes market-contingent. The rider's real
+charge scale is unpublished [S2 §5.2], so the cost-of-insurance form used here has the
+right shape and no authority — enable it only with its own sensitivity set.
+
+One implementation note. `gmdb_guarantee_pp(t)` is measured **before** the current
+month's cancellations, at `wd_cum_pp(t − 1)` — nothing drawn yet when `t = 0`. That is
+the only reading that resolves: the
+rider charge is itself a cancellation alongside the withdrawal, so a guarantee net of the
+same month's withdrawal would make the charge depend on a withdrawal that depends on the
+charge.
+
+## Naming
+
+Cells follow lifelib's `savings/CashValue_SE` and the account-value vocabulary the U.S.
+models settled on. The full symbol mapping lives in the `Projection` Space docstring.
+Four cases needed care:
+
+| Notes | Cells | Why |
+|---|---|---|
+| `UF` | `av_pp` / `av_pp_at` | The library calls a policyholder-owned fund `av_pp_at`, and one concept must not carry two names across the library. The docstrings and `result_uf()` keep the unit vocabulary the product is discussed in |
+| `G$(t)` vs `G(t)` | `fund_growth_pp` / `gmdb_guarantee_pp` | The notes use `G` for both the gross fund return and the GMDB guaranteed amount |
+| `NUCF(t)` | `net_cf` | Not a gross liability total — see the decomposition above. Still income-positive, as everywhere in the library |
+| *(no analogue)* | `pols_maturity` | Borrowed from the term models; a bond has no maturity, so this is the population left when the projection ends, and it pays nothing |
+
+## Standardizations used
+
+Everything in this list is **[std]**: the AMC of 1.00%, further costs of 0.10% and the
+20% tax provision; the 1/12 monthly accrual convention for both charge rates; the whole
+mortality basis and the 80% best-estimate factor; the surrender table; the 5% withdrawal
+pattern; the performance multiplier and its cap, and the allowance-exhaustion step; the
+GMDB charge form; acquisition expense £300 and maintenance £60 a year inflating at 2.5%;
+the deterministic 5% gross fund return; death-before-surrender as the processing order;
+and the treatment of the tax provision as exactly offsetting tax payable, which ignores
+the I-E timing and base differences that create real insurer-side tax strain or float.
+
+Deliberately excluded, per the notes: top-ups (a top-up is a new model point with its own
+premium and allowance clock), joint last-death bonds, segment-level granularity (bond
+level is exact only while all 100 segments stay identical), settlement frictions, and
+smoothed and with-profits funds — PruFund's EGR and smoothing limits and MVR-bearing
+funds change the unit-price dynamics and add guarantee costs, and belong to
+[`products/with_profits`](../with_profits/model.md), not to this recursion.
+
+## Tests
+
+`tests/test_unit_linked_bond_uk.py` asserts the notes' worked example to the penny — the
+month-by-month unit fund recursion, the year-one totals and the reconciliation that
+closes them — plus the per-policy insurer-side extraction beside it, the charge ordering,
+that the pass-throughs stay out of `net_cf`, the death-strain arithmetic and the tenfold
+uplift sensitivity, the withdrawal caps, the fund exhausting the projection, the
+allowance tracker generating no cash flow, both behavioural overlays, and the GMDB rider
+under a falling fund. The goldens are keyed by the 0-based month — the notes' row
+`t = 0` is `av_pp(0)`, `t = 11` is the twelfth month — and the frame is pinned as
+`range(353)` on the anchor cell, `t = 0 … proj_len() − 1`.
+
+```bash
+python -m pytest tests -q
+```
+
+<!-- BEGIN generated citation links -- regenerate with tools/gen_citation_links.py -->
+[R1]: #uklib-unit_linked_bond-r1
+[R2]: #uklib-unit_linked_bond-r2
+[R8]: #uklib-unit_linked_bond-r8
+[REG-R30]: #uklib-reg-r30
+[std]: #uklib-std
+<!-- END generated citation links -->
+
+
+--- product docs technical-notes.md ---
+# Technical Notes
+
+**Status:** Draft, 2026-08-03 (all cited sources accessed 2026-08-03; see `sources.md`).
+
+**Scope note.** These notes specify a reference liability cash-flow projection model for
+the standardized composite product defined in `product-spec.md` (same directory). This is
+not any single insurer's product. [S#]/[R#] tags refer to the source list in
+`_research/unit-linked-bond.md` (carried into `sources.md` here); [REG-R#] tags refer
+to the cross-product reference library
+`references/regulatory-and-actuarial-references.md` (its own R-numbering; research
+provenance in `_research/regulatory-actuarial.md`). **[std]** marks standardizations
+introduced for the reference implementation; [unverified] marks claims not confirmed
+against a retrieved document. Parameter values are identical to those in
+`product-spec.md`; the implementation anchor for mechanics is a single carrier's
+KFD + Policy Provisions pair [S1] [S2].
+
+---
+
+## Model scope and conventions
+
+- **Purpose.** Project gross liability cash flows for a single-policy model point of a
+  clean-charge onshore unit-linked bond, decomposed in the classic UK way into the
+  **unit fund** (the bid value of units, matched by the linked assets) and the
+  **non-unit ("sterling") cash flows** accruing to the insurer: charges collected and
+  fund-based margins, less expenses and death strain. This decomposition is standard
+  UK actuarial practice but is tagged [unverified] as terminology — the IFoA archive
+  papers evidencing the "sterling reserve" usage could not be text-extracted [R9];
+  the rule-level anchor is the Solvency UK requirement that the best estimate reflect
+  *all* cash in- and out-flows [R5 TP 3.2](#uklib-unit_linked_bond-r5) applied to the product cash flows in
+  [S1]–[S5]. Reserves are not computed (see Valuation and reserve pointers).
+- **Projection frequency.** Monthly **[std]**. The contract accrues the AMC daily
+  through the unit price [S2 §5.1.1] and prices funds daily/at least monthly
+  [S2 §3.2] [S3 Part E]; the model discretizes to monthly steps with all
+  intra-month flows at the conventions below.
+- **Time index [std].** `t` counts policy months from issue and is **0-based**: the
+  first month is `t = 0`, month `t` runs from time `t` to time `t + 1`, and the frame
+  is `t = 0, 1, …, proj_len − 1`, where `proj_len` is the number of projected months.
+  The policy year is the derived 1-based label `y = ⌊t/12⌋ + 1` (policy year 1 is
+  `t = 0 … 11`). The state variables `UF(t)` and `l(t)` are values **at time `t`**,
+  the start of month `t`, with `UF(0) = P` and `l(0) = 1`; the flows of month `t`
+  carry them to `UF(t+1)` and `l(t+1)`.
+- **Timing conventions [std].** Fund growth, tax provision and fund-based charges
+  accrue over the month; withdrawals, adviser charges and rider charges are unit
+  cancellations at end of month (EOM); decrements (death, surrender) are EOM events
+  after cancellations. Settlement frictions (12:00 cut-offs, 2-working-day large
+  deals, 28-day PruFund waits, deferral powers [S2 §4, §8] [S5 Q9]) are ignored.
+- **Age basis.** Age last birthday (ALB) **[std]**, chosen to index directly into
+  single-year-of-age qx vectors of the ONS national life tables used as the [std]
+  mortality proxy [REG-R32]. (Contractual age limits are quoted "next birthday" in
+  the anchor documents [S1]; the difference is immaterial to a product with a 0.1%
+  death strain.)
+- **Currency.** GBP. Intermediate values carried at full precision; cash flows
+  reported to pence **[std]**.
+- **Model points.** Single-policy model points projected on an expected
+  (probability-weighted) basis: survivorship factors multiply per-policy cash flows.
+  A "policy" here is the whole bond of 100 identical segments **[std]** (spec
+  footnote 3); per-segment values are the bond values ÷ 100 [S1] [S2 §2.4]. No
+  aggregation logic is specified.
+- **Top-ups.** Excluded from the base projection; a top-up is a new model point with
+  its own premium, allowance clock and segments **[std]** (spec footnote 4)
+  [R2 per-premium allowance arithmetic](#uklib-unit_linked_bond-r2).
+
+---
+
+## Model point attributes
+
+| Attribute | Type | Example (anchor cell) |
+|---|---|---|
+| `issue_age` | int (ALB) | 65 **[std]** |
+| `sex` | enum {M, F} | M **[std]** |
+| `lives` | enum {single} (joint last-death out of scope, spec footnote 1) | single |
+| `premium` | currency (single premium, net of set-up adviser charge [S2 §1, §12.2]) | 100,000 **[std]** |
+| `n_segments` | int | 100 **[std]** |
+| `db_uplift` | factor `u` | 1.001 [S1] [S2]; choice **[std]** |
+| `amc_rate` | annual rate `c` | 0.0100 **[std]** |
+| `further_costs_rate` | annual rate `f` | 0.0010 **[std]** |
+| `tax_provision_rate` | rate `t_pf` | 0.20 **[std]** proxy [R6] |
+| `wd_pattern` | enum {none, allowance_5pct, custom} | allowance_5pct **[std]** |
+| `oac_rate` | annual rate on unit value (ongoing adviser charge) | 0 (module value 0.005 [S1] [S2 §7.1 example]) |
+| `gmdb_flag` | bool (return-of-premium rider [S1] [S2 §5.2, §10] [S5]) | false **[std]** |
+| `uf_initial` | currency (premium at issue; >0 for in-force cells) | 100,000 |
+| `issue_date` / `policy_month_offset` | date / int | 0 (new business: the frame opens at issue, `t = 0`) |
+
+---
+
+## State variables
+
+| Variable | Description | Updated |
+|---|---|---|
+| `UF(t)` | Unit fund = bid value of units at time t, the start of month t; UF(0) = P | monthly recursion, to UF(t+1) |
+| `l(t)` | In-force probability at time t, the start of month t; l(0) = 1 | monthly decrements, to l(t+1) |
+| `y` | Policy year = ⌊t/12⌋ + 1; insurance year for allowance tracking [R2] | monthly |
+| `CumWD(n)` | Cumulative withdrawals + ongoing/ad hoc adviser charges to end of insurance year n (allowance-relevant [S2 §12.1.1] [S4] [S5 Q15]) | on withdrawal/charge |
+| `CumAllow(n)` | Cumulative allowable element = premium × min(n, 20) × 5% [R2] | yearly |
+| `ExcessGain(n)` | Excess-event gain at insurance-year end (policyholder-side flag, no insurer cash flow) [R1 s498/s507](#uklib-unit_linked_bond-r1) [R2] | yearly |
+| `G(t)` | GMDB guaranteed amount = premium − withdrawals − ongoing/ad hoc adviser charges (if `gmdb_flag`) [S2 §10] | on events |
+| `E(t)` | Maintenance expense in month t | monthly |
+
+---
+
+## Assumption inputs
+
+Three classes are distinguished explicitly.
+
+### (a) Contractual / guaranteed elements (cited)
+
+In a clean-charge unit-linked bond the guaranteed layer is thin — that is the point
+of the design:
+
+| Input | Value | Basis |
+|---|---|---|
+| Death benefit | `u × UF`, u = 1.001 (sum assured = 100.1% of bid value of units) | [S1] [S2]; u choice **[std]** (spec footnote 6) |
+| Surrender value | `UF` (bid value of units; no penalty) | [S4]; composite scope **[std]** (spec footnote 13) |
+| Withdrawal machinery | Regular/partial/segment surrender; 12-month regular cap = max(7.5% of plan value, 7.5% of total paid in) incl. ongoing adviser charges | [S1] [S2 §7.1, §7] |
+| Charge basis | AMC accrues daily through the unit price; adviser/rider charges by unit cancellation | [S2 §5.1.1, §12] |
+| Segmentation | 100 identical policies; premium and units divided equally | count **[std]**; mechanics [S1] [S2 §2.4] |
+| Liability cap | Benefits derived from fund assets only; no make-whole on external default | [S2 §3.1.9] [S4] |
+
+### (b) Insurer-discretionary current elements (snapshot)
+
+All revisable by the insurer (AMC increase provisions are documented on the legacy
+booklet [S3 Part D]); the model holds the snapshot level:
+
+| Input | Snapshot value | Basis |
+|---|---|---|
+| AMC `c` | 1.00% p.a. | **[std]** — per-fund AMC rate cards not fetched (research gap 5); only the discount tier table is public [S1] |
+| Further costs `f` | 0.10% p.a. (fund-borne, not insurer income) | existence [S1] [S2 §3.1.7]; level **[std]** |
+| Fund-size discount | Off (level net AMC assumed) | tiers [S1] [S2 §5.1.4]; scope **[std]** |
+| Life-fund tax pass-through `t_pf` | 20% of gross fund return, in-price, neutral to insurer | mechanism [S2 §3.2.1] [S4] [S5 Q15]; rate proxy **[std]** of the policyholder rate [R6] |
+| GMDB mortality-factor scale | = monthly mortality rate from the class-(c) basis at attained age (cost-of-insurance style), applied to max(0, G − u×UF) | design [S2 §5.2, §10]; scale **[std]** — factors not published |
+| MVR / bonus rates | Not applicable — with-profits and PruFund funds out of scope; see `products/with_profits/` | [S2 §3.3] [S3] |
+
+The `t_pf` proxy deliberately ignores I-E timing detail: actual pass-through
+distinguishes income (as received), realised gains (next charge date), an annual
+deemed-disposal charge, and full-surrender settlement [S5 Q15] [S4], and the company's
+I-E position includes an expense offset and minimum profits test [R6]. The base model
+treats collected tax as exactly offsetting tax payable (zero insurer margin impact)
+**[std]**.
+
+### (c) Behavioral / experience assumptions (modeler's view)
+
+| Input | Recommended public basis | Basis tags |
+|---|---|---|
+| Best-estimate mortality | 80% × ONS national life tables qx (single year of age, sex-distinct) **[std]** proxy | [REG-R32]; factor **[std]** |
+| Mortality improvement | None in base **[std]**; production overlay "CMI_20xx with long-term rate p% **[std]**" | [REG-R30] |
+| Base surrender (full) | [std] table below | **[std]**; design holding period [S1] [S4] [S5] |
+| Withdrawal take-up | anchor cell: 5% of premium p.a., monthly | **[std]** (spec footnote 14) [R2] [S1] [S4] [S5] |
+| Acquisition expense | £300 per policy at issue | **[std]** |
+| Maintenance expense | £60 per policy p.a., inflating 2.5% p.a. | **[std]** |
+| Gross fund return scenario `g` | 5.0% p.a. (deterministic base) | **[std]** |
+
+**Honesty note on the mortality basis.** The CMI's current assured-lives tables and
+Projections Model are restricted to Authorised Users (subscribers); older
+publications are free but current qx cannot be redistributed [R8] [REG-R30]. The
+canonical teaching tables (AM92/AF92) show the *shape* an assured-lives basis takes
+[REG-R24], and the ONS national life tables are the only fully redistributable UK
+mortality source (Open Government Licence; qx by single year of age) [REG-R32] —
+hence the [std] proxy above, with the caveat that population mortality is heavier
+than insured-lives experience [REG-R32] (the 80% factor is a crude allowance,
+**[std]**). Specific CMI assured-lives table names for this product could not be
+confirmed from the fetched CMI page and remain [unverified] (research gap 8) [R8].
+Mortality is nearly irrelevant to this product — the net amount at risk is 0.1% of
+the unit fund in the composite (0.1%–1% across insurers [S1] [S2] [S3] [S4] [S5]) —
+unless the GMDB rider is enabled.
+
+Reference base surrender table **[std]** (annual rates; to be replaced by portfolio
+experience; shape rationale: the product is designed to be held 5–10 years or more
+[S1] [S4] [S5], so surrenders are low early, rise as the advised holding period
+completes, and settle at a high ultimate level):
+
+| Policy year | 1 | 2 | 3–5 | 6–10 | 11+ |
+|---|---|---|---|---|---|
+| Annual full-surrender rate `w_base` | 2% | 3% | 5% | 8% | 10% |
+
+---
+
+## Cash flow components and recursions
+
+### Notation (defined once, used throughout)
+
+| Symbol | Meaning |
+|---|---|
+| t | policy month, 0-based: t = 0, 1, …, proj_len − 1, month t running from time t to t + 1; y = ⌊t/12⌋ + 1 (policy year); a = attained age (ALB) = issue_age + ⌊t/12⌋ = issue_age + y − 1 |
+| `P` | single premium (100,000) |
+| `UF(t)` | unit fund at time t, the start of month t; UF(0) = P; UF(t+1) is the fund after month t's cancellations |
+| `g` | annual gross fund return (0.05); `g_m` = (1+g)^(1/12) − 1 = 0.0040741 (derived) |
+| `t_pf` | tax-provision rate (0.20) **[std]** |
+| `c`, `f` | AMC (0.0100) and further costs (0.0010), annual; `c_m` = c/12 = 0.0008333, `f_m` = f/12 = 0.0000833 **[std 1/12 accrual convention]** |
+| `u` | death-benefit uplift factor (1.001) |
+| `W(t)` | regular + one-off withdrawals cancelled at EOM of month t (anchor: 5%×P/12 = 416.67) |
+| `AC(t)` | ongoing/ad hoc adviser charges cancelled at EOM (0 in anchor cell) |
+| `GC(t)` | GMDB rider charge (0 unless `gmdb_flag`) |
+| `TX(t)` | tax provision deducted in month t; `AMC$(t)`, `FC$(t)` monetary AMC/further costs |
+| `DS(t)` | death strain per death in month t |
+| `q_m(t)` | monthly mortality rate = 1 − (1 − q_a)^(1/12) from the class-(c) basis; `w_m(t)` monthly surrender rate = 1 − (1 − w_ann)^(1/12) |
+| `l(t)` | in-force probability at time t, the start of month t; l(0) = 1 |
+| `E(t)` | maintenance expense = 60/12 × 1.025^(y−1) **[std]** |
+
+Dimension check: `g_m`, `c_m`, `f_m`, `t_pf` are dimensionless per-month rates or
+fractions; every product with `UF` is in GBP; `q_m × DS` is GBP per policy-month.
+`W`, `AC`, `GC`, `TX`, `AMC$`, `FC$`, `E` are GBP per month.
+
+### Monthly processing order **[std]**
+
+For month t (from time t to time t + 1), per policy in force at time t:
+
+1. Update y, a, E(t).
+2. **Fund growth and tax provision** (within unit price [S2 §3.2.1] [S4] [S5 Q15]):
+   `G$(t) = g_m × UF(t)`;  `TX(t) = t_pf × G$(t)`;
+   `UF_g(t) = UF(t) + G$(t) − TX(t) = UF(t) × (1 + g_m(1 − t_pf))`.
+3. **Fund-based charges** (AMC accrues via price [S2 §5.1.1]; further costs
+   fund-borne [S2 §3.1.7]):
+   `AMC$(t) = c_m × UF_g(t)`;  `FC$(t) = f_m × UF_g(t)`;
+   `UF'(t) = UF_g(t) × (1 − c_m − f_m)`.
+4. **Unit cancellations (EOM):** withdrawals, adviser charges, rider charge:
+   `GC(t) = q_m(t) × max(0, G(t) − u × UF'(t))` if `gmdb_flag` else 0
+   (design [S2 §5.2, §10]; scale **[std]**);
+   `UF(t+1) = UF'(t) − W(t) − AC(t) − GC(t)`.
+   Enforce the product cap: rolling-12-month W + AC ≤ max(0.075 × UF, 0.075 × P)
+   [S1] [S2 §7.1].
+5. **Death strain per death** (on the end-of-month fund, after the cancellations):
+   `DS(t) = (u − 1) × UF(t+1) + max(0, G(t) − u × UF(t+1)) × 1{gmdb_flag}`
+   — the sum assured is u × UF funded by cancelling the whole unit fund, so the
+   non-unit cost is the 0.1% uplift [S1] [S2] plus any GMDB in-the-money amount
+   [S2 §10] [S5].
+6. **Decrements (EOM), deaths before surrenders [std]:**
+   `l(t+1) = l(t) × (1 − q_m(t)) × (1 − w_m(t))`.
+   Surrender pays `UF(t+1)` by cancelling all units — no non-unit cash flow (clean
+   design [S4]; spec footnote 13) — but extinguishes all future margins.
+7. **Allowance tracker (insurance-year end, policyholder side only):**
+   `CumAllow(n) = P × min(n, 20) × 0.05` [R2];
+   `ExcessGain(n) = max(0, CumWD(n) − CumAllow(n) − Σ prior excess gains)`
+   [R1 s498/s507](#uklib-unit_linked_bond-r1) [R2]. Generates **no insurer cash flow**; feeds behavior only.
+   Chargeable events on death/full surrender follow s484/s491 [R1] and are likewise
+   policyholder-side (the insurer issues certificates [S5 Q15]).
+
+The core unit-fund recursion (anchor cell: AC = GC = 0), from UF(0) = P:
+
+    UF(t+1) = UF(t) × (1 + g_m(1 − t_pf)) × (1 − c_m − f_m) − W(t)
+
+### Non-unit (insurer) cash flow extraction
+
+Per policy in force at time t (the start of month t), before survivorship weighting:
+
+| Cash flow | Formula | Sign |
+|---|---|---|
+| AMC margin | AMC$(t) = c_m × UF_g(t) | + |
+| GMDB rider charge | GC(t) (0 in base) | + |
+| Set-up adviser charge / commission | 0 — post-RDR adviser charges are pass-throughs facilitated by unit cancellation [S1] [S2 §12] [S4] | 0 |
+| Maintenance expense | E(t) | − |
+| Acquisition expense (at issue, in the first month t = 0) | 300 **[std]** | − |
+| Death strain (per death) | DS(t) | − |
+| Further costs FC$(t) | pass-through to fund costs — excluded from insurer margin **[std]** | 0 |
+| Tax provision TX(t) | pass-through to corporation tax — neutral **[std]** (class (b) note) [R6] | 0 |
+| Surrender / withdrawal payments | funded by unit cancellation — no non-unit flow (clean design) [S4] | 0 |
+
+Aggregate expected cash flows multiply each row by the in-force factor: AMC, GC and
+expenses by l(t); death strain by l(t) × q_m(t); nothing by surrenders (their
+non-unit flow is zero) **[std timing]**. The expected net non-unit cash flow:
+
+    NUCF(t) = l(t) × [ AMC$(t) + GC(t) − E(t) − q_m(t) × DS(t) ]  −  300 × l(t) × 1{t=0}
+
+Because AMC$(t) ≈ c_m × UF and DS(t) ≈ 0.001 × UF, the insurer's result is a
+fund-based margin stream: proportional to the unit fund and to persistency, with
+mortality contributing only ~0.001 × q of the fund per year. Lapse/withdrawal
+behavior, not mortality, dominates value. Future margins typically exceed future
+costs, so the non-unit best estimate is commonly negative (an asset-like offset to
+the unit reserve) [unverified as standard-practice terminology — see scope note; the
+rule anchor is R5 TP 3.2].
+
+---
+
+## Policyholder behavior modeling
+
+All dynamic formulas are **[std]** reference constructions; no public UK bond
+persistency study was fetched (calibration is portfolio-specific).
+
+- **Withdrawal take-up [std].** `wd_pattern = allowance_5pct`: W(t) = 0.05 × P / 12
+  every month. Rationale: the 5%/20-year tax-deferred allowance [R2] is the pattern
+  every fetched KFD leads with [S1] [S4] [S5], it sits inside the 7.5% product cap
+  [S2 §7.1], and adviser charges consume the same allowance [S2 §12.1.1] [S5 Q15] —
+  so rational take-up gravitates to 5% inclusive of charges. Sensitivity: `none`
+  (accumulation cell) and `custom`.
+- **Base surrender [std].** `w_base(y)` per the class-(c) table, converted monthly.
+- **Dynamic surrender multiplier — market performance [std].**
+  `M_perf(t) = min(2.0, 1 + 2.0 × max(0, g_ref − R_12m(t)))`,
+  where `R_12m` is the trailing 12-month gross fund return and `g_ref` = g (5%).
+  Poor recent performance raises surrender; base deterministic run has
+  R_12m = g_ref so M_perf = 1.
+- **Allowance-exhaustion step [std].**
+  `M_allow(y) = 1.5 for y ≥ 21, else 1.0`. After 20 insurance years the cumulative
+  allowance is fully drawn under the anchor withdrawal pattern [R2]; continued
+  withdrawals then generate immediate excess-event gains [R1 s507](#uklib-unit_linked_bond-r1), pushing
+  policyholders toward full surrender (or advice-driven restructuring).
+- **Total surrender.** `w_ann(y,t) = min(0.35, w_base(y) × M_perf(t) × M_allow(y))`
+  **[std cap]**.
+- **Segment vs part-surrender election.** Whether a policyholder cashes whole
+  segments or part-surrenders across all segments changes their tax [S1] [S4]
+  [S5 Q12] [R1 s484/s498](#uklib-unit_linked_bond-r1), not the insurer's cash flow (both cancel the same unit
+  value) — carried as a model note only **[std]**.
+- **No paid-up state.** Single-premium product; no premium obligation exists
+  [unverified as an explicit statement; consistent with S1–S5].
+
+---
+
+## Worked example
+
+Anchor cell: male 65, P = £100,000, 100 segments (£1,000 each), u = 1.001,
+c = 1.00%, f = 0.10%, t_pf = 20%, g = 5.0% p.a., W = £416.67/month (5% of premium
+p.a. [R2 allowance](#uklib-unit_linked_bond-r2)), AC = GC = 0; all parameters **[std]** per the tables above.
+Derived monthly rates: g_m = 0.0040741; g_m(1−t_pf) = 0.0032593; c_m = 0.0008333;
+f_m = 0.0000833. Placeholder mortality for the year: q_a = 1.0% **[std order-of-
+magnitude placeholder consistent with the class-(c) proxy]**, q_m = 0.000837.
+Figures in GBP, displayed to pence, full precision carried. Rows are policy months
+`t = 0, 1, 2, …` (policy year 1 is `t = 0 … 11`); `UF(t)` is the fund at the start of
+the month and `UF(t+1)` the fund after the month's cancellations.
+
+| t | UF(t) | Gross return G$ | Tax TX | AMC$ | FC$ | W | UF(t+1) |
+|---|---|---|---|---|---|---|---|
+| 0 | 100,000.00 | 407.41 | 81.48 | 83.60 | 8.36 | 416.67 | 99,817.30 |
+| 1 | 99,817.30 | 406.67 | 81.33 | 83.45 | 8.35 | 416.67 | 99,634.17 |
+| 2 | 99,634.17 | 405.92 | 81.18 | 83.30 | 8.33 | 416.67 | 99,450.61 |
+| … | … | … | … | … | … | … | … |
+| 11 | 97,966.60 | 399.13 | 79.83 | 81.90 | 8.19 | 416.67 | 97,779.14 |
+| **Yr 1** (t = 0–11) | — | **4,839.44** | **967.89** | **993.10** | **99.31** | **5,000.00** | **97,779.14** |
+
+Trace, the first month t = 0: G$ = 0.0040741 × 100,000 = 407.41; TX = 0.20 × 407.41
+= 81.48; UF_g = 100,325.93; AMC$ = 0.0008333 × 100,325.93 = 83.60; FC$ = 8.36;
+UF' = 100,233.96; UF(1) = 100,233.96 − 416.67 = 99,817.30.
+Reconciliation, year 1: 100,000 + 4,839.44 − 967.89 − 993.10 − 99.31 − 5,000.00
+= 97,779.14 = UF(12). ✓ Per segment: 977.79.
+
+Insurer-side extraction, year 1 (per policy, survivorship factors ≈ 1 at this q/w):
+
+- AMC margin collected: **+993.10**
+- Maintenance expense (£60, year 1): **−60.00**
+- Expected death strain: Σ_{t=0..11} q_m × 0.001 × UF(t+1) = **−0.99**
+  (per actual death in the twelfth month, t = 11, the sum assured would be
+  1.001 × UF(12) = 1.001 × 97,779.14 = 97,876.92, of which 97,779.14 is funded by
+  cancelling units — strain 97.78)
+- Tax provision (967.89) and further costs (99.31): pass-throughs, nil margin **[std]**
+- **Net non-unit cash flow ≈ +932.11** (acquisition expense −300 falls at issue, in
+  the first month t = 0)
+
+Policyholder-side check (no insurer cash flow): year-1 withdrawals 5,000 =
+allowable element 100,000 × 1/20 = 5,000 [R2] — no excess event; unused allowance
+carried forward is nil, and the 7.5% product cap (7,500 on paid-in) is not breached
+[S2 §7.1].
+
+---
+
+## Valuation and reserve pointers
+
+This library projects gross best-estimate liability cash flows; valuation layers
+consume them and are cited, not reproduced:
+
+- **Solvency UK technical provisions.** TP = best estimate + risk margin [R5 TP 2.4](#uklib-unit_linked_bond-r5);
+  BE = probability-weighted average of future cash flows discounted at the risk-free
+  term structure, gross of reinsurance, covering *all* cash in- and out-flows
+  [R5 TP 3.1, 3.2](#uklib-unit_linked_bond-r5). For this product the natural presentation is unit reserve =
+  UF(t) (replicated by the linked assets; cf. the TP 2.5 replication rule [R5]) plus
+  the non-unit BE of the NUCF stream above — commonly negative [unverified as
+  terminology; R9 archive papers not extractable].
+- **Risk margin.** Reformed Solvency UK cost-of-capital formula: CoC = 4%, risk
+  taper λ = 0.9 (floor 0.25) for long-term business, on the notional SCR runoff
+  [R5 TP 1.2, 4A.1](#uklib-unit_linked_bond-r5) [REG-R4]. SCR aggregation is cited-not-specified in this library.
+- **Matching adjustment / TMTP.** Not relevant: unit-linked bond cash flows are
+  neither MA-eligible annuity-style liabilities nor pre-2016 back-book quantities in
+  this composite (new-business model) — no [REG] layer is applied.
+- **IFRS 17.** UK-adopted IFRS 17 (effective 1 January 2023) is the accounting frame
+  [REG-R38]; a unit-linked bond is a candidate for the variable fee approach as
+  direct-participation business [mechanics unverified — general knowledge; flagged
+  as such in the reference library narrative]. The fulfilment-cash-flow engine is
+  the same projection.
+- **Standards for the modeling work.** TAS 100 v2.0 (effective 1 July 2023, all
+  technical actuarial work; Principle 5 covers models) [R7] [REG-R33 same standard](#uklib-reg-r33);
+  TAS 200 v2.0 (insurance work, effective 1 January 2025) [REG-R34].
+
+---
+
+## Key sensitivities and model risks
+
+Dominant assumptions, in order, for a fund-margin product:
+
+1. **Surrender and withdrawal behavior.** Every margin line is proportional to the
+   unit fund *and* persistency; surrender costs nothing at the point of exit (SV =
+   UF) but truncates the entire future AMC stream. The [std] base table, the
+   performance multiplier and the year-21 allowance step are the first assumptions
+   to sensitivity-test — no public UK bond persistency study backs them.
+2. **Fund return level and path.** AMC income scales with UF, so the liability model
+   inherits full market beta on the margin stream; a −20% market move cuts the
+   margin base ~20% and (via M_perf) raises surrenders simultaneously.
+3. **AMC snapshot vs expense inflation.** The 1.00% **[std]** AMC is a snapshot of a
+   discretionary element (per-fund rate cards not public — research gap 5 [S1]);
+   maintenance expenses inflate at 2.5% **[std]** while the margin is
+   proportional-to-fund — small-fund cells go margin-negative late in life.
+4. **Tax pass-through neutrality.** The 20%-of-gross-return in-price proxy **[std]**
+   assumes collected tax exactly equals tax payable; the true I-E position has
+   timing (deemed disposals, realised-gain charge dates [S5 Q15] [S4]) and base
+   differences (expense relief, minimum profits test [R6]) that create insurer-side
+   tax strain or float not captured here.
+5. **Mortality — only if GMDB is enabled.** Base death strain is 0.001 × UF (≈ £1
+   p.a. expected per £100k at q = 1%): negligible. With the return-of-premium rider
+   the strain becomes market-contingent (max(0, G − u×UF)) and the unpublished
+   charge scale [S2 §5.2] is a [std] guess — enable only with its own sensitivity
+   set [S1] [S2 §10] [S5].
+
+Known modeling pitfalls:
+
+- **Charge-base ordering.** AMC accrues on the post-growth, pre-cancellation fund
+  (in-price accrual [S2 §5.1.1]). Charging c_m on the opening fund UF(t) or after
+  withdrawals changes the margin by ~½ month's growth/withdrawal — small monthly,
+  systematic over decades.
+- **Counting pass-throughs as margin.** Further costs [S1] [S2 §3.1.7] and the tax
+  provision [S4] [S5 Q15] reduce the unit fund but are not insurer income; booking
+  them as margin overstates NUCF by ~107% of the AMC in the anchor cell (year-1
+  tax provision 967.89 ≈ 97% and further costs 99.31 ≈ 10% of the 993.10 AMC).
+- **Treating the 5% allowance as a product feature.** It is policyholder tax
+  machinery [R1] [R2]: it never caps what can be withdrawn (the product cap is 7.5%
+  [S2 §7.1]) and generates no insurer cash flow. Model it in behavior only.
+- **Adviser charges are not insurer income.** Post-RDR set-up/ongoing/ad hoc adviser
+  charges are facilitated pass-throughs by unit cancellation [S2 §12] [S4]; they
+  reduce UF and consume allowance but add nothing to NUCF.
+- **Segment-level granularity.** Modeling at bond level is exact only while all 100
+  segments stay identical; segment surrenders break symmetry. The composite keeps
+  bond-level modeling and notes the approximation **[std]**.
+- **Smoothed funds must not be bolted on.** PruFund EGR/smoothing-limit mechanics
+  [S2 §3.3.7–3.3.10] and MVR-bearing with-profits funds [S3] change the unit-price
+  dynamics and add guarantee costs; they belong to the with-profits reference
+  product (`products/with_profits/`), not this recursion.
+- **Uplift factor slip.** 100.1% vs 101% [spec footnote 6] is a ×10 difference in
+  death strain; keep `u` a parameter, never a hard-coded 1.001.
+
+<!-- BEGIN generated citation links -- regenerate with tools/gen_citation_links.py -->
+[R1]: #uklib-unit_linked_bond-r1
+[R2]: #uklib-unit_linked_bond-r2
+[R5]: #uklib-unit_linked_bond-r5
+[R6]: #uklib-unit_linked_bond-r6
+[R7]: #uklib-unit_linked_bond-r7
+[R8]: #uklib-unit_linked_bond-r8
+[R9]: #uklib-unit_linked_bond-r9
+[REG-R24]: #uklib-reg-r24
+[REG-R30]: #uklib-reg-r30
+[REG-R32]: #uklib-reg-r32
+[REG-R34]: #uklib-reg-r34
+[REG-R38]: #uklib-reg-r38
+[REG-R4]: #uklib-reg-r4
+[std]: #uklib-std
+[unverified]: #uklib-unverified
+<!-- END generated citation links -->
+
+
+=== FORMULA CODE ===
+--- code: space Data (with cell docstrings and comments) ---
+# modelx: pseudo-python
+# This file is part of a modelx model.
+# It can be imported as a Python module, but functions defined herein
+# are model formulas and may not be executable as standard Python.
+
+
+from modelx.serialize.jsonvalues import *
+
+_formula = None
+
+_bases = []
+
+_allow_none = None
+
+_spaces = []
+
+# ---------------------------------------------------------------------------
+# Cells
+
+def input_dir():
+    """The directory holding the input CSVs: the model folder's parent.
+
+    Inputs are *external* files, not data stored inside the model, so the model
+    folder is pure formulas.  The path is resolved at run time from where the model
+    was read, following ``annuallife.TradLife_A``.
+    """
+    return _model.path.parent                                        # noqa: F821
+
+
+def model_point_table():
+    """The model point table, read from *model_point_table.csv*."""
+    return pd.read_csv(                                              # noqa: F821
+        input_dir() / model_point_file, index_col="point_id")        # noqa: F821
+
+
+def mort_table():
+    """The base annual mortality rates by sex and age, from *mort_table.csv*.
+
+    A **[std]** proxy shaped like the ONS UK national life tables, the only fully
+    redistributable UK mortality source; the CMI's current assured-lives tables are
+    restricted to Authorised Users.  ``Projection.mort_be_factor`` carries the crude
+    allowance for population mortality being heavier than insured-lives experience.
+
+    Mortality is nearly irrelevant on this product - the net amount at risk is a tenth
+    of a percent of the unit fund - unless the guaranteed minimum death benefit rider is
+    enabled, which is why a proxy of this quality is tolerable here and would not be
+    elsewhere.  Sorted on read, because ``Projection.mort_rate`` indexes into it.
+    """
+    return pd.read_csv(                                              # noqa: F821
+        input_dir() / mort_table_file, index_col=["sex", "age"]).sort_index()
+
+
+def surr_table():
+    """The base annual full-surrender rates by policy year, from *surr_table.csv*.
+
+    Low early, rising as the advised five-to-ten-year holding period completes, then
+    settling at a high ultimate level.  A **[std]** drafting construction: no public UK
+    bond persistency study was fetched.  On a product whose every margin line is
+    proportional to the unit fund *and* to persistency, this is the first assumption to
+    sensitivity-test.
+    """
+    return pd.read_csv(                                              # noqa: F821
+        input_dir() / surr_table_file, index_col="policy_year")      # noqa: F821
+
+
+# ---------------------------------------------------------------------------
+# References
+
+model_point_file = "model_point_table.csv"
+
+mort_table_file = "mort_table.csv"
+
+surr_table_file = "surr_table.csv"
+
+pd = ("Module", "pandas")
+
+--- code: space Projection (with cell docstrings and comments) ---
+# modelx: pseudo-python
+# This file is part of a modelx model.
+# It can be imported as a Python module, but functions defined herein
+# are model formulas and may not be executable as standard Python.
+
+
+from modelx.serialize.jsonvalues import *
+
+_formula = lambda point_id: None
+
+_bases = []
+
+_allow_none = None
+
+_spaces = []
+
+# ---------------------------------------------------------------------------
+# Cells
+
+def model_point():
+    """The selected model point as a Series."""
+    return data.model_point_table().loc[point_id]                    # noqa: F821
+
+
+def age_at_entry():
+    """The issue age of the selected model point, **age last birthday**.
+
+    ALB is chosen to index directly into the single-year-of-age table used as the
+    **[std]** mortality proxy.  The anchor documents quote contractual age limits next
+    birthday; the difference is immaterial to a product whose death strain is a tenth of
+    a percent of the fund.
+    """
+    return int(model_point()["age_at_entry"])
+
+
+def sex():
+    """The sex (M / F) of the selected model point."""
+    return model_point()["sex"]
+
+
+def lives():
+    """``single``.  Joint last-death bonds are out of scope in this composite."""
+    v = model_point()["lives"]
+    if v != "single":
+        raise ValueError("invalid lives")
+    return v
+
+
+def premium():
+    """P: the single premium, net of any set-up adviser charge.
+
+    Top-ups are excluded from the base projection: a top-up is a new model point with
+    its own premium, allowance clock and segments **[std]**.
+    """
+    return float(model_point()["premium"])
+
+
+def n_segments():
+    """The number of identical segments the bond is written in; 100 **[std]**.
+
+    Per-segment values are bond values divided by this.  Modelling at bond level is
+    exact only while all segments stay identical - a segment surrender breaks the
+    symmetry - and the composite keeps bond-level modelling and notes the approximation.
+    """
+    return int(model_point()["n_segments"])
+
+
+def db_uplift():
+    """u: the death benefit as a multiple of the bid value of units; 1.001.
+
+    A **parameter and never a literal**: 100.1% against 101% is a tenfold difference in
+    death strain, which is the whole non-unit cost of mortality on this product.  Model
+    point 5 is the anchor cell at 101% and exists to make that visible.
+    """
+    return float(model_point()["db_uplift"])
+
+
+def amc_rate():
+    """c: the annual management charge, 1.00% **[std]**.
+
+    A snapshot of a discretionary element: per-fund charge rate cards are not published,
+    and the insurer's provisions allow the charge to be increased.  It is the insurer's
+    only material income line, so its level sets the whole result.
+    """
+    return float(model_point()["amc_rate"])
+
+
+def further_costs_rate():
+    """f: the fund-borne further costs, 0.10% **[std]**.
+
+    Reduces the unit fund and is **not** insurer income - it is paid on as a fund
+    expense.  Booking it as margin is a listed pitfall.
+    """
+    return float(model_point()["further_costs_rate"])
+
+
+def tax_provision_rate():
+    """t_pf: the life-fund tax provision taken in-price, 20% of gross return **[std]**.
+
+    Collected through the unit price and paid on as corporation tax, so it is neutral to
+    the insurer's margin in this model.  The real I-E position has timing differences -
+    income as received, realised gains at the next charge date, an annual deemed
+    disposal, settlement on full surrender - and base differences including expense
+    relief and the minimum profits test, all of which create insurer-side tax strain or
+    float that this proxy does not capture.
+    """
+    return float(model_point()["tax_provision_rate"])
+
+
+def wd_pattern():
+    """``none``, ``allowance_5pct`` or ``custom``: the regular withdrawal pattern.
+
+    ``allowance_5pct`` is the anchor: 5% of premium a year, taken monthly.  That is the
+    pattern every fetched key features document leads with, it sits inside the 7.5%
+    product cap, and adviser charges consume the same tax allowance - so rational
+    take-up gravitates to 5% inclusive of charges.
+    """
+    v = model_point()["wd_pattern"]
+    if v not in ("none", "allowance_5pct", "custom"):
+        raise ValueError("invalid wd_pattern")
+    return v
+
+
+def wd_rate():
+    """The annual regular withdrawal as a fraction of the premium.
+
+    Zero on ``none``, 5% on ``allowance_5pct``, and the model point's own rate on
+    ``custom``.
+    """
+    p = wd_pattern()
+    if p == "none":
+        return 0.0
+    if p == "allowance_5pct":
+        return wd_allowance_rate                                     # noqa: F821
+    return float(model_point()["wd_rate_custom"])
+
+
+def oac_rate():
+    """The ongoing adviser charge as an annual rate on the unit value; 0 in the base run.
+
+    Post-RDR adviser charges are **pass-throughs** facilitated by cancelling units: they
+    reduce the fund and consume the policyholder's tax allowance, and they add nothing to
+    the insurer's non-unit cash flow.  Treating them as income is a listed pitfall.
+    """
+    return float(model_point()["oac_rate"])
+
+
+def gmdb_flag():
+    """Whether the return-of-premium death benefit rider is elected; false in the base.
+
+    With it, the death strain stops being negligible and becomes market-contingent, and
+    the rider's charge scale is unpublished - so the **[std]** cost-of-insurance form
+    used here is a guess.  Enable it only with its own sensitivity set.
+    """
+    return bool(model_point()["gmdb_flag"])
+
+
+def av_init_pp():
+    """The unit fund at outset; the premium on a new-business cell."""
+    return float(model_point()["uf_init"])
+
+
+def pols_if_init():
+    """Initial number of policies in force; 1.0 on a single-policy model point."""
+    return float(model_point()["pols_if_init"])
+
+
+def duration(t):
+    """Completed policy years at the start of month t: ``t // 12``; 0 in the first year."""
+    return t // 12
+
+
+def duration_mth(t):
+    """Months elapsed from issue at the start of month t; equal to t.
+
+    ``t`` is 0-based and counts from issue, so the identity is trivial - the cells
+    exists so the monthly models in this library share one vocabulary.
+    """
+    return t
+
+
+def policy_year(t):
+    """y = t // 12 + 1: the 1-based policy year containing month t; 1 for t = 0..11.
+
+    A contractual label derived from the 0-based ``t``, never the index itself.  Also
+    the **insurance year** the tax allowance is tracked against.
+    """
+    return duration(t) + 1
+
+
+def age(t):
+    """a: the attained age (ALB) in the policy year containing month t."""
+    return age_at_entry() + duration(t)
+
+
+def horizon_mths():
+    """The mortality horizon in months: ``12 x (omega_age - age_at_entry)``.
+
+    The number of months from issue to the limiting age, so the last month before it
+    is ``t = horizon_mths() - 1``.
+    """
+    return 12 * (omega_age - age_at_entry())                         # noqa: F821
+
+
+def fund_exhaust_mth():
+    """The time at which the unit fund has been drawn to nothing.
+
+    The first ``t`` with ``av_pp(t) == 0``.  A time point, not a row: the fund is zero at
+    the start of month ``t``, having been
+    cancelled to nothing at the end of month ``t - 1``, so ``t`` is also the number of
+    months the bond carried units.  ``horizon_mths() + 1`` if it never is.  A 5%
+    withdrawal against a 5% gross return is not sustainable once the tax provision and
+    the charges are taken, so on the deterministic base run the anchor cell's fund does
+    run out - around policy year 30 - and every margin the insurer was counting on stops
+    there.  Searched rather than solved, so that any withdrawal pattern and charge basis
+    resolves.
+    """
+    last = horizon_mths()
+    for t in range(last):
+        if av_pp(t) <= 0.0:
+            return t
+    return last + 1
+
+
+def proj_len():
+    """The number of projected months: the mortality horizon, or the fund running out.
+
+    The exclusive end of the frame, which is ``t = 0, 1, ..., proj_len() - 1``.  A bond
+    has no maturity date, so the horizon is a limiting age - but a bond with no units has
+    no liability, no margin and nothing left to project, so the projection also ends when
+    the fund does: the last month is the one whose closing fund is zero.
+    """
+    return min(horizon_mths(), fund_exhaust_mth())
+
+
+def fund_return_mth():
+    """g_m = (1 + g)^(1/12) - 1: the monthly gross fund return **[std]**.
+
+    Deterministic in the base run.  The insurer's margin is proportional to the unit
+    fund, so the liability model inherits full market beta on the margin stream: a 20%
+    market fall cuts the margin base by about a fifth and, through
+    :func:`perf_factor`, raises surrender at the same time.
+    """
+    return (1.0 + fund_return) ** (1.0 / 12.0) - 1.0                 # noqa: F821
+
+
+def amc_rate_mth():
+    """c_m = c/12: the monthly annual management charge **[std 1/12 accrual]**."""
+    return amc_rate() / 12.0
+
+
+def further_costs_rate_mth():
+    """f_m = f/12: the monthly further costs **[std 1/12 accrual]**."""
+    return further_costs_rate() / 12.0
+
+
+def mort_rate(t):
+    """q_a: the annual best-estimate mortality rate at the attained age **[std]**.
+
+    The shipped table rate times ``mort_be_factor``, a crude allowance for
+    population mortality being heavier than insured-lives experience.  Nearly irrelevant
+    to this product unless the guaranteed minimum death benefit rider is enabled.
+    Capped at 1, the bound second, ``min(q, 1.0)``, so that a missing input, a NaN, stays
+    NaN, where ``min(1.0, q)`` would read it as 1.
+    """
+    x = min(age(t), omega_age)                                       # noqa: F821
+    return min(float(data.mort_table().loc[                          # noqa: F821
+        (sex(), x), "mort_rate"]) * mort_be_factor, 1.0)             # noqa: F821
+
+
+def mort_rate_mth(t):
+    """q_m = 1 - (1 - q_a)^(1/12): the monthly mortality rate **[std]**."""
+    return 1.0 - (1.0 - mort_rate(t)) ** (1.0 / 12.0)
+
+
+def surr_rate_base(t):
+    """w_base(y): the table annual full-surrender rate in month t **[std]**.
+
+    2 / 3 / 5 / 8 / 10 percent by band.  Policy years beyond the table take its last row.
+    """
+    tbl = data.surr_table()                                          # noqa: F821
+    y = policy_year(t)
+    return float(tbl.loc[min(y, int(tbl.index.max())), "surr_rate"])
+
+
+def return_12m(t):
+    """R_12m: the trailing twelve-month gross fund return driving the lapse multiplier.
+
+    ``fund_return + return_shock`` **[std]**.  The base run leaves the shock at zero, so
+    the trailing return equals the reference and the multiplier is 1.  Keeping the shock
+    separate from ``fund_return`` is deliberate: it moves the *behavioural* driver
+    without disturbing the fund path, which is what makes the multiplier testable in
+    isolation.  A stochastic or scenario projection would replace this with a path.
+    """
+    return fund_return + return_shock                                # noqa: F821
+
+
+def perf_factor(t):
+    """M_perf(t) = min(2, 1 + 2 max(0, g_ref - R_12m)): the performance lapse multiplier.
+
+    Poor recent performance raises surrender **[std]**; 1 in the deterministic base run.
+    """
+    shortfall = max(0.0, fund_return - return_12m(t))                # noqa: F821
+    return min(perf_factor_cap, 1.0 + perf_factor_slope * shortfall)  # noqa: F821
+
+
+def allow_factor(t):
+    """M_allow(y): the allowance-exhaustion step, 1.5 from policy year 21 **[std]**.
+
+    After twenty insurance years the cumulative 5% allowance is fully drawn under the
+    anchor withdrawal pattern, and continued withdrawals then generate immediate
+    excess-event gains - which pushes policyholders towards full surrender or
+    advice-driven restructuring.
+    """
+    return allow_step if policy_year(t) > allowance_years else 1.0   # noqa: F821
+
+
+def surr_rate(t):
+    """w_ann: the annual full-surrender rate applied in month t.
+
+    ``min(cap, w_base x M_perf x M_allow)``.  A surrender costs the insurer nothing at
+    the point of exit - the surrender value is the bid value of units, cancelled, with no
+    penalty - but truncates the entire future charge stream, which is why persistency
+    rather than mortality dominates this product's value.
+    """
+    return min(surr_rate_cap,                                        # noqa: F821
+               surr_rate_base(t) * perf_factor(t) * allow_factor(t))
+
+
+def surr_rate_mth(t):
+    """w_m = 1 - (1 - w_ann)^(1/12): the monthly surrender rate **[std]**."""
+    return 1.0 - (1.0 - surr_rate(t)) ** (1.0 / 12.0)
+
+
+def av_pp(t):
+    """UF(t): the unit fund per policy at time t, the **start** of policy month t.
+
+    The bid value of units, and the column the notes' worked-example table prints first.
+    ``av_init_pp()`` at ``t = 0`` (issue), then the end-of-month value of the previous
+    month, ``av_pp_at(t - 1, "AFT_WD")``.  Floored at zero: :func:`wd_pp` caps the
+    withdrawal at what the fund can pay, so the fund is drawn to nothing rather than
+    through it.
+    """
+    if t == 0:
+        return av_init_pp()
+    return av_pp_at(t - 1, "AFT_WD")
+
+
+def av_pp_at(t, timing):
+    """The unit fund per policy at a point inside policy month t.
+
+    ``"BEF_GROWTH"``
+        UF(t), the start of the month; the same as :func:`av_pp`.
+
+    ``"AFT_GROWTH"``
+        UF_g(t), after the gross return and the tax provision taken in
+        price.
+
+    ``"AFT_CHARGE"``
+        UF'(t), after the annual management charge and the further costs.
+        **This is the base the AMC is levied on**, not ``UF(t)`` and not
+        the post-withdrawal fund: the charge accrues daily through the
+        unit price, so it sits on the post-growth, pre-cancellation fund.
+
+    ``"AFT_WD"``
+        UF(t+1), after the end-of-month unit cancellations - withdrawal,
+        adviser charge and rider charge.  Equals ``av_pp(t + 1)``.
+
+    All four points are exposed so that the charge ordering is inspectable rather than
+    buried in one expression; charging on the wrong one moves the margin by about half a
+    month's growth or withdrawal, which is small monthly and systematic over decades.
+    """
+    if timing == "BEF_GROWTH":
+        return av_pp(t)
+    if timing == "AFT_GROWTH":
+        return av_pp(t) + fund_growth_pp(t) - tax_provision_pp(t)
+    if timing == "AFT_CHARGE":
+        return av_pp_at(t, "AFT_GROWTH") - amc_pp(t) - further_costs_pp(t)
+    if timing == "AFT_WD":
+        return max(0.0, av_pp_at(t, "AFT_CHARGE")
+                   - wd_pp(t) - adviser_charge_pp(t) - gmdb_charge_pp(t))
+    raise ValueError("invalid timing")
+
+
+def av_per_segment_pp(t):
+    """The unit fund per segment at the start of month t: the bond value over 100.
+
+    Reported only.  A policyholder's tax outcome depends on whether whole segments are
+    cashed or a part-surrender is taken across all of them, but the insurer's cash flow
+    is identical either way - both cancel the same unit value.
+    """
+    return av_pp(t) / n_segments()
+
+
+def fund_growth_pp(t):
+    """G$(t) = g_m x UF(t): the gross fund return credited in month t."""
+    return fund_return_mth() * av_pp(t)
+
+
+def tax_provision_pp(t):
+    """TX(t) = t_pf x G$(t): the tax provision taken in the unit price.
+
+    A **pass-through**, not insurer income: it reduces the unit fund and is paid on as
+    corporation tax.  On the anchor cell it is about 97% of the AMC, so counting it as
+    margin roughly doubles the year-one non-unit result.
+    """
+    return tax_provision_rate() * fund_growth_pp(t)
+
+
+def amc_pp(t):
+    """AMC$(t) = c_m x UF_g(t): the annual management charge collected in month t.
+
+    Levied on the post-growth, pre-cancellation fund, because it accrues daily through
+    the unit price.  The insurer's only material income line on this product.
+    """
+    return amc_rate_mth() * av_pp_at(t, "AFT_GROWTH")
+
+
+def further_costs_pp(t):
+    """FC$(t) = f_m x UF_g(t): the fund-borne further costs in month t.
+
+    A **pass-through**, not insurer income.
+    """
+    return further_costs_rate_mth() * av_pp_at(t, "AFT_GROWTH")
+
+
+def wd_cap_pp(t):
+    """The rolling twelve-month withdrawal cap: ``max(7.5% of UF, 7.5% of premium)``.
+
+    The **product** cap, and the only thing that actually limits what can be withdrawn -
+    the 5% tax allowance does not.  Measured against the fund after charges and against
+    the premium, whichever is larger, and it includes the ongoing adviser charge.
+    """
+    return wd_cap_rate * max(                                        # noqa: F821
+        av_pp_at(t, "AFT_CHARGE"), premium())
+
+
+def wd_pp(t):
+    """W(t): the regular withdrawal cancelled at the end of month t.
+
+    ``wd_rate x P / 12``, then capped twice: by the product's rolling twelve-month limit
+    - a twelfth of it each month, and **net of the ongoing adviser charge**, which counts
+    against the same limit - and by what the fund can actually pay after the adviser and
+    rider charges.  The second cap is what stops the fund going negative, and it is why
+    the projection can end with the fund at exactly zero rather than through it.
+    """
+    scheduled = wd_rate() * premium() / 12.0
+    ac = adviser_charge_pp(t)
+    gc = gmdb_charge_pp(t)
+    room = max(0.0, wd_cap_pp(t) / 12.0 - ac)
+    available = max(0.0, av_pp_at(t, "AFT_CHARGE") - ac - gc)
+    return min(scheduled, room, available)
+
+
+def adviser_charge_pp(t):
+    """AC(t): the ongoing adviser charge cancelled at the end of month t.
+
+    ``oac_rate/12`` of the fund after charges.  A **pass-through**: it reduces the unit
+    fund and consumes the policyholder's tax allowance, and it is not insurer income.
+    """
+    return oac_rate() / 12.0 * av_pp_at(t, "AFT_CHARGE")
+
+
+def gmdb_guarantee_pp(t):
+    """G(t): the guaranteed minimum death benefit, if the rider is elected.
+
+    ``premium - cumulative withdrawals - adviser charges``: a return-of-premium
+    guarantee that erodes as the policyholder draws the fund down.  Zero without the
+    rider.
+
+    Measured **before** the current month's cancellations, at ``wd_cum_pp(t - 1)`` -
+    nothing has been drawn when ``t = 0``.  That is the only reading that resolves: the
+    rider charge is itself a cancellation alongside the withdrawal, so a guarantee net of
+    the same month's withdrawal would make the charge depend on a withdrawal that depends
+    on the charge.  Taking the start-of-month guarantee breaks the loop and matches the
+    contractual sense, in which the amount guaranteed is what is on the record when the
+    month begins.
+    """
+    if not gmdb_flag():
+        return 0.0
+    drawn = wd_cum_pp(t - 1) if t > 0 else 0.0
+    return max(0.0, premium() - drawn)
+
+
+def gmdb_charge_pp(t):
+    """GC(t): the rider charge cancelled at the end of month t **[std]**.
+
+    ``q_m x max(0, G(t) - u UF'(t))``, a cost-of-insurance form on the in-the-money part
+    of the guarantee.  The real charge scale is unpublished, so this is a guess with the
+    right shape and no authority.  Insurer income, unlike the other cancellations.
+    """
+    if not gmdb_flag():
+        return 0.0
+    naar = max(0.0, gmdb_guarantee_pp(t)
+               - db_uplift() * av_pp_at(t, "AFT_CHARGE"))
+    return mort_rate_mth(t) * naar
+
+
+def death_strain_pp(t):
+    """DS(t): the **non-unit** cost per death in month t.
+
+    ``(u - 1) UF(t+1) + max(0, G(t) - u UF(t+1)) 1{gmdb}``, on the end-of-month fund
+    after the cancellations.  The sum assured is ``u x UF``, of which ``UF`` is funded by
+    cancelling the policyholder's own units, so the insurer's cost is only the uplift - a
+    tenth of a percent of the fund on the composite - plus any in-the-money guarantee.
+    """
+    uf = av_pp_at(t, "AFT_WD")
+    strain = (db_uplift() - 1.0) * uf
+    if gmdb_flag():
+        strain += max(0.0, gmdb_guarantee_pp(t) - db_uplift() * uf)
+    return strain
+
+
+def wd_cum_pp(t):
+    """CumWD: cumulative withdrawals and adviser charges to the end of month t.
+
+    The allowance-relevant total: ongoing and ad hoc adviser charges consume the same 5%
+    tax allowance as withdrawals do.  The first month's cancellations at ``t = 0``, then
+    the running sum.
+    """
+    prior = wd_cum_pp(t - 1) if t > 0 else 0.0
+    return prior + wd_pp(t) + adviser_charge_pp(t)
+
+
+def allowance_cum_pp(t):
+    """CumAllow: the cumulative 5% allowable element, ``P x min(y, 20) x 5%``.
+
+    **Policyholder tax machinery, not a product feature.**  It never caps what can be
+    withdrawn - the product cap is :func:`wd_cap_pp` - and it generates no insurer cash
+    flow.  It is carried because it drives behaviour through :func:`allow_factor`.
+    """
+    y = policy_year(t)
+    return premium() * min(y, allowance_years) * wd_allowance_rate    # noqa: F821
+
+
+def excess_gain_pp(t):
+    """ExcessGain: the excess-event gain at the insurance-year end, if any.
+
+    ``max(0, CumWD - CumAllow)``, cumulative rather than per-year, so the running total
+    is the gain reported to date.  **No insurer cash flow**: chargeable events are
+    settled between the policyholder and HMRC, with the insurer issuing certificates.
+    """
+    return max(0.0, wd_cum_pp(t) - allowance_cum_pp(t))
+
+
+def pols_if(t):
+    """l(t): the number of policies in force at time t, the **start** of policy month t.
+
+    ``pols_if_init()`` at ``t = 0``, then the notes' recursion
+    ``l(t+1) = l(t)(1 - q_m(t))(1 - w_m(t))``, deaths before surrenders **[std]**, read
+    back one month: the count opening month ``t`` is the count closing month ``t - 1``,
+    ``pols_if_at(t - 1, "AFT_DECR")``.
+    Zero outside the frame, so ``pols_if(proj_len())`` is the count after the last
+    projected month: nothing, because :func:`pols_maturity` takes the survivors.
+    """
+    if t < 0 or t >= proj_len():
+        return 0.0
+    if t == 0:
+        return pols_if_init()
+    return pols_if_at(t - 1, "AFT_DECR")
+
+
+def pols_if_at(t, timing):
+    """The number of policies in force at a point inside policy month t.
+
+    ``"BEF_DECR"``
+        the start of the month, before any decrement; :func:`pols_if`.
+
+    ``"BEF_SURR"``
+        after deaths, before surrenders - the processing order is **death
+        before surrender** **[std]**.
+
+    ``"AFT_DECR"``
+        the notes' ``l(t+1)``, the end-of-month count, and zero in the last
+        projected month ``t = proj_len() - 1``.
+    """
+    if timing == "BEF_DECR":
+        return pols_if(t)
+    if timing == "BEF_SURR":
+        return pols_if(t) * (1.0 - mort_rate_mth(t))
+    if timing == "AFT_DECR":
+        if t < 0 or t >= proj_len() - 1:
+            return 0.0
+        return pols_if_at(t, "BEF_SURR") * (1.0 - surr_rate_mth(t))
+    raise ValueError("invalid timing")
+
+
+def pols_death(t):
+    """Deaths in policy month t, against the start-of-month in-force."""
+    return pols_if(t) * mort_rate_mth(t)
+
+
+def pols_surr(t):
+    """Full surrenders at the end of policy month t, from the survivors of mortality."""
+    return pols_if_at(t, "BEF_SURR") * surr_rate_mth(t)
+
+
+def pols_maturity(t):
+    """Policies still in force when the projection ends; zero in every other month.
+
+    A bond has no maturity date, so this is either the population left at the limiting
+    age or - on the base run - the population still holding a bond whose fund has just
+    been drawn to nothing.  It pays nothing, and it exists so the roll-forward closes in
+    the last projected month, ``t = proj_len() - 1``.
+    """
+    if t != proj_len() - 1:
+        return 0.0
+    return pols_if(t) - pols_death(t) - pols_surr(t)
+
+
+def claims(t, kind=None):
+    """Gross benefit outgo in policy month t, by kind; the total when kind is omitted.
+
+    ``"DEATH"``
+        ``u x UF(t+1)`` per death - the full sum assured on the end-of-month
+        fund, of which all but the uplift is funded by cancelling the
+        policyholder's own units - or the guaranteed amount where the rider
+        is elected and in the money, ``max(u x UF(t+1), G(t))``.
+
+    ``"SURRENDER"``
+        ``UF(t+1)`` per surrender: the bid value of units, with no penalty.
+
+    These are **gross** flows.  They are published so the reader can see the whole
+    picture, but they are not in :func:`net_cf`, because :func:`unit_releases` cancels
+    them against the fund - all except the death strain.  See the Space docstring.
+    """
+    if kind is None:
+        return sum(claims(t, k) for k in ("DEATH", "SURRENDER"))
+    uf = av_pp_at(t, "AFT_WD")
+    if kind == "DEATH":
+        benefit = db_uplift() * uf
+        if gmdb_flag():
+            benefit = max(benefit, gmdb_guarantee_pp(t))
+        return benefit * pols_death(t)
+    if kind == "SURRENDER":
+        return uf * pols_surr(t)
+    raise ValueError("invalid kind")
+
+
+def withdrawals(t):
+    """Withdrawal and adviser-charge outgo in month t, funded by cancelling units.
+
+    An owner election rather than a claim, which is why it has its own name and its own
+    ``result_cf`` column.
+    """
+    return (wd_pp(t) + adviser_charge_pp(t)) * pols_if(t)
+
+
+def unit_releases(t):
+    """The unit fund cancelled to fund the month's death and surrender benefits.
+
+    ``UF(t+1) x (deaths + surrenders)``, on the end-of-month fund.  The gross benefit
+    outgo less this is exactly the death strain, which is the only part the insurer funds
+    from its own resources.
+    """
+    return av_pp_at(t, "AFT_WD") * (pols_death(t) + pols_surr(t))
+
+
+def amc_charges(t):
+    """The annual management charge collected in month t; **insurer income**."""
+    return amc_pp(t) * pols_if(t)
+
+
+def gmdb_charges(t):
+    """The rider charge collected in month t; **insurer income**, zero in the base run."""
+    return gmdb_charge_pp(t) * pols_if(t)
+
+
+def further_costs(t):
+    """The fund-borne further costs in month t; a **pass-through**, not income.
+
+    Published as its own column so that its exclusion from :func:`net_cf` is visible
+    rather than merely asserted.
+    """
+    return further_costs_pp(t) * pols_if(t)
+
+
+def tax_provisions(t):
+    """The tax provision taken in the unit price in month t; a **pass-through**.
+
+    About 97% of the annual management charge on the anchor cell, which is the measure of
+    how badly counting it as margin would mislead.
+    """
+    return tax_provision_pp(t) * pols_if(t)
+
+
+def death_strain(t):
+    """The non-unit cost of the month's deaths: the uplift, plus any in-the-money GMDB."""
+    return death_strain_pp(t) * pols_death(t)
+
+
+def inflation_factor(t):
+    """The expense inflation factor in month t: ``(1 + pi)^duration(t)`` **[std]**.
+
+    ``(1 + pi)^(y - 1)`` in the notes' policy-year terms: 1 throughout the first policy
+    year, ``t = 0..11``.
+    """
+    return (1.0 + inflation_rate) ** duration(t)                     # noqa: F821
+
+
+def expenses(t):
+    """Acquisition and maintenance expense in month t **[std]**.
+
+    £300 per policy at issue - the first month, ``t = 0`` - then £60 per policy a year
+    inflating at 2.5%.  The margin is proportional to the fund while the expense
+    inflates, so a small-fund cell goes margin-negative late in life - which the anchor
+    cell does, as its fund is drawn down.
+    """
+    acq = expense_acq * pols_if(t) if t == 0 else 0.0                # noqa: F821
+    return acq + expense_maint / 12.0 * inflation_factor(t) * pols_if(t)  # noqa: F821
+
+
+def net_cf(t):
+    """NUCF(t): the **non-unit** cash flow of month t, income positive.
+
+    ``AMC + rider charge - expenses - death strain``.  Not a gross liability total, and
+    that is a product fact rather than a departure: every benefit is funded by cancelling
+    the policyholder's own units, so a gross presentation would add the same money to
+    both sides.  The tax provision, the further costs and the adviser charges are
+    excluded because they are pass-throughs - the notes' second-listed pitfall is
+    counting them as margin.
+
+    The result is a fund-based margin stream: proportional to the unit fund and to
+    persistency, with mortality contributing about a tenth of a percent of the fund times
+    the mortality rate.  Behaviour, not mortality, dominates the value.
+    """
+    return amc_charges(t) + gmdb_charges(t) - expenses(t) - death_strain(t)
+
+
+def check_av_roll_fwd_resid(t):
+    """The unit fund roll-forward residual in month t; zero everywhere.
+
+    ``UF(t+1) - [UF(t) + growth - tax - AMC - further costs - W - AC - GC]``, per policy.
+    This is the identity the charge ordering has to satisfy, and it is checked rather
+    than assumed because the ordering is the model's most consequential convention.
+    Skipped once the fund has been drawn to nothing, where the withdrawal cap breaks the
+    equality by design.
+    """
+    uf_end = av_pp_at(t, "AFT_WD")
+    if uf_end <= 0.0:
+        return 0.0
+    built = (av_pp(t) + fund_growth_pp(t) - tax_provision_pp(t)
+             - amc_pp(t) - further_costs_pp(t)
+             - wd_pp(t) - adviser_charge_pp(t) - gmdb_charge_pp(t))
+    return uf_end - built
+
+
+def check_av_roll_fwd():
+    """True when the unit fund roll-forward closes in every projected month.
+
+    The library-wide form of a roll-forward check: no argument, one bool over all t, so
+    one test can call the same check across every account-value model in the library.
+    """
+    return all(abs(check_av_roll_fwd_resid(t)) <= 1e-8
+               for t in range(proj_len()))
+
+
+def check_pols_roll_fwd_resid(t):
+    """The in-force roll-forward residual in month t; zero everywhere.
+
+    ``pols_if(t) - pols_if(t+1) - deaths - surrenders - the final-month residual``.
+    """
+    return (pols_if(t) - pols_if(t + 1)
+            - pols_death(t) - pols_surr(t) - pols_maturity(t))
+
+
+def check_pols_roll_fwd():
+    """True when the in-force roll-forward closes in every projected month."""
+    return all(abs(check_pols_roll_fwd_resid(t)) <= 1e-10 * max(pols_if_init(), 1.0)
+               for t in range(proj_len()))
+
+
+def check_unit_funding_resid(t):
+    """How much of the month's benefit outgo the unit fund does **not** fund.
+
+    ``claims(t) - unit_releases(t) - death_strain(t)``, which is zero: the death benefit
+    is the unit fund plus the uplift, the surrender benefit is the unit fund exactly, and
+    the uplift is precisely the death strain.  A model that funded benefits twice - once
+    from the fund and once from the insurer - would show it here.
+    """
+    return claims(t) - unit_releases(t) - death_strain(t)
+
+
+def check_unit_funding():
+    """True when every benefit is funded by unit cancellation plus the death strain."""
+    return all(abs(check_unit_funding_resid(t)) <= 1e-8
+               for t in range(proj_len()))
+
+
+def result_cf():
+    """Result table of cashflows, indexed by policy month t = 0, 1, ..., proj_len() - 1.
+
+    ``av_pp`` is the unit fund at the start of the month, and ``pols_if`` the in-force
+    count that weights every flow on the row.  ``net_cf`` is the **non-unit** stream -
+    what accrues to the insurer - while ``claims_death``, ``claims_surrender``,
+    ``withdrawals`` and ``unit_releases`` show the gross picture they net against.
+    ``further_costs`` and ``tax_provisions`` are published precisely because they are
+    **not** in ``net_cf``: they leave the unit fund and are paid on.
+    """
+    ts = list(range(proj_len()))
+    return pd.DataFrame(                                             # noqa: F821
+        {
+            "pols_if": [pols_if(t) for t in ts],
+            "av_pp": [av_pp(t) for t in ts],
+            "amc_charges": [amc_charges(t) for t in ts],
+            "gmdb_charges": [gmdb_charges(t) for t in ts],
+            "further_costs": [further_costs(t) for t in ts],
+            "tax_provisions": [tax_provisions(t) for t in ts],
+            "withdrawals": [withdrawals(t) for t in ts],
+            "claims_death": [claims(t, "DEATH") for t in ts],
+            "claims_surrender": [claims(t, "SURRENDER") for t in ts],
+            "unit_releases": [unit_releases(t) for t in ts],
+            "death_strain": [death_strain(t) for t in ts],
+            "expenses": [expenses(t) for t in ts],
+            "net_cf": [net_cf(t) for t in ts],
+        },
+        index=pd.Index(ts, name="t"),                                # noqa: F821
+    )
+
+
+def result_uf():
+    """Result table of the unit fund recursion, indexed by policy month t.
+
+    One row per projected month, ``t = 0, 1, ..., proj_len() - 1``.
+    The notes' worked-example table, column for column: the fund at the start of the
+    month (``UF(t)``), the gross return, the tax provision, the charges, the withdrawal,
+    and the fund at the end (``UF(t+1)``, as ``av_pp_end``).
+    """
+    ts = list(range(proj_len()))
+    return pd.DataFrame(                                             # noqa: F821
+        {
+            "av_pp": [av_pp(t) for t in ts],
+            "fund_growth_pp": [fund_growth_pp(t) for t in ts],
+            "tax_provision_pp": [tax_provision_pp(t) for t in ts],
+            "amc_pp": [amc_pp(t) for t in ts],
+            "further_costs_pp": [further_costs_pp(t) for t in ts],
+            "adviser_charge_pp": [adviser_charge_pp(t) for t in ts],
+            "gmdb_charge_pp": [gmdb_charge_pp(t) for t in ts],
+            "wd_pp": [wd_pp(t) for t in ts],
+            "av_pp_end": [av_pp_at(t, "AFT_WD") for t in ts],
+            "wd_cum_pp": [wd_cum_pp(t) for t in ts],
+            "allowance_cum_pp": [allowance_cum_pp(t) for t in ts],
+            "excess_gain_pp": [excess_gain_pp(t) for t in ts],
+        },
+        index=pd.Index(ts, name="t"),                                # noqa: F821
+    )
+
+
+# ---------------------------------------------------------------------------
+# References
+
+data = ("Interface", ("..", "Data"), "auto")
+
+point_id = 1
+
+omega_age = 120
+
+mort_be_factor = 0.8
+
+fund_return = 0.05
+
+return_shock = 0.0
+
+perf_factor_slope = 2.0
+
+perf_factor_cap = 2.0
+
+surr_rate_cap = 0.35
+
+allow_step = 1.5
+
+allowance_years = 20
+
+wd_allowance_rate = 0.05
+
+wd_cap_rate = 0.075
+
+expense_acq = 300.0
+
+expense_maint = 60.0
+
+inflation_rate = 0.025
+
+pd = ("Module", "pandas")
+
+--- code: model ULB_UK_S (with cell docstrings and comments) ---
+# modelx: pseudo-python
+# This file is part of a modelx model.
+# It can be imported as a Python module, but functions defined herein
+# are model formulas and may not be executable as standard Python.
+
+
+from modelx.serialize.jsonvalues import *
+
+_name = "ULB_UK_S"
+
+_allow_none = False
+
+_spaces = [
+    "Data",
+    "Projection"
+]

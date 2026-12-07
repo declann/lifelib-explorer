@@ -173,7 +173,7 @@ uv run lifelib-explorer /path/to/models   # or point it elsewhere
    cash-flow thumbnail, badges and lifelib's own summary, filters by
    category / market / product / features, and a detail pane with docs links,
    the docs' diagrams and a longer description (see [Model
-   descriptions](#model-descriptions-llm-drafted-human-reviewed)); the
+   descriptions](#model-descriptions-llm-generated-review-optional)); the
    drop-down next to it is a terse quick switch. On the desktop the picker's
    tooltip and the line under it carry the summary and docs link;
    unsupported models are greyed out with the reason in their tooltip. **Load model…** is for a zip exported
@@ -412,34 +412,45 @@ Note: edits are validated by the model itself — e.g. raising `sum_assured`
 into a premium band missing from a country model's rate tables produces a
 (model-domain) `KeyError` dialog, not a crash.
 
-### Model descriptions (LLM-drafted, human-reviewed)
+### Model descriptions (LLM-generated, review optional)
 
 Each card's **summary** is lifelib's own words (model docstring, else the docs
 overview, else the library index). The longer **description** in the detail
-pane is drafted by an LLM from *that model's* lifelib documentation (model
+pane is written by an LLM from *that model's* lifelib documentation (model
 and space docstrings, docs page, product specification, implementation /
 in-force notes, technical notes) **and its formula code** (every space's
-cells, docstrings stripped — the docs say what it should do, the code what it
-does; the prompt asks it to follow the code where they disagree and say so),
-plus a few facts measured by running it. `tools/model_docs.py prompt <model>`
-writes the exact prompt to a file. Drafts are published **only after you
-review them**:
+cells as written, with their docstrings and comments — the docs say what it
+should do, the code what it does; the prompt asks it to follow the code where
+they disagree and say so),
+plus a few facts measured by running it. Every generation records the exact
+prompt it sent (settings, system and user message) in
+`web/catalog/prompts/<model>.txt`, committed next to the description, and the
+page links to it ("View the prompt sent"); `record-prompts` backfills them for
+descriptions written before prompts were recorded, where the docs and code
+are unchanged. `prompt <model>` previews one without sending it.
+
+Generated descriptions go straight onto the page, **labelled "LLM generated ·
+not reviewed"**. Reviewing is optional: it stamps a description as reviewed
+(the label then says so), or lets you edit or delete it.
 
 ```bash
 cp secrets.example.toml secrets.toml        # gitignored; put your OpenRouter key in it
-uv run python tools/model_docs.py status     # what has a description, what's waiting, what's stale
+uv run python web/build_models.py --no-runtime   # once: gives the prompt measured facts
 uv run python tools/model_docs.py generate --dry-run   # prompt sizes, no calls
-uv run python tools/model_docs.py generate   # drafts → web/catalog/drafts/ (gitignored, never shipped)
-uv run python tools/model_docs.py review     # per draft: accept / edit / discard (shows a diff vs. the published one)
-git diff web/catalog/details                 # second look, then commit
+uv run python tools/model_docs.py generate   # missing or changed only → web/catalog/details/<model>.md
+uv run python tools/model_docs.py generate --all      # regenerate every model (or name models)
+uv run python tools/model_docs.py status     # with / without a description, reviewed or not, stale
+uv run python tools/model_docs.py review     # optional: per description [r]eviewed / [e]dit / [d]elete
+git diff web/catalog/details                 # commit, rebuild the web
 ```
 
-Accepted text goes to `web/catalog/details/<model>.md` (committed) with the
-generating model, date, lifelib version and a hash of the docs it came from;
-the build marks a description **stale** when those docs change (e.g. after a
-lifelib bump) and the page says so — `generate --stale` re-drafts them. Until
-a model has a reviewed description the page shows a placeholder and links to
-the lifelib docs. The build itself needs no key.
+Each file records the generating model, date, lifelib version and a hash of
+the docs + code it came from; the build marks a description **stale** when
+those change (e.g. after a lifelib bump) and the page says so —
+a plain `generate` regenerates those (unreviewed again) along with any
+missing ones. The page labels each description with the LLM that wrote it. Models without a
+description show a placeholder that links to the lifelib docs. The build
+itself needs no key.
 
 ## How it works
 

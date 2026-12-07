@@ -12,9 +12,9 @@ from the lifelib checkout:
   once — points, cells, PV or cashflows only, projection length, compute time,
   in-force / stochastic hints and a small cashflow **thumbnail** series.
   Cached by the model zip and engine hash, so rebuilds are quick;
-- the **detail** text (:func:`read_detail`): an LLM-written description of the
-  model *after the user reviewed it* — ``web/catalog/details/<key>.md``.
-  Drafts (``web/catalog/drafts/``) never ship; see ``tools/model_docs.py``.
+- the **description** (:func:`read_detail`): LLM-written from the model's
+  docs and code, ``web/catalog/details/<key>.md``; shown as "not reviewed"
+  unless its front matter has a ``reviewed:`` date. See ``tools/model_docs.py``.
 """
 
 from __future__ import annotations
@@ -31,7 +31,8 @@ DOCS_BASE = "https://lifelib.io/"
 ROOT = Path(__file__).resolve().parent.parent
 CATALOG_DIR = ROOT / "web" / "catalog"
 DETAILS_DIR = CATALOG_DIR / "details"
-DRAFTS_DIR = CATALOG_DIR / "drafts"
+#: the exact prompt each description was generated from (linked from the page)
+PROMPTS_DIR = CATALOG_DIR / "prompts"
 
 MARKETS = {"uslib": "US", "uklib": "UK", "jplib": "JP", "frlib": "FR", "delib": "DE", "krlib": "KR"}
 MARKET_NAMES = {"US": "United States", "UK": "United Kingdom", "JP": "Japan", "FR": "France",
@@ -224,10 +225,12 @@ def product_type(info: ModelInfo, title: str | None) -> str:
 # -------------------------------------------------------------- LLM sources
 
 #: per-file cap (characters) when feeding docs to the LLM; docs budget; the
-#: model's formula code gets its own budget so it never crowds out the docs
+#: model's formula code gets its own budget so it never crowds out the docs.
+#: Code is sent with its cell docstrings and comments, so the largest models
+#: (the US *_SEC ones, ~250 k chars) need a big budget: ~100 k tokens/prompt.
 SOURCE_CAP = 45_000
 PROMPT_CAP = 140_000
-CODE_CAP = 70_000
+CODE_CAP = 300_000
 _INCLUDE = re.compile(r"^```\{include\}\s+(\S+)\s*\n```|^\.\. include:: (\S+)", re.M)
 _AUTOMOD = re.compile(r"^\.\. automodule:: (\S+)|^```\{automodule\}\s+(\S+)", re.M)
 
@@ -294,25 +297,25 @@ def llm_sources(info: ModelInfo, repo: Path) -> list[tuple[str, str]]:
     return uniq
 
 
-def strip_docstrings(src: str) -> str:
-    """Formula module source without docstrings (they are in the docs part
-    already); comments go too — ``ast.unparse``. Falls back to the source."""
+def strip_module_docstring(src: str) -> str:
+    """The formula module verbatim — cell docstrings and comments included —
+    minus only its *module* docstring, which the docs part of the prompt
+    already carries ("model/space … docstring"). Cut by source lines, so
+    nothing else changes."""
     try:
-        tree = ast.parse(src)
+        body = ast.parse(src).body
     except SyntaxError:
         return src
-    for n in ast.walk(tree):
-        body = getattr(n, "body", None)
-        if (isinstance(n, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and body
-                and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant)
-                and isinstance(body[0].value.value, str)):
-            n.body = body[1:] or [ast.Pass()]
-    return ast.unparse(tree)
+    if (body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant)
+            and isinstance(body[0].value.value, str)):
+        lines = src.splitlines(keepends=True)
+        return "".join(lines[: body[0].lineno - 1] + lines[body[0].end_lineno:])
+    return src
 
 
 def code_sources(info: ModelInfo) -> list[tuple[str, str]]:
-    """``[(label, code)]``: every space's formulas and references, docstrings
-    stripped — what the model actually computes."""
+    """``[(label, code)]``: every space's formulas and references as written —
+    cell docstrings and comments included — what the model actually computes."""
     mdir = Path(info.path)
     out = []
     for p in sorted(mdir.rglob("__init__.py")):
@@ -321,11 +324,11 @@ def code_sources(info: ModelInfo) -> list[tuple[str, str]]:
             continue
         name = ".".join(rel.parts) or model_key(info)
         try:
-            code = strip_docstrings(p.read_text(encoding="utf-8")).strip()
+            code = strip_module_docstring(p.read_text(encoding="utf-8")).strip()
         except OSError:
             continue
         if code and code != "pass":
-            out.append((f"code: {'space ' + name if rel.parts else 'model ' + name} (docstrings removed)", code))
+            out.append((f"code: {'space ' + name if rel.parts else 'model ' + name} (with cell docstrings and comments)", code))
     return out
 
 
@@ -407,7 +410,7 @@ def write_detail(path: Path, meta: dict, body: str) -> None:
 
 
 def read_detail(key: str, directory: Path = DETAILS_DIR) -> dict | None:
-    """``{"markdown", "meta"}`` of a *reviewed* detail, or None."""
+    """``{"markdown", "meta"}`` of a model's description, or None."""
     p = directory / f"{key}.md"
     if not p.is_file():
         return None

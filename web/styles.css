@@ -357,6 +357,9 @@ a.tk-cell:hover { background: #eaf6ec; }
 .mp-md p { margin: 4px 0; } .mp-md ul, .mp-md ol { margin: 3px 0 6px; padding-left: 20px; } .mp-md li { margin: 2px 0; }
 .mp-md code { font: 12px var(--mono); background: #f1f4f8; padding: 0 3px; border-radius: 3px; }
 .mp-prov { margin-top: 8px; }
+.pill.llm { background: #fff3d6; border-color: var(--cur-b); color: #7a5a00; font-weight: 600; text-transform: none; letter-spacing: 0; vertical-align: 1px; margin-left: 6px; }
+.pill.llm.ok { background: #e6f4ea; border-color: #9ccfa9; color: #1a7f37; }
+.mp-md.llm { border-left: 3px solid var(--cur-b); padding-left: 10px; }
 .mp-placeholder { border: 1px dashed var(--cell-b); background: #f7faff; border-radius: 5px; padding: 10px 12px; font-size: 12.5px; color: #44505c; }
 .mp-imgs { display: flex; flex-direction: column; gap: 6px; }
 .mp-imgs img { display: block; max-width: 100%; border: 1px solid var(--line); border-radius: 4px; background: #fff; }

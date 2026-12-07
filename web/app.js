@@ -326,7 +326,7 @@ const mpFeatures = () => {
     ["vectorised", "Vectorised", m => !!(m.profile && m.profile.vectorised)],
     ["fast", "Fast (< 0.5 s)", m => !!(m.profile && m.profile.compute_s < 0.5)],
     ["diagrams", "Docs diagrams", m => !!(m.images && m.images.length)],
-    ["detail", "Full description", m => !!m.detail],
+    ["detail", "LLM description", m => !!m.detail],
   ].filter(Boolean);
 };
 const mpGroupOf = {
@@ -358,7 +358,7 @@ function mpBadges(m, full = false) {
   if (full && p.vectorised) b.push(["plain", "vectorised", "formulas operate on all model points at once (the explorer feeds one point)"]);
   if (p.compute_s >= 2) b.push(["slow", `slow · ${fmtSecs(p.compute_s)}`, "compute time for one point on the build machine — expect 2–3× in the browser; not slider material"]);
   if ((m.packages || []).includes("scipy")) b.push(["pkg", "+ scipy", "imports scipy: a one-off ~14 MB download the first time you open it"]);
-  if (full && m.detail && m.detail.stale) b.push(["slow", "description may be outdated", "lifelib's docs for this model changed since the description was reviewed"]);
+  if (full && m.detail && m.detail.stale) b.push(["slow", "description may be outdated", "lifelib's docs or code for this model changed since the description was written"]);
   return b.map(([k, t, tip]) => `<span class="pill ${k}" title="${esc(tip)}">${esc(t)}</span>`).join("");
 }
 const THUMB_COLOR = (label, i) => /net/i.test(label) ? "#1a466b" : /prem/i.test(label) ? "#2ca02c" : /claim|benefit|death|surr|payout/i.test(label) ? "#d62728" : /exp|comm/i.test(label) ? "#ff7f0e" : PALETTE[(i + 4) % PALETTE.length];
@@ -403,6 +403,8 @@ function mdToHtml(md) {
   return out.join("");
 }
 
+// "anthropic/claude-sonnet-5.5" → " by claude-sonnet-5.5" (the provider is in the tooltip/footer)
+const llmName = (d) => d && d.llm ? ` by ${esc(d.llm.split("/").pop())}` : "";
 function openModels(name) {
   if (!state.manifest) return;
   mp.sel = name || (state.loaded && state.loaded.name) || mp.sel;
@@ -519,8 +521,8 @@ function renderModelDetail() {
     ["Library", `${esc(m.lib || m.library)} · ${esc(m.category)}${m.market ? ` · ${esc(MARKET_NAMES[m.market])}` : ""}`],
   ].filter(([, v]) => v !== null && v !== undefined).map(([k, v]) => `<tr><td>${k}</td><td>${typeof v === "number" ? v.toLocaleString() : v}</td></tr>`).join("");
   const d = m.detail;
-  const detail = d ? `<div class="mp-md">${mdToHtml(d.markdown)}</div>
-      <p class="mp-prov muted small">Drafted by ${esc(d.generated_by || "an LLM")} from the lifelib documentation${d.lifelib ? ` (${esc(d.lifelib)})` : ""}, reviewed ${esc(d.reviewed || "")}.${d.stale ? " <b>lifelib's docs for this model have changed since — it may be out of date.</b>" : ""} Check the ${primaryDocs ? `<a href="${esc(primaryDocs.url)}" target="_blank" rel="noopener">lifelib docs ↗</a>` : "lifelib docs"} for the authoritative description.</p>`
+  const detail = d ? `<div class="mp-md${d.verified ? "" : " llm"}">${mdToHtml(d.markdown)}</div>
+      <p class="mp-prov muted small">${d.verified ? "Drafted" : "Generated"} by ${esc(d.generated_by || "an LLM")} from the lifelib documentation and formula code${d.lifelib ? ` (${esc(d.lifelib)})` : ""}${d.generated ? ` on ${esc(d.generated)}` : ""}${d.verified ? `, reviewed ${esc(d.reviewed || "")}` : " — <b>not reviewed</b>: it may contain mistakes"}.${d.stale ? " <b>lifelib's docs or code for this model have changed since — it may be out of date.</b>" : ""} Check the ${primaryDocs ? `<a href="${esc(primaryDocs.url)}" target="_blank" rel="noopener">lifelib docs ↗</a>` : "lifelib docs"} for the authoritative description.${d.prompt ? ` <a href="${esc(d.prompt)}" target="_blank" rel="noopener" title="The exact system + user prompt sent to ${esc(d.llm || "the LLM")}: the docs and formula code it was given">View the prompt sent ↗</a> <span class="muted">(${d.prompt_kb} KB)</span>` : ""}</p>`
     : `<div class="mp-placeholder"><b>Full description coming.</b> A longer description of this model hasn't been written yet${primaryDocs ? ` — meanwhile, <a href="${esc(primaryDocs.url)}" target="_blank" rel="noopener">read the lifelib documentation ↗</a>` : ""}.</div>`;
   const imgs = (m.images || []).map(src => `<a href="${esc(src)}" target="_blank" rel="noopener" title="Open full size"><img src="${esc(src)}" alt="Diagram from the lifelib docs for ${esc(m.name)}" loading="lazy"></a>`).join("");
   box.innerHTML = `
@@ -535,7 +537,9 @@ function renderModelDetail() {
     </div>
     ${m.summary ? `<p class="mp-summary">${esc(m.summary)} <span class="muted small">— ${esc(m.summary_source || "lifelib")}</span></p>` : ""}
     ${p.thumb ? `<div class="mp-bigthumb" title="Cash flows of the first model point, computed when the site was built">${thumbSvg(p.thumb, 380, 90, { legend: true })}</div>` : ""}
-    <h4 class="mp-sh">Description</h4>
+    <h4 class="mp-sh">Description${!d ? "" : d.verified
+      ? ` <span class="pill llm ok" title="Written by ${esc(d.llm || "an LLM")} from lifelib's docs and formula code, then reviewed">LLM generated${llmName(d)} · reviewed ${esc(d.reviewed || "")}</span>`
+      : ` <span class="pill llm" title="Written by ${esc(d.llm || "an LLM")} from lifelib's docs and formula code; nobody has checked it yet">LLM generated${llmName(d)} · not reviewed</span>`}</h4>
     ${detail}
     ${imgs ? `<h4 class="mp-sh">From the lifelib docs</h4><div class="mp-imgs">${imgs}</div>` : ""}
     ${facts ? `<h4 class="mp-sh">Facts</h4><table class="mp-facts">${facts}</table>` : ""}

@@ -1,0 +1,1496 @@
+# Prompt sent to generate the lifelib Explorer description of BasicTerm_M
+# model: anthropic/claude-opus-5.5 via OpenRouter (https://openrouter.ai/api/v1/chat/completions)
+# temperature: 0.2, max_tokens: 1400
+# sent: 2026-12-07T16:34:24; written by tools/model_docs.py
+
+======== SYSTEM ========
+You write short, accurate catalogue descriptions of actuarial models from lifelib, an open-source library of Python life-insurance models. You use ONLY the documentation and formula code you are given: if they don't say something, leave it out. Never invent numbers, regulations, formulas, features or limitations. Keep the sources' terminology. Output GitHub-flavoured Markdown only.
+
+======== USER ========
+Write the catalogue entry for the lifelib model `BasicTerm_M`.
+Library: basiclife (Generic Liability Models). Market: generic.
+
+Readers are actuaries deciding which model to explore. Aim for 150-260 words. Use these `###` sections, in this order, and leave a section out only if the sources say nothing for it:
+
+### What it models
+### How it projects
+(time step and horizon, new business or in-force, one model point at a time or vectorised over all points, deterministic or stochastic)
+### Key inputs and assumptions
+### Outputs
+### Worth knowing
+(simplifications, limitations, how it relates to other lifelib models)
+
+Short bullet points are fine. Put cell, space and file names in `backticks`, and only if they appear in the sources. No title, no preamble, no closing remarks, no links.
+
+Facts measured by running the model in the explorer (reliable, use if relevant):
+- 10000 sample model points, 5 fields each
+- 121 projection steps in result_cf
+- present-value results: yes
+- vectorised over model points
+
+The documentation says what the model is meant to do; the formula code (modelx cells, with their docstrings and comments) is what it actually computes. Describe from the documentation and use the code to confirm and make specifics concrete (time step, horizon, which cells produce the results). If the two disagree, describe what the code does and say so in "Worth knowing".
+
+=== DOCUMENTATION (lifelib docs for this model) ===
+--- docs page libraries/basiclife/BasicTerm_M.rst ---
+.. module:: basiclife.BasicTerm_M
+
+The **BasicTerm_M** Model
+=========================
+
+.. _DataFrame: https://pandas.pydata.org/docs/reference/api/pandas.DataFrame.html
+.. _Series: https://pandas.pydata.org/docs/reference/api/pandas.Series.html
+
+.. py:currentmodule:: basiclife.BasicTerm_M.Projection
+
+Overview
+-----------
+
+The **BasicTerm_M** model is a faster reimplementation of
+the :mod:`~basiclife.BasicTerm_S` model.
+
+The :mod:`~basiclife.BasicTerm_M` model reproduces the same results as
+:mod:`~basiclife.BasicTerm_S` much faster.
+Each formula to be applied to all the model points
+operates on the entire set of model points at once
+with the help of Numpy and Pandas.
+
+The default product specs, assumptions and input data
+are the same as :mod:`~basiclife.BasicTerm_S`.
+
+
+Speed comparison
+^^^^^^^^^^^^^^^^
+
+The main advantage of the :mod:`~basiclife.BasicTerm_M` model over the
+:mod:`~basiclife.BasicTerm_S` model is its speed.
+Below is the result of a simple speed comparison between the two models.
+The machine used for this comparison is a consumer PC equipped
+with `Intel Core i5-6500T`_ CPU and 16GB RAM.
+
+.. _Intel Core i5-6500T: https://ark.intel.com/content/www/us/en/ark/products/88183/intel-core-i5-6500t-processor-6m-cache-up-to-3-10-ghz.html
+
+
+.. code-block::
+   :caption: 100 model points with BasicTerm_S
+
+   >>> timeit.timeit("[Projection[i].pv_net_cf() for i in range(1, 101)]",globals=globals(), number=1)
+   7.6481730999998945
+
+.. code-block::
+   :caption: 10000 model points with BasicTerm_M
+
+   >>> timeit.timeit("pv_net_cf()",globals=globals(), number=1)
+   1.3366562999999587
+
+Note that only the first 100 model points were run with :mod:`~basiclife.BasicTerm_S`
+while all the 10000 model points were run with :mod:`~basiclife.BasicTerm_M`.
+While :mod:`~basiclife.BasicTerm_S` took about 7.6 seconds for the 100 model points,
+:mod:`~basiclife.BasicTerm_M` took only 1.3 seconds for the 10000 model points.
+This means :mod:`~basiclife.BasicTerm_M`
+runs about **580** times faster than :mod:`~basiclife.BasicTerm_S`.
+
+
+Formula examples
+^^^^^^^^^^^^^^^^
+
+Most formulas in the :mod:`~basiclife.BasicTerm_M` model
+are the same as those in :mod:`~basiclife.BasicTerm_S`.
+However, some formulas are updated since they cannot
+be applied to vector operations without change.
+For example, below shows how
+``pols_maturity``, the number of maturing policies
+at time *t*, is defined differently in
+:mod:`~basiclife.BasicTerm_S` and in
+:mod:`~basiclife.BasicTerm_M`.
+
+.. code-block:: python
+   :caption: pols_maturity in BasicTerm_S
+
+    def pols_maturity(t):
+        if t == policy_term() * 12:
+            return pols_if(t-1) - pols_lapse(t-1) - pols_death(t-1)
+        else:
+            return 0
+
+.. code-block:: python
+   :caption: pols_maturity in BasicTerm_M
+
+    def pols_maturity(t):
+        return (t == policy_term() * 12) * (pols_if(t-1) - pols_lapse(t-1) - pols_death(t-1))
+
+In :mod:`~basiclife.BasicTerm_S`,
+:func:`~basiclife.BasicTerm_S.Projection.policy_term` returns an integer,
+such as 10 indicating a policy term of the selected model point in years,
+so the ``if`` clause checks if the value of ``t``
+is equal to the policy term in month:
+
+.. code-block:: python
+   :caption: In BasicTerm_S for model point 1
+
+   >>> policy_term()
+   120
+
+   >>> pols_maturity(120)
+   0.6534679117893804
+
+In contrast,  :func:`~policy_term` in :mod:`~basiclife.BasicTerm_M` returns
+a `Series`_ of policy terms of all the model points.
+If the *if* clause were
+defined in the same way as in the :mod:`~basiclife.BasicTerm_S`,
+it would result in an error,
+because the condition ``t == policy_term() * 12``  for a certain ``t``
+returns a `Series`_ of boolean values and it is ambiguous
+for the `Series`_ to be the if condition.
+Further more, whether the ``if`` branch or the ``else`` branch should
+be evaluated needs to be determined element-wise,
+but the ``if`` statement would not allow such element-wise branching.
+Instead of using the ``if`` statement, the formula in :mod:`~basiclife.BasicTerm_M`
+achieves the element-wise conditional operation by multiplication
+by a `Series`_ of boolean values.
+In the formula in :mod:`~basiclife.BasicTerm_M`,
+``(pols_if(t-1) - pols_lapse(t-1) - pols_death(t-1))``
+returns the numbers of policies at time t for all the model points
+as a `Series`_.
+Multiplying it
+by ``(t == policy_term() * 12)`` replaces
+the numbers of policies with 0 for model points whose policy terms in month
+are not equal to ``t``. This operation is effectively an element-wise if
+operation:
+
+.. code-block:: python
+   :caption: In BasicTerm_M
+
+   >>> policy_term()
+   point_id
+   1        10
+   2        20
+   3        10
+   4        20
+   5        15
+            ..
+   9996     20
+   9997     15
+   9998     20
+   9999     20
+   10000    15
+   Name: policy_term, Length: 10000, dtype: int64
+
+
+   >>> (120 == policy_term() * 12)
+   point_id
+   1         True
+   2        False
+   3         True
+   4        False
+   5        False
+
+   9996     False
+   9997     False
+   9998     False
+   9999     False
+   10000    False
+   Name: policy_term, Length: 10000, dtype: bool
+
+
+   >>> pols_maturity(120)
+   point_id
+   1        0.653468
+   2        0.000000
+   3        0.650917
+   4        0.000000
+   5        0.000000
+
+   9996     0.000000
+   9997     0.000000
+   9998     0.000000
+   9999     0.000000
+   10000    0.000000
+   Length: 10000, dtype: float64
+
+
+
+.. _basicterm_m-basic-usage:
+
+Basic Usage
+-----------
+
+
+Reading the model
+^^^^^^^^^^^^^^^^^
+
+Create your copy of the *basiclife* library by following
+the steps on the :doc:`/quickstart/index` page.
+The model is saved as the folder named :mod:`~basiclife.BasicTerm_M` in the copied folder.
+
+To read the model from Spyder, right-click on the empty space in *MxExplorer*,
+and select *Read Model*.
+Click the folder icon on the dialog box and select the
+:mod:`~basiclife.BasicTerm_M` folder.
+
+Getting the results
+^^^^^^^^^^^^^^^^^^^
+By default, the model has Cells
+for outputting projection results as listed in the
+:ref:`basicterm_m-results` section.
+:func:`~result_cf` outputs total cashflows of all the model points,
+and :func:`~result_pv` outputs the present values of the cashflows
+by model points.
+Both Cells outputs the results as pandas `DataFrame`_.
+
+By following the same steps explained in the :doc:`/quickstart/index` page
+using this model,
+You can get the results in an *MxConsole* and show
+the results as tables in *MxDataViewer*.
+
+
+Changing the model point
+^^^^^^^^^^^^^^^^^^^^^^^^
+
+By default, :func:`~model_point` returns the entire :attr:`~model_point_table`::
+
+   >>> Projection.model_point.formula
+   def model_point():
+       return model_point_table
+
+.. figure:: /images/libraries/basiclife/BasicTerm_M/diagram1.png
+
+The calculations in :mod:`~basiclife.BasicTerm_M.Projection` apply to all the model points
+in :attr:`~model_point_table`.
+To limit the calculation target, change the :func:`~model_point` formula
+so that :func:`~model_point` returns a `DataFrame`_ that contains
+only the target rows.
+For example, to select only the model point 1::
+
+   >>> Projection.model_point.formula
+   def model_point():
+       return model_point_table.loc[1:1]
+
+There are many methods of `DataFrame`_ for selecting its rows.
+See the `pandas documentation`_ for details.
+
+.. _pandas documentation: https://pandas.pydata.org/pandas-docs/stable/user_guide/indexing.html
+
+When selecting only one model point, make sure that :func:`~model_point`
+returns the model point as a `DataFrame`_ not as a `Series`_.
+In the code example above, ``model_point_table.loc[1:1]``
+is specified instead of ``model_point_table.loc[1]``,
+because ``model_point_table.loc[1]`` would return the model point as a `Series`_.
+
+Also, you should be careful not to accidentally update the original `DataFrame`_
+held as :attr:`~model_point_table`.
+
+
+Model Specifications
+---------------------
+
+
+The :mod:`~basiclife.BasicTerm_M` model has only one UserSpace,
+named :mod:`~basiclife.BasicTerm_M.Projection`,
+and all the Cells and References are defined in the space.
+
+The Projection Space
+^^^^^^^^^^^^^^^^^^^^
+
+The main Space in the :mod:`~basiclife.BasicTerm_M` model.
+
+:mod:`~basiclife.BasicTerm_M.Projection` is the only Space defined
+in the :mod:`~basiclife.BasicTerm_M` model, and it contains
+all the logic and data used in the model.
+
+.. rubric:: Parameters and References
+
+(In all the sample code below,
+the global variable ``Projection`` refers to the
+:mod:`~basiclife.BasicTerm_M.Projection` Space.)
+
+Attributes:
+
+    model_point_table: All model point data as a DataFrame.
+        The sample model point data was generated by
+        *generate_model_points.ipynb* included in the library.
+        By default, :func:`model_point` returns this :attr:`model_point_table`.
+        The DataFrame has columns labeled ``age_at_entry``,
+        ``sex``, ``policy_term``, ``policy_count``
+        and ``sum_assured``.
+        Cells defined in :mod:`~basiclife.BasicTerm_M.Projection`
+        with the same names as these columns return
+        the corresponding columns.
+        (``policy_count`` is not used by default.)
+
+        .. code-block::
+
+            >>> Projection.model_point_table
+                       age_at_entry sex  policy_term  policy_count  sum_assured
+            point_id
+            1                    47   M           10             1       622000
+            2                    29   M           20             1       752000
+            3                    51   F           10             1       799000
+            4                    32   F           20             1       422000
+            5                    28   M           15             1       605000
+                            ...  ..          ...           ...          ...
+            9996                 47   M           20             1       827000
+            9997                 30   M           15             1       826000
+            9998                 45   F           20             1       783000
+            9999                 39   M           20             1       302000
+            10000                22   F           15             1       576000
+
+            [10000 rows x 5 columns]
+
+        The DataFrame is saved in the Excel file *model_point_table.xlsx*
+        placed in the model folder.
+        :attr:`model_point_table` is created by
+        Projection's `new_pandas`_ method,
+        so that the DataFrame is saved in the separate file.
+        The DataFrame has the injected attribute
+        of ``_mx_dataclident``::
+
+            >>> Projection.model_point_table._mx_dataclient
+            <PandasData path='model_point_table.xlsx' filetype='excel'>
+
+        .. seealso::
+
+           * :func:`model_point`
+           * :func:`age_at_entry`
+           * :func:`sex`
+           * :func:`policy_term`
+           * :func:`sum_assured`
+
+
+    disc_rate_ann: Annual discount rates by duration as a pandas Series.
+
+        .. code-block::
+
+            >>> Projection.disc_rate_ann
+            year
+            0      0.00000
+            1      0.00555
+            2      0.00684
+            3      0.00788
+            4      0.00866
+
+            146    0.03025
+            147    0.03033
+            148    0.03041
+            149    0.03049
+            150    0.03056
+            Name: disc_rate_ann, Length: 151, dtype: float64
+
+        The Series is saved in the Excel file *disc_rate_ann.xlsx*
+        placed in the model folder.
+        :attr:`disc_rate_ann` is created by
+        Projection's `new_pandas`_ method,
+        so that the Series is saved in the separate file.
+        The Series has the injected attribute
+        of ``_mx_dataclident``::
+
+            >>> Projection.disc_rate_ann._mx_dataclient
+            <PandasData path='disc_rate_ann.xlsx' filetype='excel'>
+
+        .. seealso::
+
+           * :func:`disc_rate_mth`
+           * :func:`disc_factors`
+
+    mort_table: Mortality table by age and duration as a DataFrame.
+        See *basic_term_sample.xlsx* included in this library
+        for how the sample mortality rates are created.
+
+        .. code-block::
+
+            >>> Projection.mort_table
+                        0         1         2         3         4         5
+            Age
+            18   0.000231  0.000254  0.000280  0.000308  0.000338  0.000372
+            19   0.000235  0.000259  0.000285  0.000313  0.000345  0.000379
+            20   0.000240  0.000264  0.000290  0.000319  0.000351  0.000386
+            21   0.000245  0.000269  0.000296  0.000326  0.000359  0.000394
+            22   0.000250  0.000275  0.000303  0.000333  0.000367  0.000403
+            ..        ...       ...       ...       ...       ...       ...
+            116  1.000000  1.000000  1.000000  1.000000  1.000000  1.000000
+            117  1.000000  1.000000  1.000000  1.000000  1.000000  1.000000
+            118  1.000000  1.000000  1.000000  1.000000  1.000000  1.000000
+            119  1.000000  1.000000  1.000000  1.000000  1.000000  1.000000
+            120  1.000000  1.000000  1.000000  1.000000  1.000000  1.000000
+
+            [103 rows x 6 columns]
+
+        The DataFrame is saved in the Excel file *mort_table.xlsx*
+        placed in the model folder.
+        :attr:`mort_table` is created by
+        Projection's `new_pandas`_ method,
+        so that the DataFrame is saved in the separate file.
+        The DataFrame has the injected attribute
+        of ``_mx_dataclident``::
+
+            >>> Projection.mort_table._mx_dataclient
+            <PandasData path='mort_table.xlsx' filetype='excel'>
+
+        .. seealso::
+
+           * :func:`mort_rate`
+           * :func:`mort_rate_mth`
+
+    np: The `numpy`_ module.
+    pd: The `pandas`_ module.
+
+.. _numpy:
+   https://numpy.org/
+
+.. _pandas:
+   https://pandas.pydata.org/
+
+.. _new_pandas:
+   https://docs.modelx.io/en/latest/reference/space/generated/modelx.core.space.UserSpace.new_pandas.html
+
+
+Projection parameters
+^^^^^^^^^^^^^^^^^^^^^
+
+This is a new business model and all model points are issued at time 0.
+The time step of the model is monthly. Cashflows and other time-dependent
+variables are indexed with ``t``.
+
+Cashflows and other flows that accumulate throughout a period
+indexed with ``t`` denotes the sums of the flows from ``t`` til ``t+1``.
+Balance items indexed with ``t`` denotes the amount at ``t``.
+
+.. autosummary::
+
+
+    ~proj_len
+    ~max_proj_len
+
+
+Model point data
+^^^^^^^^^^^^^^^^^^
+
+The model point data is stored in an Excel file named *model_point_table.xlsx*
+under the model folder.
+
+
+.. autosummary::
+
+
+   ~model_point
+   ~sex
+   ~sum_assured
+   ~policy_term
+   ~age
+   ~age_at_entry
+   ~duration
+
+
+Assumptions
+^^^^^^^^^^^^^^^^^^
+
+The mortality table is stored in an Excel file named *mort_table.xlsx*
+under the model folder, and is read into :attr:`mort_table` as a `DataFrame`_.
+:func:`mort_rate` looks up :attr:`mort_table` and picks up
+the annual mortality rates to be applied for all the
+model point at time ``t`` and returns them in a Series.
+:func:`mort_rate_mth` converts :func:`mort_rate` to the monthly mortality
+rate to be applied during the month starting at time ``t``.
+
+.. figure:: /images/libraries/basiclife/BasicTerm_M/diagram2.png
+
+The discount rate data is stored in an Excel file named *disc_rate_ann.xlsx*
+under the model folder, and is read into :attr:`disc_rate_ann` as a `Series`_.
+
+.. figure:: /images/libraries/basiclife/BasicTerm_M/diagram3.png
+
+The lapse by duration is defined by a formula in :func:`lapse_rate`.
+:func:`expense_acq` holds the acquisition expense per policy at `t=0`.
+:func:`expense_maint` holds the maintenance expense per policy per annum.
+The maintenance expense inflates at a constant rate
+of inflation given as :func:`inflation_rate`.
+
+.. autosummary::
+
+
+   ~mort_rate
+   ~mort_rate_mth
+   ~disc_factors
+   ~disc_rate_mth
+   ~lapse_rate
+   ~expense_acq
+   ~expense_maint
+   ~inflation_factor
+   ~inflation_rate
+
+
+Policy values
+^^^^^^^^^^^^^^^^^^
+
+By default, the amount of death benefit for each policy (:func:`claim_pp`)
+is set equal to :attr:`sum_assured`.
+
+The payment method is monthly whole term payment for all model points.
+The monthly premium per policy  (:func:`premium_pp`)
+is calculated for each policy
+as (1 + :func:`loading_prem`) times :func:`net_premium_pp`.
+The net premium is calculated so that the present value of the
+net premiums equates to the present values of claims.
+
+This product is assumed to have no surrender value.
+
+.. autosummary::
+
+
+   ~claim_pp
+   ~net_premium_pp
+   ~loading_prem
+   ~premium_pp
+
+
+Policy decrement
+^^^^^^^^^^^^^^^^^^
+
+The initial number of policies is set to 1 per model point by default,
+and decreases through out the policy term by lapse and death.
+At the end of the policy term the remaining number of policies
+mature.
+
+.. autosummary::
+
+
+   ~pols_death
+   ~pols_if
+   ~pols_if_init
+   ~pols_lapse
+   ~pols_maturity
+
+
+Cashflows
+^^^^^^^^^^^^^^^^^^
+
+An acquisition expense at t=0 and maintenance expenses thereafter
+comprise expense cashflows.
+
+Commissions are assumed to be paid out during the first year
+and the commission amount is assumed to be 100% premium during the first
+year and 0 afterwards.
+
+
+.. autosummary::
+
+
+   ~claims
+   ~commissions
+   ~premiums
+   ~expenses
+   ~net_cf
+
+
+Present values
+^^^^^^^^^^^^^^^^^^
+
+The Cells whose names start with ``pv_`` are for calculating
+the present values of the cashflows indicated by the rest of their names.
+:func:`pols_if` is not a cashflow, but used as annuity factors
+in calculating :func:`net_premium_pp`.
+
+.. autosummary::
+
+
+  ~pv_claims
+  ~pv_commissions
+  ~pv_expenses
+  ~pv_net_cf
+  ~pv_pols_if
+  ~pv_premiums
+
+
+.. _basicterm_m-results:
+
+Results
+^^^^^^^^^^^^^^^^^^
+
+:func:`result_cf` outputs the total cashflows of all the model points
+as a `DataFrame`_::
+
+      >>> result_cf()
+                Premiums         Claims      Expenses    Commissions  Net Cashflow
+      0    828052.400000  240181.385376  3.000000e+06  828052.400000 -3.240181e+06
+      1    820758.893595  238066.700397  4.956055e+04  820758.893595 -2.876273e+05
+      2    813529.629362  235970.634461  4.912497e+04  813529.629362 -2.850956e+05
+      3    806364.041439  233893.023631  4.869321e+04  806364.041439 -2.825862e+05
+      4    799261.568951  231833.705414  4.826525e+04  799261.568951 -2.800990e+05
+      ..             ...            ...           ...            ...           ...
+      236  175639.935592  255080.430556  1.065127e+04       0.000000 -9.009177e+04
+      237  175262.324017  254523.319976  1.063033e+04       0.000000 -8.989132e+04
+      238  174885.540149  253967.449257  1.060943e+04       0.000000 -8.969133e+04
+      239  174509.582137  253412.815586  1.058857e+04       0.000000 -8.949180e+04
+      240       0.000000       0.000000  0.000000e+00       0.000000  0.000000e+00
+
+      [241 rows x 5 columns]
+
+
+:func:`result_pv` outputs the present values of the cashflows by model points::
+
+      >>> result_pv()
+                 PV Premiums     PV Claims  ...  PV Commissions  PV Net Cashflow
+      point_id                              ...
+      1          8251.931435   5501.074678  ...     1084.601434       917.951731
+      2          8934.647903   5956.375886  ...      699.317588      1190.137329
+      3         13785.154420   9190.166764  ...     1814.196468      2033.119958
+      4          5771.417165   3847.385432  ...      452.022146       383.742941
+      5          4951.158886   3300.643396  ...      474.220266       245.572689
+                     ...           ...  ...             ...              ...
+      9996      27755.139250  18503.269117  ...     2189.101714      5980.458717
+      9997       7338.893087   4892.682575  ...      703.088993       812.566152
+      9998      22878.042022  15252.462621  ...     1801.701611      4740.283791
+      9999       6029.228626   4019.657332  ...      473.273387       449.939683
+      10000      3804.512116   2536.489758  ...      364.193562       -27.270550
+
+      [10000 rows x 5 columns]
+
+
+.. autosummary::
+
+
+   ~result_cf
+   ~result_pv
+
+
+
+
+Cells Descriptions
+------------------
+
+.. autofunction:: proj_len
+
+.. autofunction:: max_proj_len
+
+.. autofunction:: model_point
+
+.. autofunction:: sex
+
+.. autofunction:: sum_assured
+
+.. autofunction:: policy_term
+
+.. autofunction:: age
+
+.. autofunction:: age_at_entry
+
+.. autofunction:: duration
+
+.. autofunction:: mort_rate
+
+.. autofunction:: mort_rate_mth
+
+.. autofunction:: disc_factors
+
+.. autofunction:: disc_rate_mth
+
+.. autofunction:: lapse_rate
+
+.. autofunction:: expense_acq
+
+.. autofunction:: expense_maint
+
+.. autofunction:: inflation_factor
+
+.. autofunction:: inflation_rate
+
+.. autofunction:: claim_pp
+
+.. autofunction:: net_premium_pp
+
+.. autofunction:: loading_prem
+
+.. autofunction:: premium_pp
+
+.. autofunction:: pols_death
+
+.. autofunction:: pols_if
+
+.. autofunction:: pols_if_init
+
+.. autofunction:: pols_lapse
+
+.. autofunction:: pols_maturity
+
+.. autofunction:: claims
+
+.. autofunction:: commissions
+
+.. autofunction:: premiums
+
+.. autofunction:: expenses
+
+.. autofunction:: net_cf
+
+.. autofunction:: pv_claims
+
+.. autofunction:: pv_commissions
+
+.. autofunction:: pv_expenses
+
+.. autofunction:: pv_net_cf
+
+.. autofunction:: pv_pols_if
+
+.. autofunction:: pv_premiums
+
+.. autofunction:: result_cf
+
+.. autofunction:: result_pv
+
+
+
+--- space Projection docstring ---
+The main Space in the :mod:`~basiclife.BasicTerm_M` model.
+
+:mod:`~basiclife.BasicTerm_M.Projection` is the only Space defined
+in the :mod:`~basiclife.BasicTerm_M` model, and it contains
+all the logic and data used in the model.
+
+.. rubric:: Parameters and References
+
+(In all the sample code below,
+the global variable ``Projection`` refers to the
+:mod:`~basiclife.BasicTerm_M.Projection` Space.)
+
+Attributes:
+
+    model_point_table: All model point data as a DataFrame.
+        The sample model point data was generated by
+        *generate_model_points.ipynb* included in the library.
+        By default, :func:`model_point` returns this :attr:`model_point_table`.
+        The DataFrame has columns labeled ``age_at_entry``,
+        ``sex``, ``policy_term``, ``policy_count``
+        and ``sum_assured``.
+        Cells defined in :mod:`~basiclife.BasicTerm_M.Projection`
+        with the same names as these columns return
+        the corresponding columns.
+        (``policy_count`` is not used by default.)
+
+        .. code-block::
+
+            >>> Projection.model_point_table
+                       age_at_entry sex  policy_term  policy_count  sum_assured
+            point_id
+            1                    47   M           10             1       622000
+            2                    29   M           20             1       752000
+            3                    51   F           10             1       799000
+            4                    32   F           20             1       422000
+            5                    28   M           15             1       605000
+                            ...  ..          ...           ...          ...
+            9996                 47   M           20             1       827000
+            9997                 30   M           15             1       826000
+            9998                 45   F           20             1       783000
+            9999                 39   M           20             1       302000
+            10000                22   F           15             1       576000
+
+            [10000 rows x 5 columns]
+
+        The DataFrame is saved in the Excel file *model_point_table.xlsx*
+        placed in the model folder.
+        :attr:`model_point_table` is created by
+        Projection's `new_pandas`_ method,
+        so that the DataFrame is saved in the separate file.
+        The DataFrame has the injected attribute
+        of ``_mx_dataclident``::
+
+            >>> Projection.model_point_table._mx_dataclient
+            <PandasData path='model_point_table.xlsx' filetype='excel'>
+
+        .. seealso::
+
+           * :func:`model_point`
+           * :func:`age_at_entry`
+           * :func:`sex`
+           * :func:`policy_term`
+           * :func:`sum_assured`
+
+
+    disc_rate_ann: Annual discount rates by duration as a pandas Series.
+
+        .. code-block::
+
+            >>> Projection.disc_rate_ann
+            year
+            0      0.00000
+            1      0.00555
+            2      0.00684
+            3      0.00788
+            4      0.00866
+
+            146    0.03025
+            147    0.03033
+            148    0.03041
+            149    0.03049
+            150    0.03056
+            Name: disc_rate_ann, Length: 151, dtype: float64
+
+        The Series is saved in the Excel file *disc_rate_ann.xlsx*
+        placed in the model folder.
+        :attr:`disc_rate_ann` is created by
+        Projection's `new_pandas`_ method,
+        so that the Series is saved in the separate file.
+        The Series has the injected attribute
+        of ``_mx_dataclident``::
+
+            >>> Projection.disc_rate_ann._mx_dataclient
+            <PandasData path='disc_rate_ann.xlsx' filetype='excel'>
+
+        .. seealso::
+
+           * :func:`disc_rate_mth`
+           * :func:`disc_factors`
+
+    mort_table: Mortality table by age and duration as a DataFrame.
+        See *basic_term_sample.xlsx* included in this library
+        for how the sample mortality rates are created.
+
+        .. code-block::
+
+            >>> Projection.mort_table
+                        0         1         2         3         4         5
+            Age
+            18   0.000231  0.000254  0.000280  0.000308  0.000338  0.000372
+            19   0.000235  0.000259  0.000285  0.000313  0.000345  0.000379
+            20   0.000240  0.000264  0.000290  0.000319  0.000351  0.000386
+            21   0.000245  0.000269  0.000296  0.000326  0.000359  0.000394
+            22   0.000250  0.000275  0.000303  0.000333  0.000367  0.000403
+            ..        ...       ...       ...       ...       ...       ...
+            116  1.000000  1.000000  1.000000  1.000000  1.000000  1.000000
+            117  1.000000  1.000000  1.000000  1.000000  1.000000  1.000000
+            118  1.000000  1.000000  1.000000  1.000000  1.000000  1.000000
+            119  1.000000  1.000000  1.000000  1.000000  1.000000  1.000000
+            120  1.000000  1.000000  1.000000  1.000000  1.000000  1.000000
+
+            [103 rows x 6 columns]
+
+        The DataFrame is saved in the Excel file *mort_table.xlsx*
+        placed in the model folder.
+        :attr:`mort_table` is created by
+        Projection's `new_pandas`_ method,
+        so that the DataFrame is saved in the separate file.
+        The DataFrame has the injected attribute
+        of ``_mx_dataclident``::
+
+            >>> Projection.mort_table._mx_dataclient
+            <PandasData path='mort_table.xlsx' filetype='excel'>
+
+        .. seealso::
+
+           * :func:`mort_rate`
+           * :func:`mort_rate_mth`
+
+    np: The `numpy`_ module.
+    pd: The `pandas`_ module.
+
+.. _numpy:
+   https://numpy.org/
+
+.. _pandas:
+   https://pandas.pydata.org/
+
+.. _new_pandas:
+   https://docs.modelx.io/en/latest/reference/space/generated/modelx.core.space.UserSpace.new_pandas.html
+
+=== FORMULA CODE ===
+--- code: space Projection (with cell docstrings and comments) ---
+from modelx.serialize.jsonvalues import *
+
+_formula = None
+
+_bases = []
+
+_allow_none = None
+
+_spaces = []
+
+# ---------------------------------------------------------------------------
+# Cells
+
+def age(t):
+    """The attained age at time t.
+
+    Defined as::
+
+        age_at_entry() + duration(t)
+
+    .. seealso::
+
+        * :func:`age_at_entry`
+        * :func:`duration`
+
+    """
+    return age_at_entry() + duration(t)
+
+
+def age_at_entry():
+    """The age at entry of the model points
+
+    The ``age_at_entry`` column of the DataFrame returned by
+    :func:`model_point`.
+    """
+    return model_point()["age_at_entry"]
+
+
+def claim_pp(t):
+    """Claim per policy
+
+    The claim amount per plicy. Defaults to :func:`sum_assured`.
+    """
+    return sum_assured()
+
+
+def claims(t):
+    """Claims
+
+    Claims during the period from ``t`` to ``t+1`` defined as::
+
+        claim_pp(t) * pols_death(t)
+
+    .. seealso::
+
+        * :func:`claim_pp`
+        * :func:`pols_death`
+
+    """
+    return claim_pp(t) * pols_death(t)
+
+
+def commissions(t):
+    """Commissions
+
+    By default, 100% premiums for the first year, 0 otherwise.
+
+    .. seealso::
+
+        * :func:`premiums`
+        * :func:`duration`
+
+    """
+    return (duration(t) == 0) * premiums(t)
+
+
+def disc_factors():
+    """Discount factors.
+
+    Vector of the discount factors as a Numpy array. Used for calculating
+    the present values of cashflows.
+
+    .. seealso::
+
+        :func:`disc_rate_mth`
+    """
+    return np.array(list((1 + disc_rate_mth()[t])**(-t) for t in range(max_proj_len())))
+
+
+def disc_rate_mth():
+    """Monthly discount rate
+
+    Nummpy array of monthly discount rates from time 0 to :func:`max_proj_len` - 1
+    defined as::
+
+        (1 + disc_rate_ann)**(1/12) - 1
+
+    .. seealso::
+
+        :func:`disc_rate_ann`
+
+    """
+    return np.array(list((1 + disc_rate_ann[t//12])**(1/12) - 1 for t in range(max_proj_len())))
+
+
+def duration(t):
+    """Duration in force in years"""
+    return t//12
+
+
+def expense_acq():
+    """Acquisition expense per policy
+
+    ``300`` by default.
+    """
+    return 300
+
+
+def expense_maint():
+    """Annual maintenance expense per policy
+
+    ``60`` by default.
+    """
+    return 60
+
+
+def expenses(t):
+    """Acquisition and maintenance expenses
+
+    Expense cashflow during the period from ``t`` to ``t+1``.
+    For any ``t``, the maintenance expense is recognized,
+    which is defined as::
+
+        pols_if(t) * expense_maint()/12 * inflation_factor(t)
+
+    At ``t=0`` only, the acquisition expense,
+    defined as :func:`expense_acq`, is recognized.
+
+    .. seealso::
+
+        * :func:`pols_if`
+        * :func:`expense_maint`
+        * :func:`inflation_factor`
+
+    .. versionchanged:: 0.2.0
+       The maintenance expense is also recognized for ``t=0``.
+
+    """
+    return (t == 0) * expense_acq() * pols_if(t) \
+           + pols_if(t) * expense_maint()/12 * inflation_factor(t)
+
+
+def inflation_factor(t):
+    """The inflation factor at time t
+
+    .. seealso::
+
+        * :func:`inflation_rate`
+
+    """
+    return (1 + inflation_rate())**(t/12)
+
+
+def inflation_rate():
+    """Inflation rate"""
+    return 0.01
+
+
+def lapse_rate(t):
+    """Lapse rate
+
+    By default, the lapse rate assumption is defined by duration as::
+
+        max(0.1 - 0.02 * duration(t), 0.02)
+
+    .. seealso::
+
+        :func:`duration`
+
+    """
+    return np.maximum(0.1 - 0.02 * duration(t), 0.02)
+
+
+def loading_prem():
+    """Loading per premium
+
+    ``0.5`` by default.
+
+    .. seealso::
+
+        * :func:`premium_pp`
+
+    """
+    return 0.5
+
+
+max_proj_len = lambda: max(proj_len())
+"""The max of all projection lengths
+
+Defined as ``max(proj_len())``
+
+.. seealso::
+    :func:`proj_len`
+"""
+
+def model_point():
+    """Target model points
+
+    Returns as a DataFrame the model points to be in the scope of calculation.
+    By default, this Cells returns the entire :attr:`model_point_table`
+    without change.
+    To select model points, change this formula so that this
+    Cells returns a DataFrame that contains only the selected model points.
+
+    Examples:
+        To select only the model point 1::
+
+            def model_point():
+                return model_point_table.loc[1:1]
+
+        To select model points whose ages at entry are 40 or greater::
+
+            def model_point():
+                return model_point_table[model_point_table["age_at_entry"] >= 40]
+
+    Note that the shape of the returned DataFrame must be the
+    same as the original DataFrame, i.e. :attr:`model_point_table`.
+
+    When selecting only one model point, make sure the
+    returned object is a DataFrame, not a Series, as seen in the example
+    above where ``model_point_table.loc[1:1]`` is specified
+    instead of ``model_point_table.loc[1]``.
+
+    Be careful not to accidentally change the original table.
+    """
+    return model_point_table
+
+
+def mort_rate(t):
+    """Mortality rate to be applied at time t
+
+    .. seealso::
+
+       * :attr:`mort_table`
+       * :func:`mort_rate_mth`
+
+    """
+    result = mort_table[str(min(5, duration(t)))][age(t)]
+    result.index = model_point().index
+    return result
+
+
+def mort_rate_mth(t):
+    """Monthly mortality rate to be applied at time t
+
+    .. seealso::
+
+       * :attr:`mort_table`
+       * :func:`mort_rate`
+
+    """
+    return 1-(1- mort_rate(t))**(1/12)
+
+
+def net_cf(t):
+    """Net cashflow
+
+    Net cashflow for the period from ``t`` to ``t+1`` defined as::
+
+        premiums(t) - claims(t) - expenses(t) - commissions(t)
+
+    .. seealso::
+
+        * :func:`premiums`
+        * :func:`claims`
+        * :func:`expenses`
+        * :func:`commissions`
+
+    """
+    return premiums(t) - claims(t) - expenses(t) - commissions(t)
+
+
+def net_premium_pp():
+    """Net premium per policy
+
+    The net premium per policy is defined so that
+    the present value of net premiums equates to the present value of
+    claims::
+
+        pv_claims() / pv_pols_if()
+
+    .. seealso::
+
+        * :func:`pv_claims`
+        * :func:`pv_pols_if`
+
+    """
+    return pv_claims() / pv_pols_if()
+
+
+def policy_term():
+    """The policy term of the model points.
+
+    The ``policy_term`` column of the DataFrame returned by
+    :func:`model_point`.
+    """
+    return model_point()["policy_term"]
+
+
+def pols_death(t):
+    """Number of death occurring at time t"""
+    return pols_if(t) * mort_rate_mth(t)
+
+
+def pols_if(t):
+    """Number of policies in-force
+
+    Number of in-force policies calculated recursively.
+    The initial value is read from :func:`pols_if_init`.
+    Subsequent values are defined recursively as::
+
+        pols_if(t-1) - pols_lapse(t-1) - pols_death(t-1) - pols_maturity(t)
+
+    .. seealso::
+        * :func:`pols_lapse`
+        * :func:`pols_death`
+        * :func:`pols_maturity`
+
+    """
+    if t==0:
+        return pols_if_init()
+    elif t < max_proj_len():
+        return pols_if(t-1) - pols_lapse(t-1) - pols_death(t-1) - pols_maturity(t)
+    else:
+        raise KeyError("t out of range")
+
+
+def pols_if_init():
+    """Initial Number of Policies In-force
+
+    Number of in-force policies at time 0 referenced from :func:`pols_if`.
+    Defaults to 1.
+    """
+    return pd.Series(1, index=model_point().index)
+
+
+def pols_lapse(t):
+    """Number of lapse occurring at time t
+
+    .. seealso::
+        * :func:`pols_if`
+        * :func:`lapse_rate`
+
+    """
+    return (pols_if(t) - pols_death(t)) * (1-(1 - lapse_rate(t))**(1/12))
+
+
+def pols_maturity(t):
+    """Number of maturing policies
+
+    The policy maturity occurs at ``t == 12 * policy_term()``,
+    after death and lapse during the last period::
+
+        pols_if(t-1) - pols_lapse(t-1) - pols_death(t-1)
+
+    otherwise ``0``.
+    """
+    return (t == policy_term() * 12) * (pols_if(t-1) - pols_lapse(t-1) - pols_death(t-1))
+
+
+def premium_pp():
+    """Monthly premium per policy
+
+    Monthly premium amount per policy defined as::
+
+        round((1 + loading_prem()) * net_premium(), 2)
+
+    .. versionchanged:: 0.2.0
+       The ``t`` parameter is removed.
+
+    .. seealso::
+
+        * :func:`loading_prem`
+        * :func:`net_premium_pp`
+
+    """
+    return np.around((1 + loading_prem()) * net_premium_pp(), 2)
+
+
+def premiums(t):
+    """Premium income
+
+    Premium income during the period from ``t`` to ``t+1`` defined as::
+
+        premium_pp(t) * pols_if(t)
+
+    .. seealso::
+
+        * :func:`premium_pp`
+        * :func:`pols_if`
+
+    """
+    return premium_pp() * pols_if(t)
+
+
+def proj_len():
+    """Projection length in months
+
+    Projection length in months defined as::
+
+        12 * policy_term() + 1
+
+    Since this model carries out projections for all the model points
+    simultaneously, the projections are actually carried out
+    from 0 to :attr:`max_proj_len` for all the model points.
+
+    .. seealso::
+
+        :func:`policy_term`
+
+    """
+    return 12 * policy_term() + 1
+
+
+def pv_claims():
+    """Present value of claims
+
+    .. seealso::
+
+        * :func:`claims`
+
+    """
+    cl = np.array(list(claims(t) for t in range(max_proj_len()))).transpose()
+
+    return cl @ disc_factors()[:max_proj_len()]
+
+
+def pv_commissions():
+    """Present value of commissions
+
+    .. seealso::
+
+        * :func:`expenses`
+
+    """
+    result = np.array(list(commissions(t) for t in range(max_proj_len()))).transpose()
+
+    return result @ disc_factors()[:max_proj_len()]
+
+
+def pv_expenses():
+    """Present value of expenses
+
+    .. seealso::
+
+        * :func:`expenses`
+
+    """
+    result = np.array(list(expenses(t) for t in range(max_proj_len()))).transpose()
+
+    return result @ disc_factors()[:max_proj_len()]
+
+
+def pv_net_cf():
+    """Present value of net cashflows.
+
+    Defined as::
+
+        pv_premiums() - pv_claims() - pv_expenses() - pv_commissions()
+
+    .. seealso::
+
+        * :func:`pv_premiums`
+        * :func:`pv_claims`
+        * :func:`pv_expenses`
+        * :func:`pv_commissions`
+
+    """
+    return pv_premiums() - pv_claims() - pv_expenses() - pv_commissions()
+
+
+def pv_pols_if():
+    """Present value of policies in-force
+
+    The discounted sum of the number of in-force policies at each month.
+    It is used as the annuity factor for calculating :func:`net_premium_pp`.
+
+    """
+    result = np.array(list(pols_if(t) for t in range(max_proj_len()))).transpose()
+
+    return result @ disc_factors()[:max_proj_len()]
+
+
+def pv_premiums():
+    """Present value of premiums
+
+    .. seealso::
+
+        * :func:`premiums`
+
+    """
+    result = np.array(list(premiums(t) for t in range(max_proj_len()))).transpose()
+
+    return result @ disc_factors()[:max_proj_len()]
+
+
+def result_cf():
+    """Result table of cashflows
+
+    .. seealso::
+
+       * :func:`premiums`
+       * :func:`claims`
+       * :func:`expenses`
+       * :func:`commissions`
+       * :func:`net_cf`
+
+    """
+
+    t_len = range(max_proj_len())
+
+    data = {
+        "Premiums": [sum(premiums(t)) for t in t_len],
+        "Claims": [sum(claims(t)) for t in t_len],
+        "Expenses": [sum(expenses(t)) for t in t_len],
+        "Commissions": [sum(commissions(t)) for t in t_len],
+        "Net Cashflow": [sum(net_cf(t)) for t in t_len]
+    }
+
+    return pd.DataFrame(data, index=t_len)
+
+
+def result_pv():
+    """Result table of present value of cashflows
+
+    .. seealso::
+
+       * :func:`pv_premiums`
+       * :func:`pv_claims`
+       * :func:`pv_expenses`
+       * :func:`pv_commissions`
+       * :func:`pv_net_cf`
+
+    """
+
+
+    data = {
+        "PV Premiums": pv_premiums(),
+        "PV Claims": pv_claims(),
+        "PV Expenses": pv_expenses(),
+        "PV Commissions": pv_commissions(),
+        "PV Net Cashflow": pv_net_cf()
+    }
+
+    return pd.DataFrame(data, index=model_point().index)
+
+
+def sex():
+    """The sex of the model points
+
+    .. note::
+       This cells is not used by default.
+
+    The ``sex`` column of the DataFrame returned by
+    :func:`model_point`.
+    """
+    return model_point()["sex"]
+
+
+def sum_assured():
+    """The sum assured of the model points
+
+    The ``sum_assured`` column of the DataFrame returned by
+    :func:`model_point`.
+    """
+    return model_point()["sum_assured"]
+
+
+# ---------------------------------------------------------------------------
+# References
+
+disc_rate_ann = ("DataClient", 2105121422280)
+
+model_point_table = ("DataClient", 2105121417096)
+
+mort_table = ("DataClient", 2105119667144)
+
+np = ("Module", "numpy")
+
+pd = ("Module", "pandas")
+
+--- code: model BasicTerm_M (with cell docstrings and comments) ---
+from modelx.serialize.jsonvalues import *
+
+_name = "BasicTerm_M"
+
+_allow_none = False
+
+_spaces = [
+    "Projection"
+]

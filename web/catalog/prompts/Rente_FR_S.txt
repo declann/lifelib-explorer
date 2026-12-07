@@ -1,0 +1,3280 @@
+# Prompt sent to generate the lifelib Explorer description of Rente_FR_S
+# model: anthropic/claude-opus-5.5 via OpenRouter (https://openrouter.ai/api/v1/chat/completions)
+# temperature: 0.2, max_tokens: 1400
+# sent: 2026-12-07T16:42:25; written by tools/model_docs.py
+
+======== SYSTEM ========
+You write short, accurate catalogue descriptions of actuarial models from lifelib, an open-source library of Python life-insurance models. You use ONLY the documentation and formula code you are given: if they don't say something, leave it out. Never invent numbers, regulations, formulas, features or limitations. Keep the sources' terminology. Output GitHub-flavoured Markdown only.
+
+======== USER ========
+Write the catalogue entry for the lifelib model `Rente_FR_S` (Immediate Life Annuity (rente viagère immédiate)).
+Library: frlib (Reference Liability Models). Market: FR.
+
+Readers are actuaries deciding which model to explore. Aim for 150-260 words. Use these `###` sections, in this order, and leave a section out only if the sources say nothing for it:
+
+### What it models
+### How it projects
+(time step and horizon, new business or in-force, one model point at a time or vectorised over all points, deterministic or stochastic)
+### Key inputs and assumptions
+### Outputs
+### Worth knowing
+(simplifications, limitations, how it relates to other lifelib models)
+
+Short bullet points are fine. Put cell, space and file names in `backticks`, and only if they appear in the sources. No title, no preamble, no closing remarks, no links.
+
+Facts measured by running the model in the explorer (reliable, use if relevant):
+- 11 sample model points, 23 fields each
+- 708 projection steps in result_cf
+- present-value results: no (cash flows only)
+- one model point per projection
+
+The documentation says what the model is meant to do; the formula code (modelx cells, with their docstrings and comments) is what it actually computes. Describe from the documentation and use the code to confirm and make specifics concrete (time step, horizon, which cells produce the results). If the two disagree, describe what the code does and say so in "Worth knowing".
+
+=== DOCUMENTATION (lifelib docs for this model) ===
+--- Rente_FR_S model docstring ---
+Reference liability cash flow model for the French *rente viagère immédiate*.
+
+:mod:`~.Rente_FR_S` is the executable counterpart of
+``products/rente_viagere/technical-notes.md`` in the lifelib-products library. It
+projects gross best-estimate liability cash flows for a single French immediate life
+annuity in payment: the *arrérages* to the annuitant, the *prorata d'arrérages* settled
+on death, the *réversion* stream, the *frais d'arrérages* the insurer retains out of
+each *quittance*, and maintenance expense.
+
+**Mortality is the model.** After conversion the contract has no premiums, no surrender
+value at any duration, no account value and no policyholder option of any kind. The only
+decrements are deaths. There is **no lapse machinery anywhere in this model** and that is
+a cited product feature, not an omission.
+
+The UK counterpart in the same library is :mod:`.PA_UK_S` and the US one
+:mod:`.SPIA_US_S`; the three share the payout chassis, so ``lives_if``, ``lives_death``,
+``certain_floor``, ``payment_factor``, ``payment_surv_mth``, ``cum_annuity_pp``,
+``annuity_pp``, ``annuity_payments``, ``pols_if`` and ``liability_cf`` mean the same
+thing on all three and can be laid side by side. Where France parts company:
+
+* the mortality basis is a **generational** table keyed on ``(sex, birth_year, age)``, so
+  there is no improvement scale and no calendar-year argument — the trend is inside the
+  table, and an ``improve_factor`` on top of it would double-count;
+* the tariff is **unisex by law** and struck on the more prudent table for every life,
+  while the best estimate is sex-dependent, so the two are separate objects and the gap
+  between them is the surplus the eight-year profit-sharing rule sends back;
+* **revalorisation** is a discretionary annual uplift credited at 31 December, pro-rated
+  in the first partial calendar year and floored at zero — a calendar event, never a
+  policy anniversary;
+* the *frais d'arrérages* are retained out of **every** payment, including the
+  *prorata* settled on death, which is why they are a cash flow rather than a pricing
+  loading; and
+* the month of death is **paid in full**: the accrued arrears go to the heirs.
+
+**Spaces.** The model contains two:
+
+:mod:`~.Rente_FR_S.Data`
+    Reads the three input CSVs and holds their filename References. It takes no
+    parameters, so each file is read **once per model**.
+
+:mod:`~.Rente_FR_S.Projection`
+    The by-contract projection, parameterized by ``point_id``: ``Projection[1]`` is an
+    ItemSpace projecting model point 1. It reaches the input tables through its
+    ``data`` Reference, which resolves to the single :mod:`~.Rente_FR_S.Data` Space.
+
+The split matters for more than tidiness. Because ``Projection`` is parameterized, every
+``Projection[N]`` is a separate ItemSpace with its own cells cache; readers placed there
+would re-read every file for every contract, and the generational mortality table is the
+largest input in this library. In ``Data`` they are evaluated once, however many
+contracts are projected.
+
+Input data is **external**: CSVs in the model folder's parent directory, read at run
+time rather than stored inside the model. The model folder itself holds no data, so the
+model and its inputs must travel together.
+
+**Projection basis.** Monthly steps from the effective date, which is always the 1st day
+of a civil month. The month index ``t`` is **0-based**: ``t = 0`` is the first projected
+month — the first whole civil month of service — and the frame is
+``t = 0, 1, …, proj_len() - 1``, so ``proj_len()`` is the number of months projected and
+``policy_year(t) = t // 12 + 1``. The model therefore carries the **calendar** — the
+effective year and civil month — and not merely the duration, because revalorisation and
+expense inflation step at 31 December while the *paliers* and the attained ages step on
+12-month multiples of the effective date. Age is **age last birthday**; the *millésime* (year of birth) is a
+separate model point attribute and is never derived from the projection year. The
+limiting age is 120, the published top age of the tables, and the projection runs to the
+last month of age 119 of the **youngest** covered life, ``t = proj_len() - 1`` — stopping
+on the annuitant's age alone would truncate a younger reversionary's tail.
+
+**What is sourced and what is not.** The contractual mechanics are sourced: the
+instalment formula and its *terme échu* timing, the rule that the arrérage of the month
+of death is due in full, the reversion at a stated percentage of the *rente atteinte*
+starting the month after death, the definitive reversion coefficient and its published
+age-difference table, the *annuités garanties* as an annuity-certain floor and their
+exclusivity with the reversion, the four *paliers* schemes, the 31 December
+revalorisation date with its first-year pro-rating and its zero floor, the *frais
+d'arrérages* per *quittance*, the *frais sur encours de rentes* biting on the provision
+rather than on the instalment, the absence of any surrender value, and the statutory
+commutation threshold. Every **rate** is a standardization. TGH05/TGF05 are annexed to
+the Code des assurances and are not redistributable here, so the mortality basis shipped
+with the model is a **[std]** INSEE-shaped generational proxy, anchored so that the
+tariff annuity factor reproduces the notes' placeholder *taux de rente* exactly; no
+French insurer publishes an annuity rate card.
+**This model is a mechanics demonstration, not a pricing or reserving result.**
+Replace the basis with a licensed same-schema file before drawing any conclusion from the
+output.
+
+**Verification.** ``tests/test_rente_viagere_fr.py`` asserts the notes' worked example
+row by row to the cent, including the 1.125% pro-rated first uplift reaching the month-9
+instalment, the whole instalment settled as a *prorata* on the month-25 death, and the
+reversion starting at 60% of the *rente atteinte* in month 26.
+
+Example:
+
+    >>> import modelx as mx
+    >>> model = mx.read_model("products/rente_viagere/Rente_FR_S")
+    >>> model.Projection[1].result_cf()
+
+--- docs page libraries/frlib/products/rente_viagere/Rente_FR_S/Rente_FR_S.rst ---
+The **Rente_FR_S** Model
+========================
+
+Reference liability cash flow model for the French *rente viagère immédiate*.
+
+:mod:`~.Rente_FR_S` is the executable counterpart of
+``products/rente_viagere/technical-notes.md`` in the lifelib-products library. It
+projects gross best-estimate liability cash flows for a single French immediate life
+annuity in payment: the *arrérages* to the annuitant, the *prorata d'arrérages* settled
+on death, the *réversion* stream, the *frais d'arrérages* the insurer retains out of
+each *quittance*, and maintenance expense.
+
+**Mortality is the model.** After conversion the contract has no premiums, no surrender
+value at any duration, no account value and no policyholder option of any kind. The only
+decrements are deaths. There is **no lapse machinery anywhere in this model** and that is
+a cited product feature, not an omission.
+
+The UK counterpart in the same library is :mod:`.PA_UK_S` and the US one
+:mod:`.SPIA_US_S`; the three share the payout chassis, so ``lives_if``, ``lives_death``,
+``certain_floor``, ``payment_factor``, ``payment_surv_mth``, ``cum_annuity_pp``,
+``annuity_pp``, ``annuity_payments``, ``pols_if`` and ``liability_cf`` mean the same
+thing on all three and can be laid side by side. Where France parts company:
+
+* the mortality basis is a **generational** table keyed on ``(sex, birth_year, age)``, so
+  there is no improvement scale and no calendar-year argument — the trend is inside the
+  table, and an ``improve_factor`` on top of it would double-count;
+* the tariff is **unisex by law** and struck on the more prudent table for every life,
+  while the best estimate is sex-dependent, so the two are separate objects and the gap
+  between them is the surplus the eight-year profit-sharing rule sends back;
+* **revalorisation** is a discretionary annual uplift credited at 31 December, pro-rated
+  in the first partial calendar year and floored at zero — a calendar event, never a
+  policy anniversary;
+* the *frais d'arrérages* are retained out of **every** payment, including the
+  *prorata* settled on death, which is why they are a cash flow rather than a pricing
+  loading; and
+* the month of death is **paid in full**: the accrued arrears go to the heirs.
+
+**Spaces.** The model contains two:
+
+:mod:`~.Rente_FR_S.Data`
+    Reads the three input CSVs and holds their filename References. It takes no
+    parameters, so each file is read **once per model**.
+
+:mod:`~.Rente_FR_S.Projection`
+    The by-contract projection, parameterized by ``point_id``: ``Projection[1]`` is an
+    ItemSpace projecting model point 1. It reaches the input tables through its
+    ``data`` Reference, which resolves to the single :mod:`~.Rente_FR_S.Data` Space.
+
+The split matters for more than tidiness. Because ``Projection`` is parameterized, every
+``Projection[N]`` is a separate ItemSpace with its own cells cache; readers placed there
+would re-read every file for every contract, and the generational mortality table is the
+largest input in this library. In ``Data`` they are evaluated once, however many
+contracts are projected.
+
+Input data is **external**: CSVs in the model folder's parent directory, read at run
+time rather than stored inside the model. The model folder itself holds no data, so the
+model and its inputs must travel together.
+
+**Projection basis.** Monthly steps from the effective date, which is always the 1st day
+of a civil month. The month index ``t`` is **0-based**: ``t = 0`` is the first projected
+month — the first whole civil month of service — and the frame is
+``t = 0, 1, …, proj_len() - 1``, so ``proj_len()`` is the number of months projected and
+``policy_year(t) = t // 12 + 1``. The model therefore carries the **calendar** — the
+effective year and civil month — and not merely the duration, because revalorisation and
+expense inflation step at 31 December while the *paliers* and the attained ages step on
+12-month multiples of the effective date. Age is **age last birthday**; the *millésime* (year of birth) is a
+separate model point attribute and is never derived from the projection year. The
+limiting age is 120, the published top age of the tables, and the projection runs to the
+last month of age 119 of the **youngest** covered life, ``t = proj_len() - 1`` — stopping
+on the annuitant's age alone would truncate a younger reversionary's tail.
+
+**What is sourced and what is not.** The contractual mechanics are sourced: the
+instalment formula and its *terme échu* timing, the rule that the arrérage of the month
+of death is due in full, the reversion at a stated percentage of the *rente atteinte*
+starting the month after death, the definitive reversion coefficient and its published
+age-difference table, the *annuités garanties* as an annuity-certain floor and their
+exclusivity with the reversion, the four *paliers* schemes, the 31 December
+revalorisation date with its first-year pro-rating and its zero floor, the *frais
+d'arrérages* per *quittance*, the *frais sur encours de rentes* biting on the provision
+rather than on the instalment, the absence of any surrender value, and the statutory
+commutation threshold. Every **rate** is a standardization. TGH05/TGF05 are annexed to
+the Code des assurances and are not redistributable here, so the mortality basis shipped
+with the model is a **[std]** INSEE-shaped generational proxy, anchored so that the
+tariff annuity factor reproduces the notes' placeholder *taux de rente* exactly; no
+French insurer publishes an annuity rate card.
+**This model is a mechanics demonstration, not a pricing or reserving result.**
+Replace the basis with a licensed same-schema file before drawing any conclusion from the
+output.
+
+**Verification.** ``tests/test_rente_viagere_fr.py`` asserts the notes' worked example
+row by row to the cent, including the 1.125% pro-rated first uplift reaching the month-9
+instalment, the whole instalment settled as a *prorata* on the month-25 death, and the
+reversion starting at 60% of the *rente atteinte* in month 26.
+
+Example:
+
+    >>> import modelx as mx
+    >>> model = mx.read_model("products/rente_viagere/Rente_FR_S")
+    >>> model.Projection[1].result_cf()
+
+.. toctree::
+   :hidden:
+   :maxdepth: 1
+
+   Data
+   Projection
+
+
+--- space Data docstring ---
+Input data shared by every by-contract projection.
+
+The three input CSVs are read here, **once per model**, and referenced from
+:mod:`~.Rente_FR_S.Projection` as ``data``. :mod:`~.Rente_FR_S.Projection` is
+parameterized by ``point_id``, so each ``Projection[N]`` is a separate ItemSpace with its
+own cells cache; if the readers lived there, every model point would re-read every file.
+Holding them in an unparameterized Space reads each file once no matter how many
+contracts are projected — which matters more here than in the sibling payout models,
+because a generational mortality table is two orders of magnitude larger than a period
+one.
+
+Inputs are **external files**: plain CSVs in the model folder's parent directory,
+``products/rente_viagere/``, rather than data stored inside the model. The model folder
+therefore holds nothing but formulas — no ``_data/``, no IOSpec, no embedded values — so
+a diff of the model shows logic changes only. This follows ``annuallife.TradLife_A``;
+contrast ``basiclife.BasicTerm_S``, which keeps its inputs *inside* the model through
+modelx's IOSpec machinery.
+
+The consequence worth knowing: **the model is not portable on its own.** Copying the
+``Rente_FR_S`` folder without its parent's CSVs produces a model that reads and then
+fails on first evaluation.
+
+:func:`input_dir` resolves the directory from ``_model.path.parent`` at run time, so the
+model works wherever the repository is checked out. Each table has a filename Reference
+and a reader Cells:
+
+=========================  ==============================  ============================
+Reference                  Cells                           File
+=========================  ==============================  ============================
+model_point_file           model_point_table()             model_point_table.csv
+mort_table_file            mort_table()                    mort_table.csv
+reversion_coeff_file       reversion_coeff_table()         reversion_coeff_table.csv
+=========================  ==============================  ============================
+
+There are three files rather than the sibling models' two because the *réversion*
+coefficient is the one option-cost table any retrieved French source publishes, and a
+published table belongs in a file rather than in a formula. There is no lapse table, no
+charge scale, no bonus rate table and no surrender-value schedule, because the product
+has none of those things: everything else is either a contractual rule in the formulas or
+a single Reference on ``Projection``.
+
+Substituting a licensed basis means replacing ``mort_table.csv`` with a same-schema file
+— the TGH05/TGF05 generation tables homologated by the arrêté du 1er août 2006, which are
+annexed to the Code des assurances and are not redistributed here — keyed on exactly the
+same ``(sex, birth_year, age)``. **No formula changes**, and in particular no improvement
+scale to switch off: the shipped proxy has the same generational *shape* as the
+regulatory tables, so the model's indexing is exercised honestly even though the rates
+are not the regulatory ones.
+
+--- space Projection docstring ---
+The by-contract projection of the :mod:`~.Rente_FR_S` model.
+
+The Space is parameterized by ``point_id``, so ``Projection[1]`` is an ItemSpace
+projecting model point 1::
+
+    >>> Projection[1].result_cf()          # the worked-example scenario
+    >>> Projection.point_id = 2            # the same contract, probability-weighted
+
+``t`` counts **months from the effective date**, 0-based: ``t = 0`` is the first
+projected month — the first whole civil month of service, at the end of which the first
+*arrérage* falls due — and the frame is ``t = 0, 1, …, proj_len() - 1``. Month t runs
+from time t to time t + 1, so ``duration(t) = t // 12`` completed policy years have run
+at its start and ``policy_year(t) = t // 12 + 1``.
+
+Survival is carried on the **time-point** clock rather than on the period one:
+``lives_if(k, life)`` is the probability that a life is alive **at time k**, with
+``k = 0`` at the effective date and ``lives_if(0, life) = 1``. Month t therefore opens
+at ``lives_if(t, life)`` and closes at ``lives_if(t + 1, life)`` — which is what
+:func:`payment_surv_mth` selects between — and nothing is indexed before time 0.
+
+.. rubric:: Input data
+
+Inputs are **external files**: plain CSVs living in the model folder's parent directory,
+``products/rente_viagere/``, read at run time rather than stored inside the model. The
+model folder therefore holds nothing but formulas — no ``_data/``, no IOSpec, no embedded
+values — so a diff of the model shows logic changes only, and an input can be edited or
+swapped without rewriting the model. This follows ``annuallife.TradLife_A``; contrast
+``basiclife.BasicTerm_S``, which keeps its inputs *inside* the model through modelx's
+IOSpec machinery.
+
+The consequence worth knowing: **the model is not portable on its own.** Copying the
+``Rente_FR_S`` folder without its parent's CSVs produces a model that reads and then
+fails on first evaluation.
+
+Each table has a filename Reference and a reader Cells, both on
+:mod:`~.Rente_FR_S.Data`, reached here through the ``data`` Reference:
+
+======================  ====================================  ========================
+Reference               Cells                                 File
+======================  ====================================  ========================
+model_point_file        data.model_point_table()              model_point_table.csv
+mort_table_file         data.mort_table()                     mort_table.csv
+reversion_coeff_file    data.reversion_coeff_table()          reversion_coeff_table.csv
+======================  ====================================  ========================
+
+.. rubric:: Naming
+
+Cells names follow lifelib's ``basiclife.BasicTerm_S`` and ``savings.CashValue_SE``
+wherever those models have an analogue, and follow :mod:`.PA_UK_S` and :mod:`.SPIA_US_S`
+— this library's UK and US payout chassis — wherever the three products share machinery,
+so that the same concept has the same name whichever country's model a reader opens. The
+technical notes use compact actuarial symbols instead. The mapping is:
+
+=========================  ==============================  ==========================
+Notes symbol               Cells                           Meaning
+=========================  ==============================  ==========================
+t                          (the cells argument)            Month from the effective date,
+                                                           0-based
+(none)                     duration(t)                     Completed policy years
+(none)                     duration_mth(t)                 Months elapsed at start of month t
+(none)                     policy_year(t)                  Policy year containing month t
+C                          purchase_price()                *Capital constitutif*
+Y0, M0                     effective_year(),               Calendar year and civil month
+                           effective_month()               of the effective date
+k(t)                       cal_year_index(t)               Completed 31 Decembers
+(none)                     calendar_year(t)                Calendar year of month t
+(none)                     civil_month(t)                  Civil month of month t
+x_a0, x_r0                 age_at_entry(life)              Entry ages (ALB), life 1 or 2
+x_a(t), x_r(t)             age(t, life)                    Attained age (ALB)
+g_a, g_r                   birth_year(life)                *Millésimes*
+(none)                     sex(life)                       M, F or mix
+rho                        annuity_rate()                  *Taux de rente*
+kappa                      option_coeff()                  Definitive option coefficient
+(reversion table)          reversion_coeff()               *Réversion* coefficient [S6]
+(guarantee)                guarantee_coeff()               *Annuités garanties* coefficient
+delta                      reversion_pct()                 *Taux de réversion*
+n                          guarantee_mths()                *Annuités garanties*, in months
+i                          technical_rate()                *Taux technique*
+m                          payment_freq()                  Payments per year
+timing                     payment_timing()                arrears or advance
+T                          is_payment_mth(t)               Month t is a payment date
+(payment point)            payment_surv_mth(t)             Time survival is measured at
+nu                         revalo_rate                     Revalorisation rate
+R(t)                       revalo_factor(t)                Cumulative revalorisation index
+Pi(t)                      palier_factor(t)                *Palier* step multiplier
+A0                         annual_income_init()            Gross annual *rente* at conversion
+A(t)                       annual_income(t)                Gross annual *rente* in force
+A(t)/m                     annuity_pp(t)                   Scheduled *arrérage*
+h(t)                       mths_since_payment(t)           Complete months since last payment
+(prorata)                  prorata_pp(t)                   Accrued *prorata d'arrérages*
+q(s, g, x)                 mort_rate_at_age(...)           Generational table lookup
+q(t, life)                 mort_rate(t, life)              Annual rate applied to a life
+q_mth                      mort_rate_mth(t, life)          Monthly rate 1-(1-q)^(1/12)
+theta                      portfolio_male_share            **[std]** portfolio mix
+(none)                     mort_basis()                    table or scenario run **[std]**
+(none)                     death_mth(life)                 Scenario month of death **[std]**
+l_a(t), l_r(t)             lives_if(t, life)               Survival probability to time t
+d_a(t), d_r(t)             lives_death(t, life)            Death density of month t
+gamma(t)                   certain_floor(t)                Annuity-certain floor indicator
+max(gamma, l_a)            payment_factor(t)               Annuitant stream's factor
+(none)                     payment_factor_life(t)          l_a alone, before the floor
+delta(1-l_a)l_r            reversion_factor(t)             *Réversion* stream's factor
+(prorata factor)           prorata_factor(t)               Death-settlement factor
+G(t)                       cum_annuity_pp(t, kind)         Cumulative gross *arrérages*
+(tariff factor)            annuity_factor(table_sex)       Annuity factor at conversion
+(none)                     taux_rente_tariff()             *Taux de rente* the table implies
+(none)                     taux_rente_own_table()          The same on the life's own table
+(none)                     unisex_gap()                    Cost of the unisex rule
+omega                      omega_age                       Limiting age, 120
+(stopping rule)            horizon_mths()                  Months to the age stop rule
+(none)                     proj_len()                      Projection length in months
+IF(t)                      pols_if(t)                      Any payment obligation open
+(none)                     pols_if_init()                  Contracts in force at outset
+E[ANN(t)]                  annuity_payments(t)             Expected *arrérages* outgo
+E[PRO(t)]                  claims(t, "PRORATA")            *Prorata d'arrérages* on death
+E[FRA(t)]                  arrerage_charges(t)             *Frais d'arrérages* retained
+E[EXP(t)]                  expenses(t)                     Maintenance expense
+c_e, pi                    expense_maint, inflation_rate   Expense level and inflation
+CF(t)                      liability_cf(t)                 Total gross liability outgo
+(none)                     net_cf(t)                       -liability_cf(t), insurer sign
+=========================  ==============================  ==========================
+
+Five names needed care.
+
+``kappa`` is one symbol for two different coefficients. The notes carry it as a model
+point attribute; here it is **derived**, because both of its values are derivable and a
+derived coefficient cannot drift out of step with the table that implies it.
+:func:`reversion_coeff` reads the published [S6] age-difference table shipped as a CSV,
+and :func:`guarantee_coeff` computes the certain-period loading off the tariff table.
+:func:`option_coeff` is the one the conversion applies, and it is 1 when no option is
+elected.
+
+``q`` is used for two different objects: the **tariff** rate, which is the more prudent
+single table for every life, and the **best-estimate** rate, which is the life's own
+table. They are separate objects here — :func:`mort_rate_at_age` takes the table as an
+argument, :func:`mort_rate` is the best estimate for a covered life, and
+:func:`annuity_factor` takes the table it is priced on. Collapsing them destroys the
+unisex mechanic; see below.
+
+``l`` denotes two different survival paths as well. :func:`lives_if` is the *projection*
+path of a covered life on the best-estimate basis, and it honours the scenario switch;
+:func:`tariff_lives` is the annuitant's survival on a *pricing* table, and it does not.
+They are different objects and the model keeps them apart.
+
+``pols_if`` is not a policy count in the usual sense. It is the notes' ``IF(t)``, the
+probability that *any* payment obligation remains — the guarantee certain, the annuitant
+alive, or the reversion stream in payment — and it exists to carry the maintenance
+expense. The name is kept because it is what the rest of the library calls the expense
+weight.
+
+There is **no** ``lapse_rate``, ``improve_factor``, ``improve_rate``, ``surr_charge`` or
+``av_pp_at`` of any kind, and the absence of each is deliberate; see below.
+
+.. rubric:: The table is generational, so there is no improvement scale
+
+``mort_rate(t, life)`` is a **pure table lookup**::
+
+    q(t, life) = mort_rate_at_age(sex(life), birth_year(life), age(t, life))
+
+with no factor of any kind applied on top of it and no calendar-year argument. TGH05 and
+TGF05 are prospective generation tables: ``q(sex, generation, age)`` already gives the
+rate the life will experience at that age, in calendar year ``generation + age``. The
+trend is inside the table. An improvement scale on top of it — which the UK sibling
+needs, because its ONS base table is a *period* table — would double-count the trend, so
+this model has no ``improve_factor`` cells and must not acquire one.
+
+The *millésime* is a model point attribute and is **never derived from the projection
+year**. A period-table implementation reads the rate for age 66 in calendar year 2027 and
+walks diagonally across generations; a generational one reads ``(g = 1961, x = 66)``
+whatever the projection year. Two model points with the same entry age and different
+*millésimes* must therefore give different rates at the same attained age, and the tests
+assert exactly that.
+
+.. rubric:: The tariff table and the best-estimate table are different objects
+
+The Code forces the single table applied to all lives to be the more prudent of the two,
+which for an annuity is the female table; the shipped ``tariff_table_sex`` is ``"F"``.
+The projection meanwhile decrements each life on its **own** table, or on a **[std]**
+portfolio blend at ``portfolio_male_share`` where the model point carries ``mix``. For a
+male annuitant the two differ by construction, and the gap — :func:`unisex_gap`, about
+13% of income on the shipped anchor — is the systematic technical surplus that the
+eight-year profit-sharing rule requires to flow back to policyholders, which in this
+model it does through the revalorisation rate ``nu``. Pricing a male life on the female
+table *and* projecting him on it makes the prudence margin invisible; projecting him on
+the male table without crediting the surplus back shows a permanent retained profit the
+rule does not allow.
+
+.. rubric:: Two mortality bases: table and scenario
+
+The notes' worked example is not a probability-weighted run. It is a **scenario**: "the
+annuitant dies in month 25 — the 26th month of service — and the reversionary survives
+throughout", evaluated at ``l_a = 0`` from time 26 and ``l_r = 1`` throughout. The rest
+of the notes projects on an expected basis. Both readings are shipped, and which one applies is a model point
+column — the same device :mod:`.PA_UK_S` and :mod:`.SPIA_US_S` use for the same reason:
+
+``mort_basis = "table"``
+    ``lives_if`` runs the monthly recursion off the shipped generational table. Model
+    points 2, 4, 5, 7, 8, 9, 10 and 11; point 2 is the worked configuration on this basis
+    and is the run to read for a realistic cash flow shape.
+
+``mort_basis = "scenario"`` **[std]**
+    ``lives_if(t, life)`` is the deterministic step function ``1{t <= death_mth(life)}``
+    — survival to time t, so a life dying in month ``d`` is alive at time ``d``, the
+    start of that month, and gone from time ``d + 1`` — with a blank or negative
+    ``death_mth`` meaning the life survives the whole projection. Model points 1, 3
+    and 6, which reproduce the worked example and its variants exactly.
+
+The scenario switch is a **[std]** modelling device, not a product feature; it exists
+because the notes' verification anchor is a scenario and retuning assumptions to force a
+probability-weighted run onto it would be dishonest. It never reaches the *pricing*
+side: :func:`tariff_lives` and :func:`annuity_factor` always run off the table.
+
+.. rubric:: Revalorisation is a calendar event, and it is pro-rated once
+
+``revalo_factor`` steps at each **31 December**, never on a policy anniversary, and the
+uplift reaches instalments payable from the following 1 January. The first step is
+pro-rated ``nu x (13 - M0)/12`` for the part-year of service, which degenerates to the
+full ``nu`` for a 1 January effective date. Both halves are notes' pitfalls: an
+anniversary convention holds the annuity at its initial level for twelve months instead
+of nine on the worked configuration and shifts every later step by three months, and
+dropping the pro-rata overstates the annuity for the whole of its remaining life, because
+``R(t)`` is a running product. ``nu`` is floored at zero, which is the only contractual
+bound any retrieved document states.
+
+The *frais sur encours de rentes* appear in **no** recursion here, by design: they bite on
+the *provision mathématique* and reduce the profit-sharing base — hence ``nu`` — and never
+an instalment. Netting them off an instalment would cut the annuitant's income, which no
+retrieved contract does.
+
+.. rubric:: The guarantee is a floor, the reversion is a second stream
+
+``payment_factor(t) = max(certain_floor(t), payment_factor_life(t))`` makes the *annuités
+garanties* an annuity-**certain floor** rather than a second stream: while the guarantee
+runs the full instalment is payable regardless of survival, and an additive construction
+would pay ``1 + l_a``. The *réversion* is genuinely a second stream, gated on
+``(1 - l_a(t))`` — the annuitant's survival to the **start** of month t — and **not** on
+``(1 - l_a(t + 1))``, its survival to the end: the survivor's first instalment falls in
+the month *after* the month of death, immediately after the *prorata d'arrérages* has
+settled it. Gating on the end of the month pays the reversion and the *prorata* in the
+same month, so the month of death is paid ``1 + delta`` times.
+
+The two options are **not cumulative**; :func:`check_options_xor` asserts no model point
+carries both, and :func:`option_coeff` raises if one does.
+
+.. rubric:: The month of death is paid in full
+
+``prorata_pp(t)`` is the accrued instalment settled on death. With
+``h(t) = t mod (12/m)`` complete months since the last payment date it is
+``((h(t) + 1)/(12/m)) x A(t)/m``, so at ``m = 12`` it is exactly **one full instalment** —
+the French rule is that instalments cease from the 1st day of the month *following* the
+death — and at ``m = 4`` a death in the first month of a quarter settles one third of the
+quarterly instalment. The ``(1 - gamma(t))`` gate suppresses it while the guarantee runs,
+the full instalment being payable there already, and the second term of
+:func:`prorata_factor` is the symmetric settlement on the reversionary's own death. There
+is no "with or without proportion" election in France: the *prorata* is the rule. On the
+unobserved ``advance`` variant nothing has accrued unpaid at death, so the *prorata* is
+zero **[std]**.
+
+.. rubric:: The taux technique is not a discount rate
+
+``i`` reaches the projection **only through** ``rho``: it prices the annuity at
+conversion, through :func:`annuity_factor`, and thereafter functions as a lifetime
+minimum guaranteed return. It appears in no cash flow recursion and is not a valuation
+rate. The best estimate discounts at the risk-free term structure, which this library
+does not compute at all — every ``technical-notes.md`` in it specifies *gross* liability
+cash flows and leaves discounting and reserves to a layer that consumes them.
+
+.. rubric:: There is no policyholder behaviour to model
+
+No lapse decrement, no dynamic behaviour formulas, no surrender value at any duration, no
+alteration of options and no premium flexibility. That is a cited product feature — the
+Code gives a *rente viagère* in payment no surrender value at all — and it is why this
+model has no ``lapse_rate`` of any kind. The one election that survives conversion is not
+a cash flow but an admission test: below the statutory commutation threshold the insurer
+may pay a capital instead, with the annuitant's agreement, so there is no annuity to
+project, and :func:`check_commutation_floor` rejects such a model point rather than
+projecting it. Behaviour otherwise enters the *basis*, not the projection: voluntary
+annuitants self-select for longevity, which is already inside an annuitant-experience
+table, and the unisex tariff deters male annuitants, which is the direction of
+``portfolio_male_share`` sitting below one half.
+
+.. rubric:: Sign convention
+
+The notes define ``CF(t)`` as total gross liability **outgo**, which is
+:func:`liability_cf`. :func:`net_cf` is its negative, the library-wide income-positive
+convention, so a ``result_cf()["net_cf"]`` column can be summed or compared across every
+model in the library. Both are published as columns rather than one being made to stand
+for the other. There is no premium income in the projection at all: the *capital
+constitutif* is a pricing input at the effective date, not a projected cash flow. The one
+component that runs the other way is :func:`arrerage_charges`, which the insurer
+**retains** out of each *quittance*: it is published as a positive column and
+**subtracted** in :func:`liability_cf`.
+
+--- product docs product-spec.md ---
+# Product Specification
+
+**Status:** Draft, 2026-08-26 (all cited sources accessed 2026-08-26).
+
+**Scope note.** This is a *standardized composite specification* assembled for reference
+liability cash-flow modeling of the French individual immediate life annuity — the
+*rente viagère immédiate*. It does not describe any single insurer's product. Facts
+carrying a source tag — [S#] (primary product documents) and [R#]
+(regulatory/actuarial references), both numbered per `_research/rente-viagere.md` and
+resolved in `sources.md` (same directory) — were extracted from the cited document.
+[REG-R#] tags resolve against the cross-product reference library
+`references/regulatory-and-actuarial-references.md` (its own R-numbering, frozen at
+R1–R49 and distinct from the product research file's). Values marked **[std]** are
+standardizations introduced for the reference implementation; each [std] table row
+carries a numbered footnote giving the rationale and, where the research recorded one,
+the observed range across insurers. Facts the research file could not verify are flagged
+[unverified] here too. French terms of art are kept in French and glossed on first use.
+Amounts are in euros and this document uses the English decimal point and thousands
+comma; quoted French text keeps its original comma decimal. The mechanics anchor is the
+Suravenir PER/PERP annuity [S2] [S3], with Carac [S1], Spirica [S4], CNP [S5] and
+Préfon-Retraite [S6] as the informative departures.
+
+---
+
+## Product overview and market role
+
+A *rente viagère immédiate* is the exchange of a *capital constitutif* (the converting
+capital) for a stream of *arrérages* (annuity instalments) payable while the annuitant
+lives. The same liability arises three ways and the mechanics differ only at the edges:
+as a standalone single-premium annuity contract [S1] [S8]; as the *liquidation en rente*
+of a retirement wrapper — a PER, an older PERP or Madelin, or a points régime
+[S2] [S3] [S4] [S5] [S6] [S9]; or as the *sortie en rente* of an *assurance vie*. No
+*assurance vie* notice describing that last route was retrieved, so its contract-specific
+detail is [unverified]; the pricing and payment mechanics below are common to all three.
+The PER route has a statutory anchor: a plan must offer the possibility of acquiring a
+*rente viagère* at maturity with a reversion option, and the *versements obligatoires*
+compartment must be liquidated as an annuity [REG-R34] [S4].
+
+Four structural facts hold across every retrieved carrier and a model must not
+parametrize them away. **Payment is *terme échu* — in arrears** [S1 Art. C13] [S2] [S3]
+[S5] [S6] [S7 Art. 6.3] [S9]; no retrieved French document offers a *terme à échoir*
+option, a real difference from the UK market where both conventions are standard.
+**There is no contractual indexation**: no inflation-linked, LPI-equivalent or
+fixed-percentage escalating annuity appears anywhere in [S1]–[S9], and uprating is
+*revalorisation* out of the *participation aux bénéfices* (profit sharing) —
+discretionary, annual and non-negative, not an escalation guarantee. **There is no
+surrender after liquidation**: "les rentes viagères immédiates ou en cours de service ne
+peuvent comporter ni réduction ni rachat" [R8, verbatim](#frlib-rente_viagere-r8), the capital being *aliéné*
+(alienated), with the statutory commutation of a small annuity as the single exception
+[R9] [R10]. And **the mortality basis is annuitant-experience, generational and
+floored**: the homologated tables are **TGH05** (male) and **TGF05** (female), applicable
+to *contrats de rente viagère* from 1 January 2007 [R1 art. 2, verbatim](#frlib-rente_viagere-r1) [REG-R21], and
+an insurer using its own certified table may never price an annuity below what the
+appropriate homologated table would give [R3, verbatim](#frlib-rente_viagere-r3) — a one-sided floor, and the
+single most important structural fact about French annuity pricing.
+
+On top of those sits the mechanic with no counterpart in the UK or US siblings: **the
+tariff must be unisex while the mandatory tables remain sex-distinct**. Where a single
+homologated table is applied to all lives it must be "la table appropriée conduisant au
+tarif le plus prudent" [R3, verbatim](#frlib-rente_viagere-r3) — for an annuity, the female table TGF05. This
+composite therefore prices every life on TGF05 and carries the resulting systematic
+surplus on male lives back to policyholders through the *participation aux bénéfices*,
+which is what the ministry says happens in practice [R17] [R18].
+
+The representative design is Suravenir's [S2] [S3]: single premium; monthly, *terme
+échu*; priced on both heads' ages, the annuitant-experience generation table in force at
+the effective date and an explicit *taux technique*; a mutually exclusive option set of
+*réversion*, *annuités garanties* and *rentes par paliers*; no surrender; statutory
+commutation below the art. A. 160-2 floor; annual discretionary uplift at 31 December;
+and a charge structure of a percentage on the instalment plus a percentage on the annuity
+fund. The chassis choice is **[std]**.
+
+---
+
+## Representative specification
+
+### Product identity and issue rules
+
+| Parameter | Representative value | Basis |
+|---|---|---|
+| Design type | Single-premium immediate lifetime annuity on one head, *capital aliéné*, participating through *revalorisation* | [S2] [S3] [S8]; chassis **[std]** (1) |
+| Legal wrapper | Standalone *contrat de rente viagère*, or the *liquidation en rente* of a PER / PERP / points régime | [S1] [S2] [S3] [S4] [S5] [S6] [S8] [S9] [REG-R34] |
+| Premium | One *capital constitutif* at conversion; no additions afterwards | [S2] [S3] [S8] |
+| Minimum capital | €30,000 | [S8]; adoption **[std]** (2) |
+| Entry-age band | 50–85 at the effective date | [S1 Art. C5, C8, C12]; adoption **[std]** (3) |
+| Minimum annuity issued | €40 per month. Préfon adds the €120-per-quarter equivalent and measures the floor *before* the reversion and dependency options [S6 Art. 5.2.3 b)]; AG2R publishes the monthly figure alone, with no quarterly equivalent and no measurement basis [S8] | [S6 Art. 5.2.3 b)] [S8] |
+| Statutory commutation threshold | €110 per month including *majorations légales*, multiplied by the number of months in the payment period | [R10 art. A. 160-2](#frlib-rente_viagere-r10) |
+| Effective date | 1st day of the civil month following receipt of the complete liquidation file | [S2] [S3] [S6] |
+| Irrevocability | The annuity election and every option chosen with it are irrevocable | [S1 Art. C15, C16] [S2 pt 10.e] [S3 pt 11.d] [S4 §7.3] [S5] [S6 Art. 5.4.3] [S8] |
+| Surrender value | **None, ever** | [R8, verbatim](#frlib-rente_viagere-r8) [S1 Art. C3] |
+| Currency | EUR | [S1]–[S9] |
+| Renonciation | 30 calendar days, full refund within 30 days | [S1 Art. C7] [S7 encadré §1] [REG-R29] |
+| Prescription | 2 years; 10 years where the beneficiary is not the member | [S1 Art. C20] |
+
+Footnotes to [std] rows:
+
+1. The Suravenir annuity [S2] [S3] is the cleanest structural representative of the
+   eight retrieved carriers: it publishes the option set, the payment convention, the
+   technical rate, the charge structure and the profit-sharing rule in operative terms.
+   Carac's *capital réservé* fork [S1] and CNP's dependency doubling [S5] are genuine
+   alternative shapes and are documented under Variations rather than defaulted.
+2. Only one retrieved document states a minimum capital at all [S8]. Carac sets its
+   minimum by board decision [S1]; the wrapper-exit contracts inherit the wrapper's
+   accumulated value and state none [S2] [S3] [S4] [S5] [S6]. €30,000 is adopted so the
+   model has a bounded premium domain.
+3. Only Carac publishes an entry-age band (50–85, top-ups to 85, minimum age 50 for
+   *entrée en jouissance*) [S1 Art. C5, C8, C12]. The wrapper-exit contracts state no
+   band, the liquidation age being governed by the wrapper [S2]–[S6] [REG-R34]. 50–85 is
+   adopted so the model has a bounded issue-age domain; it also keeps every model point
+   inside the generational tables' usable region, where the construction document states
+   rates exist for age + generation > 1995 [R19].
+
+### Conversion basis — table, taux technique and the taux de rente
+
+| Parameter | Representative value | Basis |
+|---|---|---|
+| Mortality tables | **TGH05** (male) / **TGF05** (female), homologated by the arrêté du 1er août 2006, mandatory for *contrats de rente viagère* from 1 January 2007 | [R1 art. 2, verbatim](#frlib-rente_viagere-r1) [REG-R21] |
+| Table nature | Prospective **generation** tables: a rate is indexed by age *and* year of birth, so the mortality trend is inside the table and no separate improvement scale applies | [R1] [R19]; ages 0–120, generations 1900–2005 [R25, secondary](#frlib-rente_viagere-r25) |
+| Permitted alternative | The undertaking's own table, by sex or not, built on its own or demographically equivalent experience and certified by an actuary independent of the undertaking | [R3, verbatim](#frlib-rente_viagere-r3) [REG-R23] |
+| Experience-table floor | For *rentes viagères*, a tariff on an experience table may never be lower than the tariff the appropriate homologated table would give | [R3, verbatim](#frlib-rente_viagere-r3) |
+| Single-table rule (unisex) | Where one homologated table is applied to all lives it must be "la table appropriée conduisant au tarif le plus prudent" — for an annuity, **TGF05** | [R3, verbatim](#frlib-rente_viagere-r3) [R25, secondary](#frlib-rente_viagere-r25) |
+| Tariff table used here | TGF05 for every life, regardless of sex | [R3] [R17] [R18]; adoption **[std]** (4) |
+| *Taux technique* (technical rate) | 0.00% | [S2 pt 10.d] [S3 pt 11.e] |
+| Regulatory ceiling on the *taux technique* | min(3.50%, 60% × TME six-month average), on a 0.25-point ladder floored at zero, sticky to ±0.10 / ±0.35 point moves, three months to implement | [R4] [R5] [REG-R17] |
+| Ceiling level in force | 2.00%, monthly reference TME 3.90%, at 31 July 2026 | [R21, secondary tracker](#frlib-rente_viagere-r21) (5) |
+| *Taux de rente* (annuity rate) at age 65 | **3.30%** of the capital per annum, unisex basis | **[std]** (6) |
+| Same rate on the male table TGH05 | **3.73%** — i.e. a male priced on his own table would receive **13.0%** more income | **[std]** (7) |
+
+4. The Code does not create a unisex table; it forces the single table used to be the more
+   prudent of the two sex-specific ones [R3]. The chain runs directive 2004/113/CE → the
+   CJEU ruling of 1 March 2011 in case C-236/09 *Test-Achats* → the loi du 26 juillet 2013
+   amending art. L. 111-7 [R17] [R18]; the eight-year statement itself — that the
+   resulting surplus must in substantial part return to policyholders — is made in
+   [R17] alone. [R18] cites art. A. 132-11 for the redistribution and describes unisex
+   pricing as "mutual solidarity", but states neither the horizon nor "in substantial
+   part". The judgment
+   was not retrieved [R16], so the cut-off convention is [unverified] — the boundary is
+   rendered "après le 20 décembre 2012" [R18] [R25] and "21 décembre 2012" [R17], and
+   **the model must not depend on the boundary day**. No retrieved product document names
+   TGH05 or TGF05 explicitly; the table is always referenced generically [S2] [S3]
+   [S7 Art. 5.3].
+5. A commercial tracker, not an official publication; an order of magnitude, to be
+   re-derived from the TME before being relied on [R21]. The ACPR's own study could not be
+   fetched (HTTP 403, two attempts); its abstract reports that zero-technical-rate
+   contract families dominate every commercialisation cohort [R20].
+6. **No French insurer publishes an annuity rate card** — no *taux de rente*, no annuity
+   factor, no specimen annuity anywhere in [S1]–[S9] — and Spirica states expressly that
+   "L'Assureur ne garantit pas le montant de la Rente avant la liquidation sous forme de
+   rente" [S4 §7.3.2.3]. 3.30% is therefore a standardization, but not an arbitrary one:
+   at a 0.00% *taux technique* [S2] [S3] the rate is the reciprocal of the annuity factor,
+   i.e. of residual life expectancy. [R19] publishes TGF05 life expectancy at 60 of 30.6
+   years (generation 1936), 40.4 (2005) and 32.0 for a female annuitant aged 60 in 2006
+   (generation 1946); linear interpolation in generation reproduces that third point to
+   0.02 years and gives 34.15 for generation 1961. Stepping to 65 on a **[std]** five-year
+   survival of 0.985 gives a factor of about 29.63 and a raw rate of 3.375%; 3.30% carries
+   an implicit loading of about 2% at a level no source publishes.
+7. Same construction on the male figures of [R19] — 26.8 (1936), 36.7 (2005), 28.4 at 60
+   in 2006 — giving 30.39 years at 60 for generation 1961, a factor of about 26.25 at 65
+   on a **[std]** five-year survival of 0.970, and 3.73% after the same loading. Deputies
+   put the male disadvantage at "environ 15 %" [R17] and "jusqu'à 20 %" [R18]; both are
+   the questioners' assertions, not the ministry's, and both are [unverified]. The 13.0%
+   here is of the same order and is **[std]**, not a market observation.
+
+### Payment of the arrérages
+
+| Parameter | Representative value | Basis |
+|---|---|---|
+| Payment frequency | Monthly | [S2] [S3] [S6]; representative choice **[std]** (8) |
+| Payment timing | *Terme échu* (in arrears) | [S1] [S2] [S3] [S5] [S6] [S7] [S9] |
+| First instalment | End of the first civil month of service; the annuity takes effect on the 1st of a civil month | [S2] [S3] [S6] |
+| Cessation | Instalments "cessent d'être dus à compter du premier jour du mois qui suit le décès" — the arrérage of the month of death is due in full | [S6] |
+| *Prorata d'arrérages* | Arrears accrued and unpaid at death belong to the heirs; an overpayment is owed by the estate | [S1 Art. C17.2] [S7 Art. 7.3] |
+| De-minimis on the *prorata* | €15 in both directions | [S1 Art. C17.2] |
+| Proof of life | Annual *attestation valant certificat de vie* plus a birth extract under three months old, returned within 30 days, failing which service is suspended from the following month until it arrives | [S2] [S3]; [S1 Art. C13] [S7 Art. 6.3] |
+| Periodicity change | The insurer may change the payment periodicity, including for annuities already in payment | [S7 Art. 6.3] |
+| *Terme à échoir* | Not offered by any retrieved carrier; retained as an unobserved model variant only | **[std]** (9) |
+
+8. Observed frequencies: monthly [S2] [S3] [S6]; quarterly [S5] [S7] [S9]; semi-annual
+   only, on 30 June and 31 December [S1 Art. C13]; the annuitant's choice of all four
+   [S4] [S8]. Monthly is modal among the wrapper-exit contracts and is the finest grid, so
+   every coarser frequency is a restriction of it. The commutation threshold scales with
+   the periodicity [R10], so frequency is not a presentational choice.
+9. Every retrieved contract pays in arrears. The advance convention is kept as a switch
+   only because the payout chassis is shared with the UK and US siblings; it is **not** a
+   French product feature, and the one shipped model point that sets it — point 11, at a
+   1.00% *taux technique* — exists to exercise the branch, not to represent an observed
+   contract. On that branch the *prorata d'arrérages* is zero **[std]**: the instalment
+   covering the month of death was paid at the start of it, so nothing has accrued unpaid.
+
+### Charges
+
+Three distinct deductions exist, and every retrieved contract uses one, two or none of
+them. The terminology is not standardized — "frais sur arrérages de rentes", "frais de
+quittances", "frais de gestion sur arrérages" and "frais de transformation en rente" all
+denote a deduction from the instalment [R24] — so a model reads each contract's own
+definition rather than a market label.
+
+| Parameter | Representative value | Basis |
+|---|---|---|
+| *Frais d'arrérages* (per instalment) | **3.00%** of each gross *quittance d'arrérages* | [S5 encadré] [S7 Art. 17.3]; adoption **[std]** (10) |
+| *Frais sur encours de rentes* (annual, on the annuity fund) | **0.80%** a year | [S2]; adoption **[std]** (11) |
+| Where the *frais sur encours* bite | On the *provision mathématique* backing the annuity, reducing the profit-sharing base — **not** the guaranteed annuity | [S1 Art. C9] [S2] [S3] [S5] [S6] [S7] |
+| Cap expressed in social-security units | Spirica caps any annuity-service fee at 1% of the *Plafond Mensuel de Sécurité Sociale* per instalment while setting the rate itself at 0% | [S4 §7.3.2.3] |
+| Entry charge on the capital | Out of scope: the capital modelled is the amount actually applied to the annuity, net of any entry charge | [S1] [S6] [S7 Art. 17.1] |
+
+10. Observed *frais d'arrérages*: 3% maximum per instalment [S5 encadré]; 3% as *frais de
+    transformation en rente* [S7 Art. 17.3]; **0.00%** at Suravenir [S2] [S3], Spirica
+    [S4], Préfon [S6: "Il n'y a pas de frais prélevés sur les rentes servies"] and Carac
+    [S1 encadré: "Autres frais: néant"]; named without a figure at AG2R [S8]. The press
+    reports "around 3%", or a flat €2–5 per instalment at one insurer [R23] [R24, both
+    secondary, 2 April 2015 — [unverified]]. The composite takes 3% because a non-zero
+    rate exercises the mechanic; zero is a parameter setting, not a different engine.
+11. Observed *frais sur encours de rentes*: 0.80% [S2]; 0.68% [S3]; 1% maximum a year on
+    the *capitaux constitutifs de rente* [S5]; 2.3% maximum on the annuity support [S4];
+    0.55% on *provisions mathématiques* at 31 December [S1 Art. C9]; 0.50% a year on
+    managed savings [S7 Art. 17.2]; 0.70% maximum of technical provisions plus 2% of the
+    net financial income of the PTS assets [S6 Art. 12]. Press range 0.60%–0.90%
+    [R23, secondary](#frlib-rente_viagere-r23). 0.80% is the modal published figure among the wrapper-exit
+    contracts.
+
+### Revalorisation of the annuity in payment
+
+| Parameter | Representative value | Basis |
+|---|---|---|
+| Mechanism | Annual *participation aux bénéfices* credited to the annuities in payment, increasing the annuity for the remainder of its life | [S2 pt 10.f] [S3] [S4 §7.3.2.3] |
+| Date | 31 December each year; the uplift reaches instalments payable from the following 1 January | [S2 pt 10.f]; the 1 January application is a **[std]** convention (12) |
+| First-year pro-rating | Annuities in service for less than one year at 1 January are revalorised pro rata temporis from the effective date to 31 December | [S3] |
+| Contractual floor | Zero — every retrieved formulation is non-negative | [S1 Art. C11] [S2] [S3] [S4] [S7 encadré §3–4] |
+| Guarantee status | **None.** A discretionary increase is not an escalation guarantee, and no retrieved contract promises a rate or a formula in advance | [S1]–[S7]; see also the ceilings on rates that *may* be guaranteed in advance [R6] [REG-R18], whose percentages are [unverified] |
+| Profit-sharing account | Built for the *rentes en cours de service* under point III of art. A. 132-11, "en incluant le résultat technique généré par ces mêmes rentes"; the attribution is "100 % du solde créditeur du compte de participation aux bénéfices" | [S3, verbatim] [R7] [REG-R15] |
+| Statutory frame | A life insurer must share technical and financial profits; sums placed in the *provision pour participation aux bénéfices* must reach policyholders within eight financial years | [REG-R14] [R7 art. A. 132-16, verbatim](#frlib-rente_viagere-r7) [REG-R16] |
+| Assumed rate | **1.50%** a year | **[std]** (13) |
+
+12. [S2] fixes the credit date ("Chaque année, au 31 décembre, les rentes servies sont
+    majorées de la participation aux bénéfices") but no retrieved document says which
+    instalment first carries the increase. The composite applies it from 1 January, so the
+    December instalment of the crediting year is paid at the old level; the alternative
+    reading is a documented ambiguity, not a modeled option.
+13. No retrieved document publishes a revalorisation rate, formula or history. The rate is
+    discretionary, fed by the annuities' own technical result including the TGF05 prudence
+    margin [S3] [R17] and reduced by the *frais sur encours* [S1] [S2] [S5]; 1.50% is a
+    round placeholder between the 0.00% *taux technique* and the 2.00% ceiling [R21], with
+    the floor of zero as the only cited bound. A points régime has no contractual profit
+    sharing at all and moves annuity levels through the *valeur de service du point*
+    [S6].
+
+### Options elected at conversion
+
+All options are elected at conversion, are irrevocable, and are **not cumulative** at the
+anchor carrier: "les options ne sont pas cumulatives et … le choix est irrévocable"
+[S2 pt 10.e] [S3 pt 11.d].
+
+| Option | Representative rule | Basis |
+|---|---|---|
+| *Réversion* (survivor continuation) | A named reversionary receives a taux de réversion δ of "la rente atteinte à la date du décès", for life, from the 1st day of the **month or quarter** following death [S6] — the 1st day following death at [S1 Art. C12] | [S2] [S3] [S1 Art. C12] [S6 Art. 5.4.3] |
+| Available reversion rates | Any percentage from 1% to 100% | [S2] [S3]; representative snapshot **60%** **[std]** (14) |
+| Cost of the reversion | A definitive coefficient on the annuitant's own annuity, keyed on the reversion rate and the age difference by birth-year *millésime* | [S6, published table]; adoption **[std]** (15) |
+| Definitiveness | The reduction stands even if the reversionary predeceases the annuitant | [S6 Art. 5.4.3, verbatim] |
+| Recalculation | Where the surviving spouse or PACS partner at death is not the one named at liquidation, the annuity is recalculated on the beneficiary's age at the date of death | [S2] [S3]; out of model scope **[std]** (16) |
+| *Annuités garanties* (guaranteed period) | Instalments continue to the designated beneficiaries for the balance of the term if the annuitant dies inside it, at the same amount; if the annuitant survives the term the annuity continues for life with no further beneficiary | [S2] [S3] [S4] |
+| Guaranteed-period range | Minimum 5 years; maximum the lesser of 25 years and the annuitant's life expectancy at the effective date minus 5 years; chosen in 5-year steps | [S2] [S3] [S4 §7.3.2.2] [S9] (17) |
+| Guarantee vs reversion | Mutually exclusive | [S2] [S3]; representative rule **[std]** (18) |
+| *Rente par paliers* (stepped annuity) | The annuity is a level-within-step function of duration, the first step running 5 or 10 years | [S2 pt 10.e] [S3 pt 11.d] |
+| Published *paliers* schemes | Increasing: 100% → 200%, or 100% → 125% (equal second step) → 150%. Decreasing: 100% → 50%, or 100% → 75% (equal second step) → 50% | [S2] [S3] |
+| *Rente dépendance* (dependency doubling) | Out of representative scope | [S5] [S6]; scope **[std]** (19) |
+| Indexation | Not offered by any retrieved carrier | [S1]–[S9] |
+
+14. Observed reversion menus: 1%–100% free-form [S2] [S3]; 50%–150% in 10-point steps, or
+    50%–100% when combined with guaranteed annuities [S4 §7.3.2.2]; 100 / 80 / 60% [S5];
+    60 / 80 / 100% [S6] [S9]; 50 / 60 / 100% with the reversionary aged 50–85
+    [S1 Art. C16]; 5%–100% plus a *réversion majorée* to 200% [S8]. 60% appears in five of
+    the eight and 100% in all eight; 60% is the snapshot because it is modal and because
+    the only published cost table [S6] is keyed on it. *Réversion croisée* appears in no
+    retrieved document — [unverified].
+15. Préfon-Retraite publishes the only age-difference coefficient table found
+    [S6 Art. 5.4.3], reproduced in `technical-notes.md`; CRH publishes flat coefficients of
+    92.5 / 90 / 87.5% for 60 / 80 / 100% with no age-difference dimension [S9]; Carac says
+    only that the reduction follows "un tarif spécial établi selon la réglementation en
+    vigueur" [S1 Art. C16]. Adopting the Préfon table is **[std]**: it was built for a
+    points régime and its coefficients apply to points, not to a euro annuity.
+16. Modeling a change of spouse between liquidation and death needs marriage-state
+    modeling a single-policy model point cannot carry. A named reversionary with
+    attributes fixed at conversion is the only basis the reference model implements.
+17. Three independent primary documents apply the "life expectancy minus 5 years" cap
+    [S2] [S3] [S4] and one attributes it to art. A. 335-1 [S4]. The retrieved text of
+    A. 335-1 in its 2012–2016 version [R2], of its successor A. 132-18 [R3] and of all
+    fourteen amending points of the arrêté du 1er août 2006 [R1] were checked and **do not
+    contain it**: observed market practice with an unlocated legal source, **[unverified]**
+    as a statutory rule.
+18. Suravenir's options are not cumulative [S2] [S3]. Spirica sells a combined *rente
+    viagère réversible à annuités garanties* with two ranked beneficiaries and reversion
+    capped at 100% in that combination [S4]. The exclusive rule is the anchor carrier's
+    and keeps the death-benefit state machine to a single branch.
+19. CNP doubles the annuity on recognised dependency, electable at liquidation before the
+    70th birthday and only on a non-reversible annuity, with the definition, pricing and
+    medical selection "en vigueur à la date de liquidation" — not fixed by the contract
+    [S5]. Préfon publishes the whole rider: eligibility under 70; a benefit equal at all
+    times to the annuity served; a monthly contribution deducted from the annuity of 3%
+    (55–60), 4% (61–65) or 5% (66–70) with a 12% expense loading; a 4-ADL plus psychiatric
+    grid scored 0–10 with 6–10 accepted; waiting of one year, three for mental causes,
+    none after an accident; payment from six months after recognition, three if accidental
+    [S6 Art. 5.4.4, Annexe 2]. AG2R doubles with no figures published [S8]. Dependency
+    incidence and duration belong to the `dependance` product.
+
+### Taxation of the arrérages — context, not a liability cash flow
+
+Policyholder taxation does not enter the insurer's liability cash flows and is recorded
+for completeness.
+
+| Parameter | Representative value | Basis |
+|---|---|---|
+| Regime for an annuity bought with a capital | *Rente viagère à titre onéreux* (RVTO): only a fraction of each instalment is taxable, fixed once and for all by the annuitant's age at *entrée en jouissance* | [R13 CGI art. 158, 6](#frlib-rente_viagere-r13) [R15] |
+| Taxable fractions | 70% under 50; 50% from 50 to 59; 40% from 60 to 69; 30% at 70 and over | [R13]; corroborated by [S7 fiscal annexe] and [S8] |
+| Fixing the age | For an immediate annuity, the contract date or the date the funds are handed over; for a deferred annuity, the date payments actually begin. For a spousal reversion the **elder** spouse's age applies throughout, before and after the first death | [R14] |
+| Regime for a retirement annuity funded by deducted contributions | *Rente viagère à titre gratuit*: taxed as a pension after the 10% abatement, capped at €3,850 per household and floored at €393. PER compartments C1 → RVTG, C1bis → RVTO, C3 → RVTG and annuity-only | [R13 art. 158, 5-a](#frlib-rente_viagere-r13) [R15] [S2 tax table] [S6 annexe fiscale] |
+| Social levies | RVTO: 17.20% (CSG 9.2% + CRDS 0.5% + solidarity levy) on the taxable fraction only. RVTG: CSG 8.3% / 6.6% / 3.8% or exempt, CRDS 0.5%, CASA 0.3% | [S6 annexe fiscale III] [S2] [S7] |
+| Conversion of an *assurance vie* into an annuity | Whether accumulated gains are taxed at conversion is **[unverified]** — no retrieved document covers it | — |
+
+---
+
+## Contractual mechanics
+
+### Conversion of the capital
+
+The *capital constitutif* C is converted once, at the effective date, into a gross annual
+annuity. The retrieved documents agree on the inputs and never on the output. Suravenir
+lists them at point 10.d: the adherent's age; the reversion beneficiary's age where
+applicable; the options and parameters chosen; "la table de mortalité des rentiers en
+vigueur à la date d'effet de la rente"; and "un taux d'intérêt technique de 0,00 %" [S2].
+Spirica adds the *Valeur Atteinte* net of levies, the dates of birth of both heads, the
+periodicity, the number of guaranteed annuities and "le taux d'intérêt technique en
+vigueur" [S4 §7.3.2.3]; La France Mutualiste's *barème* "tient compte … des tables
+prospectives de génération et du taux d'intérêt technique en vigueur" and may change
+in-year if either moves [S7 Art. 5.3]; CNP converts on "les bases techniques en vigueur
+au moment de la demande de liquidation" [S5].
+
+Two things follow. **The dates of birth, not the ages, are the pricing keys**: the table
+is generational, so the annuitant's *millésime* selects the column and the age selects
+the row. And **the annuity is not guaranteed before liquidation** [S4 §7.3.2.3] — the
+conversion rate is a pricing snapshot, not a contractual promise, so every *taux de
+rente* in this library is **[std]**. Where an option is elected the gross annuity is
+reduced by a definitive coefficient; for *réversion* Préfon's published table
+[S6 Art. 5.4.3] runs from 0.93 (reversionary eight or more years older, 60% reversion)
+down to 0.24 (45 or more years younger, 100%) and is reproduced in `technical-notes.md`.
+
+### Payment of the arrérages, and what death does to the last one
+
+The annuity takes effect on the 1st day of a civil month [S2] [S3] [S6] and is paid
+*terme échu*. Instalments "cessent d'être dus à compter du premier jour du mois qui suit
+le décès" [S6] — so **the arrérage of the month of death is due in full**, and on a
+monthly frequency the estate receives one whole instalment for the month in which the
+annuitant died. On a coarser frequency the same rule produces a stub: arrears accrued and
+unpaid at death belong to the heirs, an overpayment is owed by the estate, and Carac
+applies a €15 de-minimis in both directions [S1 Art. C17.2] [S7 Art. 7.3]. This is the
+opposite default from the UK sibling, where an arrears policy "without proportion" pays
+nothing for the final partial period; in France there is no "proportion" option to elect,
+because the *prorata d'arrérages* is the rule.
+
+Payment is conditional on proof of life: an annual *attestation valant certificat de vie*
+plus a birth extract under three months old, returned within 30 days, failing which the
+annuity is suspended from the following month until it arrives [S2] [S3] [S1 Art. C13].
+
+### Revalorisation out of the participation aux bénéfices
+
+The statutory obligation is to share technical and financial profits with policyholders
+[REG-R14]; the mechanics live at arts. A. 132-10 to A. 132-17 [R7] [REG-R15]. The minimum
+*participation aux bénéfices* for a financial year is determined **globally, not contract
+by contract**, from a *compte de participation aux résultats* credited with the
+underwriting elements, 85% of the balance of a financial account and the reinsurance
+balance, the insurer retaining the greater of 10% of the credit balance and 4.5% of
+annual premiums [R7] [REG-R15] — that last clause was returned as a paraphrase and is
+**[unverified]**. Sums placed in the *provision pour participation aux bénéfices* must
+reach the *provision mathématique* or the policyholders "au cours des huit exercices
+suivant celui au titre duquel elles ont été portées" [R7 art. A. 132-16, verbatim](#frlib-rente_viagere-r7)
+[REG-R16].
+
+How that reaches the *arrérages* is stated operatively only once, and it is the sentence
+this composite is built on [S3, verbatim]:
+
+> Chaque année, Suravenir établit le compte de participation aux bénéfices des **rentes
+> en cours de service** conformément au point III de l'article A. 132-11 du Code des
+> assurances **en incluant le résultat technique généré par ces mêmes rentes**. La
+> participation aux bénéfices attribuée chaque année aux rentes de l'actif isolé du
+> contrat est égale à **100 % du solde créditeur** du compte de participation aux
+> bénéfices.
+
+Two consequences. The annuities' own mortality surplus — including the TGF05 prudence
+margin carried by every male life under the unisex rule — flows back into the annuities
+rather than into shareholders' funds, which is the mechanism the ministry describes
+[R17]. And the *frais sur encours de rentes* reduce that account, so they reduce the
+revalorisation and never the guaranteed annuity [S1] [S2] [S5] [S6] [S7].
+
+The increase is credited at 31 December [S2 pt 10.f], pro rata temporis from the
+effective date for annuities in service less than a year at 1 January [S3], and is
+non-negative in every retrieved formulation. **A discretionary increase is not an
+escalation guarantee.** What may be guaranteed in advance is capped separately, at the
+lower of 150% of the maximum technical rate and the higher of 120% of that maximum and
+110% of the average rates credited over the two preceding years, for at least six months
+and at most to the end of the following financial year [R6] [REG-R18] — **[unverified]**
+as to the exact percentages. Art. A. 132-3 came back as a structured summary rather than
+verbatim text, and the research flags these percentages in the same breath as the
+A. 132-11 retained share, to be re-read before any of them is relied on. Nothing in this
+model depends on them: ν is a **[std]** scenario input and no rate is guaranteed in
+advance here.
+
+### Réversion, annuités garanties, rente par paliers
+
+If *réversion* is elected, on the annuitant's death a named reversionary receives δ × "la
+rente atteinte à la date du décès" for life [S2] [S3], starting from the 1st day of the
+"month or quarter" following death [S6] — the only retrieved dating of the reversion
+start, and a disjunction rather than a single rule; Carac dates it the 1st day following
+death [S1 Art. C12]. On a monthly *terme échu* basis the two limbs coincide, and the first
+reversion instalment is paid at the end of the month *after* the month of death,
+immediately after the *prorata d'arrérages* has settled the month of death. The two never
+overlap and never leave a gap. At a coarser frequency they part, and the composite reads
+the monthly limb — a **[std]** choice, recorded in the technical notes, that no retrieved
+document settles. The election reduces the annuitant's own annuity by a definitive
+coefficient: "Le choix de la réversion implique une réduction définitive, même si le
+bénéficiaire de la réversion vient à décéder antérieurement à l'Affilié(e)"
+[S6 Art. 5.4.3, verbatim]. If the reversionary dies first the annuitant's reduced annuity
+simply continues and no reversion is ever paid. Beneficiary rules vary — spouse, PACS
+partner or cohabitant [S1]; spouse or PACS partner by default, another named person
+otherwise but served only from age 25 [S6] — and Carac may refuse the option if it would
+drop either annuity below €77 a year [S1 Art. C16].
+
+If *annuités garanties* are elected, the annuity is paid to the annuitant and, on death
+within the term, to the definitively designated beneficiaries for the balance of the term
+at the same amount [S2] [S3] [S4]; if the annuitant survives the term, "le versement de
+la rente se poursuit jusqu'à son décès, sans autre bénéficiaire d'annuités garanties, ni
+de réversion possible" [S2] [S3]. It is an annuity-certain **floor** on one stream, not a
+second stream — the same shape as the UK sibling's guarantee period. **Commutation of the
+remaining guaranteed instalments to a lump sum is not offered by any retrieved French
+contract** [S2] [S3] [S4]; that this holds market-wide is [unverified].
+
+A *rente par paliers* is a level-within-step function of duration: Suravenir's four fixed
+schemes with a first step of 5 or 10 years [S2 pt 10.e] [S3 pt 11.d], or Spirica's
+free-form version where "Chacune des deux premières périodes de versement est limitée à
+10 ans" and "Le nombre de majorations ou de diminutions est au maximum de 2"
+[S4 §7.3.2.2]. It is **not** escalation: nothing compounds and the schedule is fixed at
+conversion.
+
+### No surrender, and the small-annuity commutation
+
+"Les assurances temporaires en cas de décès ainsi que les rentes viagères immédiates ou
+en cours de service ne peuvent comporter ni réduction ni rachat" [R8, verbatim](#frlib-rente_viagere-r8); Carac
+restates it in the contract [S1 Art. C3]. Once the annuity is liquidated the capital is
+gone: no surrender value at any duration, no *valeur de réduction*, no transfer. The
+statutory early-release cases at art. L. 132-23 belong to the accumulation phase of a
+retirement contract and do not survive liquidation [R8], as does the 5% penalty a
+*capitaux réservés* deferred contract charges before its tenth anniversary [S7 Art. 15].
+
+Art. L. 160-5 lets an insurer, "nonobstant toutes dispositions contractuelles
+contraires", transform or buy back annuities whose *quittances d'arrérages* fall below a
+minimum fixed by arrêté [R9, verbatim](#frlib-rente_viagere-r9). The current figure is **€110 a month**, "en y
+incluant le montant des majorations légales", under art. A. 160-2 in force since 22 July
+2023; for longer periodicities the threshold is "multiplié par le nombre de mois inclus
+dans la période de paiement" — €330 a quarter, €660 a half-year, €1,320 a year [R10].
+Art. A. 160-2-1, the PER-specific twin at €100 a month in force from 1 July 2021 to
+22 July 2023, is abrogated and the two regimes merged [R10]. The buy-back *barème* values
+the annuity on the *provision mathématique* computed with the tables and rates of the
+règlement ANC n° 2015-11 du 26 novembre 2015 [R10 art. A. 160-3](#frlib-rente_viagere-r10), and several contracts
+with the same insurer may be grouped to reach the threshold, the beneficiary then
+choosing between *rachat* and *transformation* [R10 art. A. 160-4](#frlib-rente_viagere-r10).
+
+Contracts implement it as an election at liquidation, not as an in-force option:
+"Lorsque le montant de la rente est inférieur au minimum défini à l'article A. 160-2 … la
+liquidation des droits pourra, **avec l'accord de l'assuré**, s'effectuer sous la forme
+d'un versement unique en capital" [S2]; the same at [S3]; CNP applies it to the reversion
+annuity too, with the *réversataire*'s agreement [S5]. Régime-specific floors sit above
+the statutory one and are not it: Préfon issues only annuities of at least €40 a month,
+measured **before** the reversion and dependency options [S6]; AG2R's minimum is €40 a
+month [S8]; CRH pays a lump sum below 500 points of reversion entitlement [S9]; Carac's
+option-level floor is €77 a year [S1 Art. C16]. The consequence for a reference model is
+that a model point whose gross monthly quittance is at or below €110 is not an annuity to
+project — it is a capital payment at outset.
+
+---
+
+## Riders and options
+
+A *rente viagère* has no riders in the US sense. Everything is elected at conversion,
+priced into the *barème*, and irrevocable thereafter [S1] [S2] [S3] [S4] [S5] [S6] [S8].
+
+**In scope (the representative option set):** payment frequency [S2] [S3] [S4] [S6] [S8];
+*réversion* at δ ≤ 100% with a definitive coefficient on the annuitant's own annuity
+[S2] [S3] [S6]; *annuités garanties* of 5 to min(25, e − 5) years in 5-year steps
+[S2] [S3] [S4] [S9], mutually exclusive with *réversion* [S2] [S3]; the four Suravenir
+*paliers* schemes with a first step of 5 or 10 years [S2] [S3].
+
+**Out of scope (listed for completeness):**
+
+- *Rente dépendance* — the doubling of the annuity on recognised dependency, offered by
+  CNP [S5], Préfon [S6] and AG2R [S8]; belongs to the `dependance` product.
+- *Capital réservé* — a death capital of at least 70% of the sums paid in that mode, net
+  of entry charges and plus accrued *bonification*, in exchange for a lower annuity
+  [S1 encadré, Art. C3, C17.1] [S7 encadré §2] — a genuine second product shape, the
+  French analogue of a return-of-premium annuity, not a rider. With it go the *aliénation*
+  of reserved capital into a deferred survivor annuity for a spouse aged at least 50
+  [S7 Art. 10] and Carac's conversion of a reserved holding to *capital aliéné*
+  [S1 Art. C15].
+- Recalculation of the reversion annuity where the surviving spouse at death is not the
+  one named at liquidation [S2] [S3]; *réversion majorée* to 200% [S8]; *réversion
+  croisée* (named in no retrieved document — [unverified]); and Spirica's combined *rente
+  viagère réversible à annuités garanties* with two ranked beneficiaries [S4].
+- Points régimes, whose annuity levels move through the *valeur de service du point*
+  rather than through a *participation aux bénéfices* [S6] [S9].
+- Legacy annuities carrying State *majorations légales*, uprated by arrêté and which must
+  be included when testing the small-annuity threshold [R22] [R10 art. A. 160-2](#frlib-rente_viagere-r10).
+
+---
+
+## Variations across insurers
+
+| Feature | Carac RVI [S1] | Suravenir PER/PERP [S2] [S3] | Spirica PER [S4] | CNP PER [S5] | Préfon-Retraite [S6] | AG2R Rente Universelle [S8] |
+|---|---|---|---|---|---|---|
+| Product shape | standalone immediate annuity (mutuelle) | PER / PERP exit | PER exit | PER exit | points régime, PER-eligible | standalone immediate annuity |
+| Minimum capital / annuity | board-set; option floor €77/yr | statutory A. 160-2 floor | statutory floor (€100 text, pre-2023) | "montant fixé par la réglementation" | €40/month issue floor | €30,000 capital; €40/month |
+| Entry ages | **50–85** | not stated | not stated | not stated | régime rules; dependency < 70 | not stated |
+| Payment frequency | **semi-annual only** (30 Jun / 31 Dec) | **monthly** | monthly / quarterly / half-yearly / annual | **quarterly** | **monthly** (since 31/07/2023) | monthly / quarterly / half-yearly / annual |
+| Timing | *terme échu* | *terme échu* | *terme échu* | *terme échu* | *terme échu* | not stated |
+| *Taux technique* | referenced, not published | **0.00%** | in force at conversion, capped by regulation | *bases techniques* of the day | points régime | not published |
+| *Frais d'arrérages* | **néant** | **0.00%** | **0%**, capped at 1% PMSS | **3% max per instalment** | **none** | named, no figure |
+| *Frais sur encours* | **0.55%** on PM | **0.80%** (PER) / **0.68%** (PERP) | **2.3% max** on the annuity support | **1% max/yr** on *capitaux constitutifs* | 0.70% max on provisions + 2% of PTS income | not published |
+| *Réversion* | 50 / 60 / 100%; reversionary 50–85; floor €77/yr | **1–100%**, recalculated on change of spouse | **50–150%** in 10-point steps (50–100% with guarantees) | 100 / 80 / 60% | 60 / 80 / 100% with published coefficients | **5–100%**, *majorée* to **200%** |
+| *Annuités garanties* | **none** | 5 yrs → min(25, e − 5), 5-yr steps, XOR reversion | ≤ e − 5; combinable with reversion | not offered | not offered | offered, durations not published |
+| *Rente par paliers* | none | **four fixed schemes** | free-form, ≤ 2 steps, each ≤ 10 yrs | none | none | none |
+| *Rente dépendance* | none | none | none | **doubling**, before 70, non-reversible only | **doubling**, 3/4/5% of the annuity by age band | doubling, no figures |
+| Death benefit otherwise | **capital réservé ≥ 70%** of net payments | none | none | none | reversion / orphan machinery | *capital décès* |
+| Revalorisation | annual *bonification* set by the board | PB at 31 Dec; PERP: **100% of the PB account credit balance** including the annuities' technical result | *compte de participation aux résultats* | art. 12.2 of the notice | **no contractual PB**; *valeur de service du point* | annual, on the euro fund's return |
+
+Why the representative choices were made:
+
+1. **Chassis.** Suravenir [S2] [S3] publishes the option set, the payment convention, the
+   technical rate, the charge structure and the profit-sharing rule in operative terms;
+   the others state some of those and never all. Research conclusion; adoption **[std]**.
+2. ***Terme échu* and monthly.** Not a choice: every retrieved carrier pays in arrears,
+   and monthly is the finest published frequency, so every other frequency is a
+   restriction of the same engine [S1]–[S9].
+3. **Reversion XOR guarantee.** The anchor carrier's rule [S2] [S3]. Spirica's combinable
+   design [S4] is implementable in the same engine by letting the certain-period floor
+   and the reversion stream coexist, with the reversion percentage capped at 100% in that
+   combination; it is documented, not defaulted.
+4. **Charges.** A non-zero *frais d'arrérages* (CNP's 3% [S5]) is taken with Suravenir's
+   *frais sur encours* (0.80% [S2]) so that both mechanics are exercised, even though no
+   single retrieved carrier charges both at those levels. An explicit composite; **[std]**.
+5. **Excluded chassis.** *Capital réservé* [S1] [S7] changes the death-benefit shape
+   entirely — a lower annuity, a death capital of at least 70% of the net sums paid in
+   that mode, and the right to alienate that capital later into a survivor annuity
+   [S7 Art. 10]. Points régimes [S6] [S9] move annuity levels through a *valeur de service
+   du point* no retrieved document publishes, and Préfon has no contractual profit sharing
+   at all [S6]; their published option-cost tables are used, their annuity mechanics are
+   not. Both are second chassis, not parameters.
+6. **
+
+--- product docs model.md ---
+# Implementation Notes
+
+**Status:** Draft, 2026-08-26. Built from
+[`products/rente_viagere/technical-notes.md`](technical-notes.md);
+the product it implements is specified in
+[`product-spec.md`](product-spec.md).
+
+> **This is a mechanics demonstration, not a pricing or reserving result.** The
+> contractual mechanics are sourced — the *terme échu* instalment, the rule that the
+> *arrérage* of the month of death is due in full [S6] [S1 Art. C17.2] [S7 Art. 7.3], the
+> *réversion* at δ of the *rente atteinte* from the 1st day of the month or quarter
+> following death and its definitive coefficient [S2] [S3] [S6 Art. 5.4.3], the *annuités garanties* as an
+> annuity-certain floor and their exclusivity with the *réversion* [S2] [S3] [S4], the four
+> *paliers* schemes [S2 pt 10.e] [S3 pt 11.d], the 31 December revalorisation date with its
+> first-year pro-rating and its zero floor [S2 pt 10.f] [S3], the *frais d'arrérages* per
+> *quittance* [S5] [S7 Art. 17.3], the *frais sur encours de rentes* biting on the
+> *provision mathématique* rather than on the instalment [S1 Art. C9] [S2], the absence of
+> any surrender value [R8], and the €110 commutation threshold [R10 art. A. 160-2](#frlib-rente_viagere-r10). Every
+> **rate** is a **[std]** standardization. TGH05/TGF05 are homologated by the arrêté du
+> 1er août 2006 [R1] [REG-R21] and annexed to the Code des assurances [R12], and this
+> library does not redistribute them, so the mortality basis shipped here is an
+> INSEE-shaped **generational proxy** [REG-R24] anchored so that the tariff annuity factor
+> reproduces the notes' placeholder *taux de rente* exactly. No French insurer publishes an
+> annuity rate card [S4 §7.3.2.3], so ρ is a model point input.
+
+## Run it
+
+```bash
+python products/rente_viagere/run.py         # the worked-example scenario
+python products/rente_viagere/run.py 2       # the same contract, expected basis
+```
+
+Three lines to the same thing:
+
+```python
+import modelx as mx
+model = mx.read_model("products/rente_viagere/Rente_FR_S")
+model.Projection[1].result_cf()
+```
+
+## The month index is 0-based
+
+`t` counts months from the effective date and the frame is `range(proj_len())`: `t = 0` is
+the first projected month — the first whole civil month of service, at the end of which the
+first *arrérage* falls due — and the last index is `proj_len() - 1`. `proj_len()` is
+therefore the **number** of months projected and `result_cf()` has exactly that many rows:
+708 on the worked anchor, `12 × (120 − 61)`, indexed `t = 0 … 707`. Month `t` runs from
+time `t` to time `t + 1`, and `duration(t) = duration_mth(t) // 12 = t // 12`,
+`policy_year(t) = t // 12 + 1`, `age(t, life) = x(0) + t // 12`.
+
+One cells keeps a different clock, deliberately. `lives_if(t, life)` is a **time-point**
+quantity — the probability that a life is alive at *time* `t`, with `t = 0` at the
+effective date — so month `t` opens at `lives_if(t)` and closes at `lives_if(t + 1)`, and
+`payment_surv_mth(t)` selects between them: `t + 1` in arrears, `t` in advance. That is
+what makes the *réversion* gate `1 − l_a(t)` and the *arrérage* of the month of death fall
+where it does, and it is why nothing in this model is ever indexed before time 0.
+`tariff_lives` is the same kind of object on the pricing clock. `result_pols()` publishes
+the **closing** survival, `lives_if(t + 1, life)`, in its `lives_if_1` and `lives_if_2`
+columns, because its rows are months and not time points.
+
+## Mortality is the model
+
+After conversion the contract has **no premiums, no surrender value at any duration, no
+account value and no policyholder option of any kind** [R8, verbatim](#frlib-rente_viagere-r8) [S1 Art. C3] [S2]
+[S3]. The only decrements are deaths. The model therefore has **no `lapse_rate` of any
+kind**, no `av_pp_at`, no `cv_pp`, no surrender-charge scale and no dynamic behaviour
+formulas, and a test asserts each of those names is absent rather than leaving it to
+inspection.
+
+The one election that survives conversion is not a cash flow but an **admission test**:
+below €110 a month, multiplied by the number of months in the payment period, the insurer
+may pay a capital instead, with the annuitant's agreement [R9] [R10 art. A. 160-2](#frlib-rente_viagere-r10) [S2]
+[S3] [S5] — so there is no annuity to project. `check_commutation_floor()` rejects such a
+model point rather than projecting it and reporting a small answer.
+
+## Shared chassis with `PA_UK_S` and `SPIA_US_S`, and where France parts
+
+The UK counterpart is
+[`PA_UK_S`](../../../uklib/products/pension_annuity/model.md) and the U.S. one
+[`SPIA_US_S`](../../../uslib/products/immediate_annuity/model.md), and the payout chassis
+is deliberately the same: a life-contingent instalment stream, a certain-period **floor**
+rather than a second stream, survival measured at the *payment point* rather than at the
+end of the month, and a second life gated on the first one's death. Shared names carry
+shared meanings — `annual_income`, `lives_if`, `lives_death`, `certain_floor`,
+`payment_factor`, `payment_surv_mth`, `cum_annuity_pp`, `annuity_pp`, `annuity_payments`,
+`pols_if`, `liability_cf`.
+
+Where France parts:
+
+| | `PA_UK_S` | `Rente_FR_S` |
+|---|---|---|
+| Mortality basis | ONS **period** table plus a separate improvement scale and a rated-age multiplier | **generational** table keyed on `(sex, birth_year, age)`; no improvement scale, no rating |
+| Tariff vs best estimate | one basis; income is a quote | **two** bases — a unisex tariff on the prudent table [R3], a sex-dependent best estimate, and the gap is profit-shared [R17] [REG-R16] |
+| Second life | dependant's stream at δ with an **overlap** rule against the guarantee | *réversion* at δ of the *rente atteinte*, gated on `1 - l_a(t)` — the annuitant's survival to the start of month t — never overlapping the guarantee because the options are exclusive |
+| Escalation | four bases including a path-dependent RPI ratchet | **revalorisation** — a discretionary calendar-year uplift, floored at zero, pro-rated in the first partial year — plus the four *paliers* schemes, which are steps and not escalation |
+| Death benefit | value protection, a refund measured against instalments already paid | ***prorata d'arrérages*** only: the month of death is paid in full; the design is *capital aliéné*, with no death capital |
+| Charges | priced into the annuity rate | ***frais d'arrérages*** retained out of **every** payment, so a genuine cash flow |
+
+### How far "shared" goes, counted
+
+"Shared chassis" is not "the same names". Of this model's **82** `Projection` cells, **40**
+— 49% — are also in `PA_UK_S` *and* `SPIA_US_S`; **38** have no counterpart in either,
+which is where the French product actually is: `taux_rente_tariff`, `taux_rente_own_table`,
+`unisex_gap`, `revalo_factor`, `palier_factor`, `prorata_pp`, `prorata_factor`,
+`arrerage_charges`, `certain_excess_years`, `guarantee_coeff`, `reversion_coeff`,
+`cal_year_index` and the rest. The overlap is the payout chassis; the remainder is France.
+
+The annuity amount itself is now `annual_income`, the twins' name, so all three libraries
+call the thing being paid the same thing. Five names that **both** twins carry are still
+absent here, for two different reasons:
+
+| Twin name | Absent because | Detail |
+|---|---|---|
+| `is_joint` | **spelled differently** | The FR model reads `reversion_pct() > 0` inline wherever the twins call `is_joint()`. A *réversion* is elected at liquidation *with* its rate δ, so "no second life" and δ = 0 are one state and a separate boolean would be a second spelling of the same fact |
+| `mort_rate_base` | **spelled differently** | In the twins it is the table lookup before the rating multiplier. Here the lookup is `mort_rate_at_age(table_sex, gen, x)` — three arguments, because the table is generational — and `mort_rate(t, life)` is that lookup and nothing else. There is no intermediate quantity left to name |
+| `rating_factor` | **feature absent** | No retrieved French source rates an annuity for health, postcode or condition. Art. A. 132-18 confines the tariff to a homologated table or an actuary-certified experience table [R3], and every medical selection any retrieved document describes sits on the *dépendance* rider [S5] [S6], not on the annuity. The UK enhanced/impaired market has no French counterpart in the sources |
+| `lives_if_last` | **feature absent** | The twins' last-survivor probability `l_a + l_d − l_a l_d` exists because a benefit turns on the last death. The French obligation is `max(γ(t), l_a(t+1)) + 1{δ>0}(1 − l_a(t)) l_r(t+1)` — the reversionary is served *only* if the annuitant died first — which is not a last-survivor probability, so `pols_if()` composes it inline rather than borrowing a name that would mean something else |
+| `lives_death_last` | **feature absent** | It is the last-death density that triggers UK value protection. A *capital aliéné* annuity has no death capital at all [R8]; the *prorata d'arrérages* is triggered by `d_a` and `d_r` separately |
+
+## The table is generational, so there is no improvement scale
+
+`mort_rate(t, life)` is a **pure table lookup**:
+
+```
+q(t, life) = mort_rate_at_age(sex(life), birth_year(life), age(t, life))
+```
+
+with nothing applied on top of it and no calendar-year argument. TGH05/TGF05 are
+prospective generation tables: `q(sex, generation, age)` already gives the rate the life
+will experience at that age [R1] [R19] [R25, secondary](#frlib-rente_viagere-r25). The trend is inside the table. An
+improvement scale on top of it — which the UK sibling needs, because its base table is a
+*period* table — double-counts the trend, so **`Rente_FR_S` has no `improve_factor` and no
+`improve_rate` cells and must not acquire one**.
+
+The *millésime* is a model point attribute and is **never derived from the projection
+year**. A period-table implementation reads the rate for age 66 in calendar year 2027 and
+walks diagonally across generations; a generational one reads `(g = 1961, x = 66)` whatever
+the projection year. Model points 2 and 10 are two annuitants aged 65 at entry with
+*millésimes* 1961 and 1963, and their rates at the same attained age differ by exactly two
+years of the table's own improvement.
+
+## The tariff table and the best-estimate table are different objects
+
+Art. A. 132-18 requires the single homologated table applied to all lives to be "la table
+appropriée conduisant au tarif le plus prudent" [R3, verbatim](#frlib-rente_viagere-r3) [REG-R23], which for an
+annuity is TGF05. `tariff_table_sex` is therefore `"F"` and the tariff is unisex. The
+projection meanwhile decrements each life on its **own** table, or on a **[std]** portfolio
+blend at `portfolio_male_share = 0.45` where the model point carries `mix`.
+
+```
+taux_rente_tariff()    = 1 / (annuity_factor("F") x (1 + rate_loading))
+taux_rente_own_table() = 1 / (annuity_factor(sex(1)) x (1 + rate_loading))
+unisex_gap()           = taux_rente_own_table() / rho - 1
+```
+
+On the worked anchor `unisex_gap()` is **13.03%**: a male 65 born 1961 priced on his own
+table would receive €472.47 a month instead of €418.00. That difference is the systematic
+technical surplus the ministry says must in substantial part return to policyholders within
+eight years [R17] [REG-R16] — which in this model it does, through ν. Collapsing the
+two tables destroys both halves of the mechanic: price him on TGF05 *and* project him on
+TGF05 and there is no surplus, hence no source for the revalorisation the contract shares
+[S3] [R7]; project him on TGH05 without crediting the surplus back and the model shows a
+permanent retained profit the eight-year rule does not allow.
+
+`annuity_factor` is also the **only** place the *taux technique* enters the model, through
+`v = (1 + i)^(-1/12)`. It prices the annuity and reaches the projection only through ρ. It
+is not a discount rate: the best estimate discounts at the risk-free term structure
+[REG-R4] [REG-R5] — the rule is carried on EIOPA's authority, neither Solvency II text
+[REG-R1] [REG-R2] having been retrievable — and a test asserts that no cash flow cells mentions
+`technical_rate` at all.
+
+## Two mortality bases: table and scenario
+
+The notes' worked example is a **scenario** — "the annuitant dies in month 25, the 26th
+month of service; the reversionary survives throughout" — while the rest of the notes projects on an expected
+basis. Both readings ship, as a model point column, which is the same device `PA_UK_S` and
+`SPIA_US_S` use:
+
+| `mort_basis` | `lives_if` | Model points |
+|---|---|---|
+| `table` | the monthly recursion off the shipped generational table | 2, 4, 5, 7, 8, 9, 10, 11 |
+| `scenario` **[std]** | the step function `1{t <= death_mth(life)}` on the survival-to-time-t clock, a blank or negative `death_mth` meaning the life survives | 1, 3, 6 |
+
+Point 2 is the worked configuration on the `table` basis and is the run to read for a
+realistic cash flow shape; point 1 is the same contract as a scenario and reproduces the
+notes row by row. The switch is a **[std]** modelling device, not a product feature, and it
+never reaches the pricing side: `tariff_lives` and `annuity_factor` always run off the
+table, because a scenario is a statement about one realisation and pricing is not.
+
+## Revalorisation is a calendar event, and it is pro-rated once
+
+`revalo_factor` steps at each **31 December** [S2 pt 10.f], never on a policy anniversary,
+and the uplift reaches instalments payable from the following 1 January **[std]**. The
+first step is pro-rated `ν × (13 − M0)/12` for the part-year of service [S3], which
+degenerates to the full ν for a 1 January effective date — model point 5 is that case. On
+the worked configuration, M0 = 4:
+
+```
+k(t) = 0 for t <= 8,  1 for 9 <= t <= 20,  2 for 21 <= t <= 32, ...
+R(t) = 1,  1.011250,  1.026419,  1.041815, ...
+```
+
+Both halves are notes' pitfalls. An anniversary convention holds the annuity at its initial
+level for twelve months instead of nine and shifts every later step by three months.
+Dropping the first-year pro-rata scales every later month by
+`(1 + ν)/(1 + ν(13 − M0)/12)` for the whole of the annuity's remaining life, because `R` is
+a running product. `check_revalo_roll_fwd()` rebuilds the index from its closed form and
+`check_calendar_index()` rebuilds `k(t)` from the calendar the model carries independently,
+so either mistake fails a check rather than merely a golden value.
+
+ν is floored at zero — the only contractual bound any retrieved document states [S1 Art.
+C11] [S2] [S3] — so `R` is non-decreasing and `check_revalo_floor()` asserts it. The *frais
+sur encours de rentes* appear in **no** recursion: they bite on the *provision
+mathématique* and reduce the profit-sharing base, hence ν, and never an instalment [S1 Art.
+C9] [S2] [S5] [S6] [S7].
+
+## The options, and their coefficients
+
+The technical notes carry κ as a model point attribute. It is **derived** here, because
+both of its values are derivable and a derived coefficient cannot drift out of step with
+the table that implies it:
+
+| Option | Cells | How |
+|---|---|---|
+| *Réversion* | `reversion_coeff()` | the published [S6 Art. 5.4.3] table, shipped as `reversion_coeff_table.csv` and keyed on the *taux de réversion* and the *millésime* difference |
+| *Annuités garanties* | `guarantee_coeff()` | `a / (a + certain_excess_years())` off the tariff table — the construction assumption (iv) describes |
+| Neither | `option_coeff()` returns 1.0 | |
+
+κ reduces the annuitant's own annuity **once, permanently, at conversion**. It does not
+also scale the reversion stream — the survivor receives δ of the *already reduced* annuity
+reached at death [S2] — and it is not released if the reversionary predeceases the
+annuitant: "une réduction définitive, même si le bénéficiaire de la réversion vient à
+décéder antérieurement" [S6 Art. 5.4.3, verbatim].
+
+The two options are **not cumulative** [S2] [S3]. `check_options_xor()` asserts no model
+point carries both, and `option_coeff()` raises rather than compounding two definitive
+reductions of the same annuity.
+
+`guarantee_coeff()` is **derived, not carried**. No retrieved document publishes the cost
+of *annuités garanties*, so an implementation has to choose between a flat model point
+attribute and a figure recomputed from the mortality basis; this one recomputes. The
+certain-period annuity factor exceeds the life factor by the sum over the guaranteed
+months of (1 − survival), which on the shipped basis is `certain_excess_years()` = 0.5431
+against a factor of 29.63 — hence **0.982002** at 15 years, and, the property a single
+figure cannot express, 0.9986 at 5 years and 0.9267 at 25. Assumption (iv) of the
+technical notes carries the same 0.9820 and the same 0.54-against-29.63 derivation, so the
+model and the notes agree; the coefficient moves with the table, which is why substituting
+a licensed basis moves it too.
+
+The *réversion* gate is `(1 − l_a(t))`, the annuitant's survival to the **start** of month
+t, and **not** `(1 − l_a(t + 1))`, its survival to the end: the survivor's first
+instalment falls in the month *after* the month of death, immediately after the *prorata
+d'arrérages* has settled it. Gating on the end of the month pays the reversion and the
+*prorata* in the same month, so the month of death is paid `1 + δ` times. [S6] states the reversion start as the
+1st day of the "month **or quarter**" following death, so a one-month gate at every
+frequency is a **[std]** reading of its monthly limb; it is exact at m = 12 and opens a
+quarterly reversion up to a quarter early. No shipped model point combines a *réversion*
+with m < 12, so nothing in the worked example turns on it. The verbatim
+"à compter du premier jour du mois qui suit le décès" [S6] belongs to the *cessation* of
+the annuitant's own instalments, which is where the technical notes quote it.
+
+The *paliers* are steps, not escalation: `palier_factor(t)` is a step function of duration
+and nothing compounds. The four published schemes are `inc1` 100→200%, `inc2`
+100→125→150%, `dec1` 100→50% and `dec2` 100→75→50%, with the second step "d'une durée
+égale" to the first [S2] [S3], which is why one number parameterizes both.
+
+## The month of death is paid in full
+
+```
+h(t)             = t mod (12/m)
+prorata_pp(t)    = ((h(t) + 1)/(12/m)) x A(t)/m
+prorata_factor(t)= d_a(t)(1 - gamma(t)) + delta (1 - l_a(t)) d_r(t)
+```
+
+At m = 12 that is exactly **one full instalment** — instalments "cessent d'être dus à
+compter du premier jour du mois qui suit le décès" [S6], and the accrued arrears belong to
+the heirs [S1 Art. C17.2] [S7 Art. 7.3]. Losing it, which is the UK sibling's default for
+the final partial period, understates the worked configuration's outgo by €429.04. At m = 4
+a death in the first month of a quarter settles one third of the quarterly instalment and
+in the second month two thirds; model point 6 is that case.
+
+The `(1 − γ(t))` gate suppresses the *prorata* while the *annuités garanties* run, the full
+instalment being payable there already — paying both double-pays the month of death. There
+is no "with or without proportion" election in France: the *prorata* is the rule. On the
+unobserved `advance` variant nothing has accrued unpaid at death, so `prorata_pp` is zero
+**[std]**.
+
+`pols_if(t)`, the expense weight, has a **one-month gap** in the month of an annuitant's
+death: the annuitant leg is already 0 and the reversion leg has not yet opened, so no
+maintenance expense is accrued in the month the *prorata* is settled. The notes' formula is
+implemented as written rather than smoothed; the gap is one month of a €30-a-year expense
+and it is flagged in the `pols_if` docstring so a reader meeting it in `result_cf()` knows
+it is intended.
+
+## Inputs are external files
+
+**Three** CSVs, in this directory beside `run.py` — not inside the model folder:
+
+```
+products/rente_viagere/
+  model_point_table.csv        <- inputs live here
+  mort_table.csv
+  reversion_coeff_table.csv
+  run.py
+  model.md
+  product-spec.md              <- the documents this model implements
+  technical-notes.md
+  sources.md
+  Rente_FR_S/                  <- formulas only
+    __init__.py                   (model docstring)
+    _system.json
+    Data/__init__.py              (reads the CSVs, once per model)
+    Projection/__init__.py        (the by-contract projection)
+```
+
+This follows lifelib's `annuallife/TradLife_A`. `Projection` is parameterized by
+`point_id`, so the CSV readers live in an unparameterized **`Data`** Space and each file is
+read once per model rather than once per model point; a test counts the reads. That matters
+more here than in the sibling payout models, because a generational table is two orders of
+magnitude larger than a period one.
+
+| Reference | Cells | File |
+|---|---|---|
+| `model_point_file` | `model_point_table()` | `model_point_table.csv` |
+| `mort_table_file` | `mort_table()` | `mort_table.csv` |
+| `reversion_coeff_file` | `reversion_coeff_table()` | `reversion_coeff_table.csv` |
+
+| File | Contents | Provenance |
+|---|---|---|
+| `model_point_table.csv` | Eleven model points. **Point 1 is the worked configuration as a scenario** (€200,000, effective 1 April 2026, M65 born 1961 with a *réversion* at 60% to F61 born 1965, monthly *terme échu*, ρ = 3.30%, f = 3%, annuitant dies month 25, the 26th month of service); point 2 is the same on the expected basis; 3 and 4 are the *annuités garanties* variant at 15 years on either basis; 5 is a 1 January effective date with a `dec2` *palier* and no *frais d'arrérages*; 6 is quarterly, to exercise the *prorata* fraction; 7 and 8 carry `inc2` and `dec1` *paliers*; 9 is a `mix`-basis annuitant with a 100% *réversion* to an older reversionary; 10 is the *millésime* twin of point 2 with an `inc1` *palier*; 11 is the unobserved *terme à échoir* variant at a 1.00% *taux technique* | anchor **[std]**, technical notes' worked example |
+| `mort_table.csv` | Annual mortality by sex, *millésime* 1940–1980 and age 50–120, capped at 1 at the limiting age, with a `provenance` column | **[std]** proxy with the *shape* of a French generation table — a rate keyed on `(sex, birth_year, age)` and on nothing else. **Not** TGH05/TGF05 [R1] [R12], which this library does not redistribute. Makeham–Gompertz in age with a 1.0% per *millésime* improvement, solved so that `annuity_factor("F")` at (1961, 65) is 29.630420 and `annuity_factor("M")` is 26.214580 — the factors that reproduce ρ = 3.30% and the male-table 3.73% of spec footnotes 6 and 7 at `rate_loading` |
+| `reversion_coeff_table.csv` | The 11 age-difference bands × 3 published *taux de réversion*, with a `provenance` column | [S6 Art. 5.4.3], the only option-cost table any retrieved French source publishes; its adoption as a euro-annuity coefficient is **[std]** (spec footnote 15) |
+
+**Time-like columns.** No input file is keyed on `t`. In `model_point_table.csv`,
+`death_mth_1` and `death_mth_2` are points on the frame's own time axis — the month a life
+dies on the `scenario` basis — so they moved with it: the worked example's `26` became
+**25**, and the explicit "this life is named in the scenario and does not die" sentinel `0`
+became **−1**, month 0 now being a real month that cannot double as a sentinel (a blank
+cell means the same thing and is read as −1). Nothing else in the file is an index into the
+frame and nothing else changed: `effective_year` and `effective_month` are a calendar
+anchor, `guarantee_years` and `palier_step_years` are contractual term *lengths*, and
+`annuitant_age`, `reversion_age` and the two *millésimes* are ages and calendar years.
+`mort_table.csv` is keyed on `(sex, birth_year, age)` — an attained age, not a duration —
+and `reversion_coeff_table.csv` on a *millésime* difference, so neither carries a time
+index at all and both are untouched.
+
+**Substituting a licensed basis** means replacing `mort_table.csv` with a same-schema file
+keyed on exactly the same `(sex, birth_year, age)`. **No formula changes**, and in
+particular no improvement scale to switch off — which is the whole point of the generational
+shape. Note that it also moves `guarantee_coeff()` and `taux_rente_tariff()`, because both
+are derived from the tariff table; `check_taux_rente()` will then fail until the model
+points' ρ are restruck on the new basis, which is the intended behaviour rather than a
+nuisance.
+
+## Sign convention
+
+The notes define `CF(t)` as total gross liability **outgo**, which is `liability_cf`;
+`net_cf` is its negative, the library-wide income-positive convention. Both are published
+as `result_cf()` columns rather than one being made to stand for the other — the same
+arrangement `PA_UK_S`, `SPIA_US_S` and the other frlib models use. There is no premium
+income in the projection at all: the *capital constitutif* is a pricing input at the
+effective date, before the first projected month.
+
+One column runs the other way. `arrerage_charges` is money the insurer **retains** out of
+each *quittance*, so it is published positive and **subtracted**:
+
+```
+liability_cf = annuity_payments + claims_prorata - arrerage_charges + expenses
+```
+
+## Naming
+
+Cells follow lifelib, `PA_UK_S` and `SPIA_US_S`. The full symbol mapping lives in the
+`Projection` Space docstring. Five cases needed care:
+
+| Notes | Cells | Why |
+|---|---|---|
+| κ (a model point attribute) | `option_coeff()`, `reversion_coeff()`, `guarantee_coeff()` | One symbol for two coefficients with two different derivations, both derivable — so both are derived rather than carried, and `option_coeff` is the one conversion applies |
+| `q` | `mort_rate_at_age(table_sex, gen, x)` / `mort_rate(t, life)` | The tariff rate and the best-estimate rate are different objects; collapsing them destroys the unisex mechanic |
+| `l` | `lives_if(t, life)` / `tariff_lives(t, table_sex)` | The projection path of a covered life, and the annuitant's survival on a pricing table, which ignores the scenario switch |
+| `G(t)` | `cum_annuity_pp(t, kind)` | `"ANNUITANT"` is the deterministic as-if-alive schedule; `"ALL"` is the expected total paid across both streams including the *prorata*, which is the notes' printed figure |
+| `IF(t)` | `pols_if` | Not a policy count but the probability *any* payment obligation remains — kept because it is what the rest of the library calls the expense weight |
+
+## Standardizations used
+
+Everything in this list is **[std]**: the whole mortality basis — the INSEE-shaped
+generational proxy, its Makeham–Gompertz shape, its 1.0% per *millésime* improvement and
+its anchoring; `rate_loading = 2.27%`, the margin between the pure annuity factor and the
+quoted ρ, chosen so that the derivation reproduces spec footnote 6's factor of about 29.63
+and its 3.30%; the limiting age of 120; the uniform force of mortality within a year of age
+that turns the annual table into `mort_rate_mth`; the portfolio male share θ = 0.45 and the
+`mix` blend it drives; the independence of the two lives, which ignores broken-heart
+dependence and shared lifestyle and so modestly overstates the *réversion* stream; the
+revalorisation rate ν = 1.50% and the convention that a 31 December credit reaches
+instalments payable from the following 1 January; the expense inflation π = 1.50% and the
+maintenance expense of €30 a year; the guarantee coefficient's derivation; the adoption of
+the Préfon coefficient table as a euro-annuity coefficient; the scenario mortality switch;
+the zero *prorata* on the unobserved `advance` timing; the one-month *réversion* gate
+applied at every payment frequency, where [S6] says "month **or** quarter"; and the
+age-based stopping rule.
+
+Deliberately excluded, per the notes: the *frais sur encours de rentes*, which reduce the
+profit-sharing base and never an instalment; proof-of-life suspension, which shifts timing
+and not amount [S1 Art. C13] [S2] [S3]; the change-of-spouse recalculation [S2] [S3], which
+a single-policy model point cannot carry; the *rente dépendance* doubling [S5] [S6]; the
+€15 de-minimis on the *prorata* [S1 Art. C17.2]; the *majorations légales* [R22]; and
+policyholder taxation [R13] [R14] [R15], which does not enter the insurer's liability cash
+flows at all.
+
+## Tests
+
+`tests/test_rente_viagere_fr.py` asserts every row of the notes' worked example to the cent
+— the €418.00 instalment and its €12.54 charge, the 1.125% pro-rated first uplift reaching
+the month-9 instalment at €422.70, the second uplift at €429.04 from month 21, the whole
+instalment settled as a *prorata* on the month-25 death, the *réversion* opening at €257.43
+in month 26, `cum_annuity_pp(25, "ALL") = €10,979.65` with €329.39 retained, and
+`liability_cf` of €412.56 and €252.28 — on the 0-based month index the notes' table now
+carries, with `result_cf()` asserted to run `t = 0 … proj_len() - 1`. Then one test per
+known modelling pitfall: the
+absence of any improvement scale, the *millésime* rather than the projection year as the
+table key, the separation of the tariff and best-estimate tables, the 31 December
+revalorisation date, the first-year pro-rata, the *arrérage* of the month of death, the
+`l_a(t)` reversion gate, the *prorata* gate and the `max` inside `payment_factor`, the
+definitive reversion coefficient, the absence of any surrender machinery, the *frais sur
+encours* never touching an instalment, the *frais d'arrérages* being charged per
+*quittance*, the *taux technique* reaching no cash flow, and the *palier* never touching the
+reversion stream.
+
+```bash
+python -m pytest tests -q
+```
+
+<!-- BEGIN generated citation links -- regenerate with tools/gen_citation_links.py -->
+[R1]: #frlib-rente_viagere-r1
+[R12]: #frlib-rente_viagere-r12
+[R13]: #frlib-rente_viagere-r13
+[R14]: #frlib-rente_viagere-r14
+[R15]: #frlib-rente_viagere-r15
+[R17]: #frlib-rente_viagere-r17
+[R19]: #frlib-rente_viagere-r19
+[R22]: #frlib-rente_viagere-r22
+[R3]: #frlib-rente_viagere-r3
+[R7]: #frlib-rente_viagere-r7
+[R8]: #frlib-rente_viagere-r8
+[R9]: #frlib-rente_viagere-r9
+[REG-R1]: #frlib-reg-r1
+[REG-R16]: #frlib-reg-r16
+[REG-R2]: #frlib-reg-r2
+[REG-R21]: #frlib-reg-r21
+[REG-R23]: #frlib-reg-r23
+[REG-R24]: #frlib-reg-r24
+[REG-R4]: #frlib-reg-r4
+[REG-R5]: #frlib-reg-r5
+[std]: #frlib-std
+<!-- END generated citation links -->
+
+
+--- product docs technical-notes.md ---
+# Technical Notes
+
+**Status:** Draft, 2026-08-26 (all cited sources accessed 2026-08-26).
+
+**Scope note.** These notes specify a reference liability cash-flow projection model for
+the standardized composite *rente viagère immédiate* defined in `product-spec.md` (same
+directory). This is not any single insurer's product. [S#]/[R#] tags refer to the source
+list in `sources.md`, numbering carried verbatim from `_research/rente-viagere.md`;
+[REG-R#] tags refer to the cross-product reference library
+`references/regulatory-and-actuarial-references.md` (its own frozen R1–R49 numbering).
+**[std]** marks standardizations introduced for the reference implementation. Parameter
+values are identical to those in `product-spec.md`. The model these notes are implemented
+as is **`Rente_FR_S`**, on a **monthly** grid. It shares its payout chassis with the UK
+sibling `PA_UK_S` and the US sibling `SPIA_US_S`, and reuses their cells names wherever
+the machinery is the same — `lives_if`, `lives_death`, `certain_floor`, `payment_factor`,
+`payment_surv_mth`, `cum_annuity_pp`, `annuity_pp`, `annuity_payments`, `pols_if`,
+`liability_cf`. Amounts are in euros with the English decimal point; quoted French text
+keeps its original comma.
+
+---
+
+## Model scope and conventions
+
+- **Purpose.** Project gross best-estimate liability cash flows (*arrérages* to the
+  annuitant, the *prorata d'arrérages* on death, the reversion stream, the *frais
+  d'arrérages* retained, maintenance expenses) for one *rente viagère* in payment.
+  Discounting and reserves are not computed (see Valuation and reserve pointers).
+- **Mortality is the model.** After conversion the contract has no premiums, no surrender
+  value [R8], no account value and no policyholder option of any kind [S1] [S2] [S3] [S4]
+  [S5] [S6] [S8]. The only decrements are deaths. There is **no lapse machinery anywhere
+  in this model** and that is a cited product feature, not an omission.
+- **Projection frequency and origin.** Monthly grid, **0-based**: t = 0, 1, …, proj_len − 1
+  months from the effective date, which is always the 1st day of a civil month
+  [S2] [S3] [S6]; month t is the whole civil month beginning at the t-th month-start after
+  it, so t = 0 is the civil month of the effective date itself and month t runs from time t
+  to time t + 1. proj_len is the **number** of months projected, the policy year containing
+  month t is t ÷ 12 + 1 (integer division), and the attained ages step at each 12-month
+  multiple of t. Survival is carried at the **time points** t = 0, 1, …: l(t) is the
+  probability of being alive at time t, l(0) = 1, so month t opens at l(t) and closes at
+  l(t + 1), and no quantity is ever indexed before time 0.
+- **The model carries the calendar, not just the duration.** Revalorisation is credited at
+  **31 December** [S2 pt 10.f], so the model point carries the effective date's calendar
+  year and civil month. Nothing in this product happens on a policy anniversary.
+- **Age basis and generation.** Age last birthday at the effective date, incrementing on
+  each 12-month multiple of it **[std]**. The **generation** (*millésime*, year of birth)
+  is a separate model point attribute and is **never derived from the projection year**:
+  the tables are generational and the birth year is the table key [R1] [R19].
+- **No improvement scale.** TGH05/TGF05 are prospective generation tables: q(sex,
+  generation, age) already gives the rate the life will experience at that age in calendar
+  year generation + age [R1] [R19] [R25, secondary](#frlib-rente_viagere-r25). A separate improvement projection —
+  which the UK sibling needs, because ONS national life tables are *period* tables — would
+  double-count the trend. `Rente_FR_S` has no `improve_factor` cells and must not acquire
+  one.
+- **Limiting age.** ω = 120, the published top age of the tables [R25, secondary](#frlib-rente_viagere-r25); the
+  **[std]** proxy CSV caps q at 1 there. The construction document states the tables give
+  rates where age + generation > 1995 [R19], which the 50–85 issue band respects.
+- **Model points and rounding.** EUR throughout; single-policy model points on an expected
+  (probability-weighted) basis, with a **scenario** mortality basis **[std]** carried as
+  in `PA_UK_S` so the worked example is reproducible row by row. Annuitant and reversionary
+  mortality are independent **[std]** — a documented model risk. No intermediate rounding;
+  displayed figures are rounded to the cent independently, so a rounded gross minus a
+  rounded charge can differ by one cent from the rounded net.
+
+---
+
+## Model point attributes
+
+| Attribute | Type | Example (worked configuration) |
+|---|---|---|
+| `purchase_price` C | currency | 200,000 **[std]** |
+| `effective_year` Y0 | int | 2026 **[std]** |
+| `effective_month` M0 | int 1–12 (civil month of the effective date) | 4 (April) **[std]** |
+| `annuitant_age` x_a0 | int, age last birthday at the effective date, 50–85 [S1] | 65 **[std]** |
+| `annuitant_birth_year` g_a | int (*millésime*; the generational table key) | 1961 **[std]** |
+| `annuitant_sex` | enum {`M`, `F`, `mix`} | `M` **[std]** |
+| `annuity_rate` ρ | float, *taux de rente* per unit of capital p.a. | 0.0330 **[std]** |
+| `reversion_pct` δ | float 0–1 [S2] [S3]; 0 if no *réversion* | 0.60 **[std]** |
+| `reversion_coeff` κ | float, definitive reduction of the annuitant's own annuity | 0.76 [S6 Art. 5.4.3] |
+| `reversion_age` x_r0 | int, age last birthday at the effective date | 61 **[std]** |
+| `reversion_birth_year` g_r | int | 1965 **[std]** |
+| `reversion_sex` | enum {`M`, `F`, `mix`} | `F` **[std]** |
+| `guarantee_years` | int, 0 or 5–min(25, e − 5) in 5-year steps [S2] [S3] [S4] [S9]; XOR `reversion_pct` [S2] [S3] | 0 |
+| `palier_scheme` | enum {`none`, `inc1`, `inc2`, `dec1`, `dec2`} [S2 pt 10.e] | `none` |
+| `palier_step_years` S | int {5, 10} [S2] | 0 |
+| `payment_freq` m | enum {12, 4, 2, 1} [S2] [S4] [S5] [S6] | 12 |
+| `payment_timing` | enum {`arrears`, `advance`} — French contracts are all `arrears` [S1]–[S9] | `arrears` |
+| `arrerage_charge_rate` f | float, *frais d'arrérages* per *quittance* | 0.03 [S5] [S7 Art. 17.3] |
+| `technical_rate` i | float, *taux technique* priced at conversion | 0.0000 [S2 pt 10.d] [S3] |
+| `mort_basis` | enum {`table`, `scenario`}; the scenario switch is **[std]** (see Worked example) | `scenario` |
+| `death_mth` | int, month of death on the `scenario` basis, on the 0-based clock; blank or negative = survives | 25 (annuitant), −1 (reversionary) |
+
+Every **[std]** in the Example column is a choice of the worked configuration, not a
+product feature; each is restated and tagged in the Worked example section below, and the
+rates among them (ρ, κ, f) carry their own footnotes in `product-spec.md` and in
+assumption class (b).
+
+C is the amount actually applied to the annuity: for a wrapper exit the *valeur atteinte*
+net of social and tax levies [S4 §7.3.2.3], with any entry charge taken before the model
+starts [S1] [S6] [S7 Art. 17.1]. The initial gross annual annuity is **derived**, not
+carried: A₀ = C ρ κ, because ρ and κ are the two quantities a real *barème* computes and
+the model must show the arithmetic rather than take its answer as an input.
+`technical_rate` is carried although it appears in **no recursion** — it reaches the
+projection only through ρ, and is recorded so a reader can see which rate ρ was struck on.
+Neither the revalorisation rate nor the charge on the annuity fund is a model point
+attribute: both are insurer-discretionary, set portfolio-wide, and live in class (b).
+
+---
+
+## State variables
+
+| Variable | Description | Updated |
+|---|---|---|
+| `cal_year_index(t)` k(t) | Number of 31 Decembers strictly before the start of month t | monthly |
+| `revalo_factor(t)` R(t) | Cumulative revalorisation index; R = 1 until the first 1 January | at each 1 January |
+| `palier_factor(t)` Π(t) | Step multiplier of the *rente par paliers* schedule; 1 when none | at palier boundaries |
+| `annual_income(t)` A(t) | Gross annualised *rente* in force = A₀ R(t) Π(t) | monthly |
+| `lives_if(t, life)` l(t, ·) | Survival probability to **time** t, t = 0 at the effective date; l(0) = 1 | monthly |
+| `lives_death(t, life)` d(t, ·) | l(t, ·) − l(t + 1, ·), the deaths of month t | monthly |
+| `certain_floor(t)` γ(t) | 1 while the *annuités garanties* run, else 0 | monthly |
+| `payment_factor(t)` | max(γ(t), l_a at the payment point) — the annuitant stream's factor | payment months |
+| `reversion_factor(t)` | δ (1 − l_a(t)) l_r at the payment point | payment months |
+| `cum_annuity_pp(t, kind)` G(t) | Cumulative gross *arrérages*, as-if-alive (`"ANNUITANT"`) or expected across both streams (`"ALL"`) | payment months |
+| `pols_if(t)` | Probability any payment obligation remains | monthly |
+| `inflation_factor(t)` | Expense inflation index, stepping at each 1 January | at each 1 January |
+
+R(t), Π(t) and A(t) are **deterministic** given the assumption set: the annuity level does
+not depend on survival, only the payment factors do. G(t) on the `"ANNUITANT"` kind is
+therefore a pure schedule and needs no path simulation.
+
+---
+
+## Assumption inputs
+
+### (a) Contractual / guaranteed elements (cited)
+
+| Input | Value | Basis |
+|---|---|---|
+| Instalment | A(t)/m at each payment date, *terme échu* | [S2] [S3] [S6] |
+| Instalment on the month of death | Due in full: instalments "cessent d'être dus à compter du premier jour du mois qui suit le décès" | [S6]; accrued arrears to the heirs [S1 Art. C17.2] [S7 Art. 7.3] |
+| Mortality table family | TGH05 (male) / TGF05 (female), generational, mandatory for *rentes viagères* from 1 January 2007 | [R1 art. 2, verbatim](#frlib-rente_viagere-r1) [REG-R21] |
+| Single-table rule | One table for all lives must be the most prudent — TGF05 | [R3, verbatim](#frlib-rente_viagere-r3) [REG-R23] |
+| Experience-table floor | An experience-table tariff may never be lower than the homologated-table tariff | [R3, verbatim](#frlib-rente_viagere-r3) |
+| *Taux technique* ceiling | min(3.50%, 60% × TME) beyond eight years, on a 0.25-point ladder floored at zero | [R4] [R5] [REG-R17] |
+| Reversion | δ × the annuity reached at death, for life, from the 1st day of the **month or quarter** following death [S6] — the 1st day following death at [S1 Art. C12]; the reduction κ is definitive even if the reversionary predeceases | [S2] [S3] [S1 Art. C12] [S6 Art. 5.4.3] |
+| Reversion coefficient table | Published coefficients by age difference and reversion rate (table below) | [S6 Art. 5.4.3] |
+| *Annuités garanties* | n months of instalments certain at the same amount, to designated beneficiaries; no lump-sum commutation offered | [S2] [S3] [S4] |
+| *Paliers* schemes | inc1 100→200%; inc2 100→125→150%; dec1 100→50%; dec2 100→75→50%; first step 5 or 10 years, second step equal | [S2 pt 10.e] [S3 pt 11.d] |
+| Revalorisation date and floor | Credited at 31 December, pro rata temporis in the first partial calendar year, never negative | [S2 pt 10.f] [S3] |
+| Surrender value | None, at any duration | [R8, verbatim](#frlib-rente_viagere-r8) [S1 Art. C3] |
+| Commutation threshold | €110 per month including *majorations légales*, × months in the payment period | [R10 art. A. 160-2](#frlib-rente_viagere-r10) |
+
+**Reversion coefficient table** [S6 Art. 5.4.3], applied to the annuitant's own annuity.
+It is the only published option-cost table in the sources; it was built for a points
+régime and its adoption here as a euro-annuity coefficient is **[std]** (spec footnote 15).
+The key is the difference in *millésime* between the reversionary and the annuitant.
+
+| Age difference (reversionary vs annuitant) | 60% | 80% | 100% |
+|---|---|---|---|
+| Older by 8 years or more | 0.93 | 0.91 | 0.89 |
+| Older by 4–7 years | 0.89 | 0.86 | 0.83 |
+| Within 3 years either way | 0.81 | 0.76 | 0.72 |
+| Younger by 4–7 years | **0.76** | 0.70 | 0.65 |
+| Younger by 8–15 years | 0.66 | 0.59 | 0.54 |
+| Younger by 16–23 years | 0.58 | 0.51 | 0.45 |
+| Younger by 24–29 years | 0.53 | 0.46 | 0.40 |
+| Younger by 30–34 years | 0.49 | 0.42 | 0.37 |
+| Younger by 35–39 years | 0.47 | 0.40 | 0.35 |
+| Younger by 40–44 years | 0.42 | 0.35 | 0.30 |
+| Younger by 45 years or more | 0.35 | 0.29 | 0.24 |
+
+### (b) Insurer-discretionary current elements
+
+Unlike the UK sibling, **this class is not empty** — it is where the French product's
+uprating lives.
+
+| Input | Value | Basis |
+|---|---|---|
+| Revalorisation rate ν | **1.50%** a year, floored at zero | **[std]** (i) |
+| *Frais sur encours de rentes* φ | **0.80%** a year, entering ν rather than the cash flow | [S2]; level **[std]** (ii) |
+| *Frais d'arrérages* f | **3.00%** of each *quittance* | [S5] [S7 Art. 17.3]; composite **[std]** (spec footnote 10) |
+| *Taux de rente* ρ at conversion | **3.30%** at age 65, unisex TGF05 basis | **[std]** (iii) |
+| Guarantee coefficient (when *annuités garanties* are elected) | **0.9820** for a 15-year term at 65 | **[std]** (iv) |
+
+(i) No retrieved document publishes a revalorisation rate, a formula or a history for
+annuities in payment. The uplift is fed by the annuities' own profit-sharing account,
+built under point III of art. A. 132-11 "en incluant le résultat technique généré par ces
+mêmes rentes", with "100 % du solde créditeur" attributed to the annuities
+[S3, verbatim] [R7] [REG-R15]; sums parked in the *provision pour participation aux
+bénéfices* must reach policyholders within eight financial years [R7 art. A. 132-16,
+verbatim](#frlib-rente_viagere-r7) [REG-R16]. 1.50% is a round placeholder between the 0.00% *taux technique*
+[S2] [S3] and the 2.00% technical-rate ceiling [R21, secondary](#frlib-rente_viagere-r21), with the contractual
+floor of zero as the only cited bound. **It is a scenario input, not a contractual
+parameter.** The machinery it stands for is specified in the
+[assurance vie euro technical notes](../assurance_vie_euro/technical-notes.md) and not
+restated here; *Where ν comes from*, under the revalorisation recursion, says what this
+product inherits from it and where it departs.
+(ii) The charge bites on the *provision mathématique* backing the annuity and reduces the
+profit-sharing base, never the guaranteed annuity, in every retrieved contract
+[S1 Art. C9] [S2] [S5] [S6] [S7]. It therefore appears in these notes only as a reason ν
+is lower than the gross return on the annuity fund, and **must not be netted from any
+instalment**. Observed range 0.55%–2.3% (spec footnote 11).
+(iii) Spec footnotes 6 and 7: derived from the TGF05 residual life expectancies published
+in [R19] with a **[std]** loading of about 2%. Struck on a 0.00% *taux technique*
+[S2] [S3]. The same construction on the male table gives 3.73%.
+(iv) No retrieved document publishes the cost of *annuités garanties*. 0.9820 is a
+**[std]** derived figure: the certain-period annuity factor exceeds the life factor by
+the sum over the guaranteed months of (1 − survival), which on the [R19]-implied basis is
+about 0.54 years against a factor of about 29.63. The coefficient therefore varies with
+the term — 0.9986 at 5 years, 0.9267 at 25 — and is recomputed from the mortality basis
+rather than carried as a model point attribute.
+
+### (c) Behavioral / experience assumptions (modeler's view)
+
+| Input | Recommended basis | Basis tags |
+|---|---|---|
+| Base mortality | The mandatory tables are TGH05/TGF05 [R1] [REG-R21], annexed to the Code des assurances [R12]; **this library does not redistribute them**. The reference basis is a **[std]** generational proxy keyed on (sex, generation, age), built from INSEE population data [REG-R24] and anchored so the **tariff** annuity factor — the female-table factor the unisex rule selects — reproduces the placeholder ρ of assumption (iii). The best-estimate factor is *not* anchored: on the male table it gives 3.73%, not ρ | [R1] [R12] [R19] [REG-R21] [REG-R24]; proxy **[std]** (v) |
+| Mortality improvements | **None applied.** The table is generational and carries its own projection [R1] [R19] | [R1] [R19] |
+| Tariff table | TGF05 for every life, regardless of sex, per the most-prudent-single-table rule | [R3, verbatim](#frlib-rente_viagere-r3); adoption **[std]** (spec footnote 4) |
+| Best-estimate table | The sex-appropriate table where the model point carries a sex; the blend at `portfolio_male_share` where it carries `mix` | [R3] [R17] [R18]; blend **[std]** (vi) |
+| `portfolio_male_share` θ | **0.45** | **[std]** (vi) |
+| Lapse / surrender | **None** — no surrender value exists at any duration | [R8, verbatim](#frlib-rente_viagere-r8) [S1 Art. C3] |
+| Maintenance expense | €30 per contract per annum, payable monthly while any obligation remains, inflating at π | **[std]** (vii) |
+| Expense inflation π | 1.50% a year, stepping at each 1 January | **[std]** (vii) |
+| Proof-of-life suspension | Not modeled | [S1] [S2] [S3]; **[std]** (viii) |
+
+(v) TGH05/TGF05 are annexed to the Code des assurances and the annexe article carrying
+TGF05 is itself marked abrogated as of 1 January 2016, with the current location of the
+tables unidentified [R12] [unverified]. The proxy CSV has the same *shape* as a
+generational table — a rate is keyed on (sex, generation, age) and on nothing else — so
+the model's indexing is exercised honestly even though the rates are not the regulatory
+ones. This is the same posture the UK sibling takes on CMI tables. **Substituting a
+licensed basis means replacing the CSV with a same-schema file; no formula changes.**
+(vi) The tariff is unisex by law while the tables are sex-distinct [R3]; the ministry
+states the resulting surplus on male lives must in substantial part be returned to
+policyholders within eight years [R17] [REG-R16]. A portfolio mix is the assumption that
+reconciles the two: the insurer prices one rate for a cohort whose expected mortality is a
+blend of the two tables. **Art. A. 132-18 does not forbid that blend.** Its second table
+family expressly permits tables built by the undertaking, "with or without sex", certified
+by an actuary independent of it on its own or demographically equivalent experience — a
+blended, non-sex-distinct table is precisely what that permits — subject to a one-sided
+floor rather than a prohibition: for *rentes viagères* the tariff from such a table "ne
+peut être inférieur" to the tariff the appropriate homologated table would give
+[R3, verbatim](#frlib-rente_viagere-r3). The most-prudent-table rule is the *other* limb;
+it bites only where a single **homologated** table is applied to all lives, and then
+selects TGF05. This model takes that homologated route — prices on TGF05 and projects on
+the sex-appropriate best estimate — which is one of two lawful constructions, not the only
+one; a certified blend would remain floored at the TGF05 tariff, so the direction of the
+prudence margin is the same either way. θ = 0.45 is **[std]** — no retrieved document
+publishes the sex mix of a French annuitant portfolio — and sits below one half because
+the unisex tariff itself
+deters male annuitants (see Policyholder behavior modeling).
+(vii) No insurer publishes expense assumptions. €30 a year is a round placeholder for
+in-payment administration; note that at the composite's 3% *frais d'arrérages* the charge
+on the worked configuration is about €150 a year, so the French charging structure
+recovers far more than in-payment administration and the balance funds distribution and
+margin. Acquisition cost is out of scope (single premium, priced in).
+(viii) An unreturned *attestation valant certificat de vie* suspends payment from the
+following month until it arrives [S2] [S3] [S1 Art. C13]. It shifts timing, not amount,
+and no source publishes a suspension frequency.
+
+---
+
+## Cash flow components and recursions
+
+### Notation (defined once, used throughout)
+
+| Symbol | Meaning |
+|---|---|
+| t | month index from the effective date, 0-based: t = 0, 1, …, proj_len − 1 |
+| Y0, M0 | calendar year and civil month of the effective date (M0 = 1 for January) |
+| k(t) | completed 31 Decembers strictly before the start of month t |
+| g_a, g_r | *millésimes* (birth years) of annuitant and reversionary |
+| x_a(t), x_r(t) | attained ages, x(t) = x(0) + floor(t/12) **[std]** (Model scope, "Age basis and generation") |
+| m | payments per year; payment months T = {t : (t + 1) mod (12/m) = 0} (arrears) |
+| C, ρ, κ | *capital constitutif*, *taux de rente*, option coefficient |
+| A₀, A(t) | gross annual *rente* at conversion and in force in month t |
+| ν, R(t) | annual revalorisation rate and its cumulative index |
+| Π(t) | *palier* step multiplier |
+| δ, n | *taux de réversion*; *annuités garanties* in months |
+| f, φ | *frais d'arrérages* rate; *frais sur encours de rentes* rate |
+| q(s, g, x) | annual mortality from the generational table, sex s, generation g, age x |
+| l_a, l_r, d_a, d_r | survival probabilities of the two lives, at time points, and their death densities over month t |
+| γ(t) | certain-period indicator, 1{t < n}; C alone is always the capital |
+| h(t) | complete months elapsed since the last payment date, measured at the start of month t |
+| θ | portfolio male share **[std]** (assumption (vi)) |
+| c_e, π | maintenance expense p.a. and expense inflation |
+
+Dimensional check: A, C and every cash flow are currency; ρ, ν, f, φ, δ, κ, θ, q, l and
+the factors are dimensionless; A/m is currency per payment. Every flow below is currency
+per month.
+
+### Calendar index and the revalorisation recursion
+
+The annuity is in service for 13 − M0 months of its first calendar year — months
+t = 0 … 12 − M0 — so
+
+    k(t) = 0                                 for t < 13 − M0
+    k(t) = 1 + floor((t − (13 − M0)) / 12)   otherwise
+
+    R(t) = 1                                                     for k(t) = 0
+    R(t) = (1 + ν · (13 − M0)/12) · (1 + ν)^(k(t) − 1)           for k(t) ≥ 1
+
+The pro-rating factor (13 − M0)/12 implements "les rentes en service depuis moins d'un an
+au 1er janvier sont revalorisées prorata temporis de la date d'effet au 31 décembre" [S3];
+it is 1 for a 1 January effective date, so the general form degenerates correctly. The
+uplift is credited at 31 December [S2 pt 10.f] and reaches instalments payable from the
+following 1 January **[std]** (spec footnote 12), which is why k(t) counts 31 Decembers
+*strictly before* month t. ν ≥ 0 always [S1] [S2] [S3] [S4] [S7].
+
+**Where ν comes from.** The *participation aux bénéfices* machinery ν is drawn out of is
+specified once for this library, in the
+[assurance vie euro technical notes](../assurance_vie_euro/technical-notes.md), and is not
+redeveloped here. **Inherited from there**: the *compte de participation aux résultats*
+built under art. A. 132-11 on a financial account and a technical account, with 85% of the
+financial balance and the technical balance less the insurer's share (the greater of 10%
+of the credit balance and 4.5% of premiums — a clause returned as paraphrase and
+**[unverified]** as to exact formulation) [R7] [REG-R15]; and the *provision pour
+participation aux bénéfices* with its eight-year clock [R7 art. A. 132-16, verbatim](#frlib-rente_viagere-r7)
+[REG-R16], which is where a year's excess is parked and from which an older vintage is
+forced out. **Where this product deviates**, in four places:
+
+1. **A different account.** The annuities in payment have their own *compte de
+   participation aux bénéfices*, built under **point III** of art. A. 132-11 "en incluant
+   le résultat technique généré par ces mêmes rentes", with **100% du solde créditeur**
+   attributed to them [S3, verbatim] [R7]. It is not the euro fund's account and it is not
+   fed by the euro fund's *épargne acquise*.
+2. **The technical result is not a loading result.** On the euro support the death benefit
+   is the account value, so the underwriting result is nil and the technical account is the
+   charges less the expenses. Here the technical result is dominated by the **mortality**
+   result on the annuities, including the TGF05 prudence margin every male life carries
+   under the unisex rule [R3] [R17] — which is what makes the revalorisation of an annuity
+   book structurally different from that of a savings book.
+3. **ν is an input, not an output.** `Euro_FR_S` derives the credited rate from the
+   constrained allocation and uses the PPB as a lever; this model carries no *provision
+   mathématique* ledger, no average-provision base and no PPB vintage ledger, so ν is an
+   exogenous **[std]** scalar (assumption (b), note (i)). Substituting the euro model's
+   credited-rate path for the flat ν is the intended extension, and nothing in the
+   recursion above assumes ν is constant.
+4. **The uplift lands on the annuity and is irreversible.** A euro-fund credit lands in the
+   *épargne acquise*, which a surrender can take away; R(t) multiplies the *rente* for the
+   remainder of its life and there is no surrender at any duration [R8]. There is also no
+   TMG here: *i* is a pricing rate, not a floor on ν, whose only cited bound is zero.
+
+### Palier factor
+
+    palier_scheme = none                Π(t) = 1
+    two-step (inc1, dec1)               Π(t) = π₁ for t < 12S,  π₂ for t ≥ 12S
+    three-step (inc2, dec2)             Π(t) = π₁ for t < 12S,  π₂ for 12S ≤ t < 24S,  π₃ after
+
+with (π₁, π₂, π₃) from the scheme table of assumption (a) and S ∈ {5, 10} years; the
+second step is "d'une durée égale" to the first [S2] [S3]. Π is a step function of
+duration and nothing compounds — a *rente par paliers* is not escalation.
+
+### Conversion at the effective date
+
+    A₀ = C · ρ · κ
+
+κ = 1 with no option; the reversion coefficient of the [S6] table where *réversion* is
+elected; the **[std]** guarantee coefficient where *annuités garanties* are elected. The
+options are not cumulative [S2] [S3], so exactly one of δ > 0 and n > 0 may hold.
+
+**Admission test, not a cash flow.** A model point is projectable only if its gross
+*quittance d'arrérages* exceeds the statutory threshold:
+
+    A₀ · Π(0) / m  >  110 · (12/m)                                [R10 art. A. 160-2]
+
+Below it the insurer may, with the annuitant's agreement, pay a capital instead
+[R9] [R10] [S2] [S3] [S5], so there is no annuity to project. `check_commutation_floor()`
+must fail such a point rather than project it.
+
+### Generational mortality construction
+
+    q(t, life)     = qtab(basis(life), g(life), x(life, t))       — pure table lookup
+    q_mth(t, life) = 1 − (1 − q(t, life))^(1/12)                  **[std]**
+    l(t, life)     = l(t − 1, life) · (1 − q_mth(t − 1, life)),   l(0, ·) = 1
+    d(t, life)     = l(t, life) − l(t + 1, life)
+
+l is indexed by **time** and q by the **month** it applies over: survival to time t takes
+the rates of months 0 … t − 1, and the deaths of month t are the difference between its
+opening and closing survivals.
+
+with
+
+    basis(life) = "M" or "F"                    where the model point carries a sex
+    q           = θ q(M, g, x) + (1 − θ) q(F, g, x)   where it carries `mix`   **[std]**
+
+**There is no improvement factor and no calendar-year argument.** q depends on t only
+through the attained age x(life, t); the generation g is fixed at the model point. That
+single line is the largest structural difference from `PA_UK_S`, whose period base table
+requires a separate improvement projection to become a cohort view.
+
+On the `scenario` basis **[std]** the survival path is the step function
+l(t, life) = 1{t ≤ `death_mth`(life)} — survival to time t, so a life dying in month d is
+alive at time d, the start of that month, and gone from time d + 1 — with a blank or
+negative `death_mth` meaning the life survives the projection; the device `PA_UK_S` uses,
+and the basis the worked example runs on.
+
+**The tariff table and the best-estimate table are different objects.** ρ is struck on
+TGF05 for every life [R3, verbatim](#frlib-rente_viagere-r3) while the projection decrements on `basis(life)`; for
+a male annuitant the two differ by construction, and the gap is the systematic technical
+surplus that must flow back to policyholders within eight years [R17] [REG-R16] — which
+here it does, through ν. Collapsing them destroys both halves of the mechanic (pitfall 3).
+
+### Payment factors
+
+    payment_surv_mth(t) = t + 1                 arrears (*terme échu*): the end of month t
+                        = t                     advance (*terme à échoir*, unobserved in France):
+                                                its start
+
+    certain_floor(t)    = 1 if t < n else 0
+    payment_factor(t)   = max(certain_floor(t), l_a(payment_surv_mth(t)))
+    reversion_factor(t) = δ · (1 − l_a(t)) · l_r(payment_surv_mth(t))
+
+The `max` makes the *annuités garanties* an annuity-**certain floor** rather than a second
+stream: while the guarantee runs the full instalment is payable regardless of survival
+[S2] [S3] [S4], and an additive form would pay 1 + l_a.
+
+The reversion gate is `(1 − l_a(t))`, the annuitant's survival to the **start** of month t,
+**not** `(1 − l_a(t + 1))`, its survival to the end: the survivor's first
+instalment falls in the month *after* the month of death, immediately after the *prorata
+d'arrérages* has settled it. What [S6] states for the *réversion* is that it is payable
+"from the 1st day of the **month or quarter** following death"; the annuitant's own
+instalments are the ones that "cessent d'être dus à compter du premier jour du mois qui
+suit le décès" [S6], and that verbatim sentence is the cessation rule quoted in assumption
+(a), not the reversion-start rule. The model applies the **one-month** gate at every
+payment frequency **[std]**, which reads the disjunction on its monthly limb: at m = 12 —
+Préfon's own periodicity, and the periodicity of every model point that carries a
+*réversion* — the two limbs coincide, but on a quarterly contract the gate opens the
+survivor's strea
+[… truncated]
+
+=== FORMULA CODE ===
+--- code: space Data (with cell docstrings and comments) ---
+# modelx: pseudo-python
+# This file is part of a modelx model.
+# It can be imported as a Python module, but functions defined herein
+# are model formulas and may not be executable as standard Python.
+
+
+from modelx.serialize.jsonvalues import *
+
+_formula = None
+
+_bases = []
+
+_allow_none = None
+
+_spaces = []
+
+# ---------------------------------------------------------------------------
+# Cells
+
+def input_dir():
+    """The directory holding the input CSVs: the model folder's parent.
+
+    Inputs are *external* files, not data stored inside the model, so the model
+    folder is pure formulas.  The path is resolved at run time from where the model
+    was read, following ``annuallife.TradLife_A``.
+    """
+    return _model.path.parent                                        # noqa: F821
+
+
+def model_point_table():
+    """The model point table, read from *model_point_table.csv*."""
+    return pd.read_csv(                                              # noqa: F821
+        input_dir() / model_point_file, index_col="point_id")        # noqa: F821
+
+
+def mort_table():
+    """The annual mortality rates by sex, *millésime* and age, from *mort_table.csv*.
+
+    A **[std]** proxy with the *shape* of a French generation table: a rate is keyed on
+    ``(sex, birth_year, age)`` and on nothing else, so the mortality trend lives inside
+    the table and the projection needs no improvement scale.  It is **not** TGH05/TGF05,
+    which the arrêté du 1er août 2006 homologates and the Code des assurances annexes,
+    and which this library does not redistribute.  The rates are shaped on French
+    population mortality and anchored so that the tariff annuity factor at the worked
+    configuration's age and *millésime* reproduces the technical notes' placeholder
+    *taux de rente* exactly; see ``Projection.taux_rente_tariff``.  Sorted on read,
+    because ``Projection.mort_rate_at_age`` indexes into it.
+    """
+    return pd.read_csv(                                              # noqa: F821
+        input_dir() / mort_table_file,
+        index_col=["sex", "birth_year", "age"]).sort_index()
+
+
+def reversion_coeff_table():
+    """The published *réversion* coefficients, from *reversion_coeff_table.csv*.
+
+    The only option-cost table any retrieved French source publishes.  It is keyed on the
+    *taux de réversion* and on the difference in *millésime* between the reversionary and
+    the annuitant — a positive difference meaning the reversionary is the younger life —
+    given as an inclusive band ``(gen_diff_lo, gen_diff_hi)``.  The three published
+    columns are 60%, 80% and 100%; a *taux de réversion* off that grid has no retrieved
+    coefficient, and ``Projection.reversion_coeff`` raises rather than guessing one.
+    Read without an index because the lookup is a band test, not a key lookup.
+    """
+    return pd.read_csv(                                              # noqa: F821
+        input_dir() / reversion_coeff_file)                          # noqa: F821
+
+
+# ---------------------------------------------------------------------------
+# References
+
+model_point_file = "model_point_table.csv"
+
+mort_table_file = "mort_table.csv"
+
+reversion_coeff_file = "reversion_coeff_table.csv"
+
+pd = ("Module", "pandas")
+
+--- code: space Projection (with cell docstrings and comments) ---
+# modelx: pseudo-python
+# This file is part of a modelx model.
+# It can be imported as a Python module, but functions defined herein
+# are model formulas and may not be executable as standard Python.
+
+
+from modelx.serialize.jsonvalues import *
+
+_formula = lambda point_id: None
+
+_bases = []
+
+_allow_none = None
+
+_spaces = []
+
+# ---------------------------------------------------------------------------
+# Cells
+
+def model_point():
+    """The selected model point as a Series."""
+    return data.model_point_table().loc[point_id]                    # noqa: F821
+
+
+def purchase_price():
+    """C: the *capital constitutif* actually applied to the annuity.
+
+    For a wrapper exit this is the *valeur atteinte* net of social and tax levies, with
+    any entry charge taken before the model starts.  A pricing input at the effective
+    date, not a projected cash flow: the projection carries no premium income.  It enters
+    the projection only through :func:`annual_income_init`.
+    """
+    return float(model_point()["purchase_price"])
+
+
+def effective_year():
+    """Y0: the calendar year of the effective date.
+
+    The model carries the calendar and not merely the duration, because revalorisation
+    and expense inflation step at 31 December.
+    """
+    return int(model_point()["effective_year"])
+
+
+def effective_month():
+    """M0: the civil month of the effective date, 1 for January.
+
+    The annuity always takes effect on the 1st day of a civil month, so the effective
+    date needs no day part.  M0 fixes the length of the first partial calendar year,
+    13 - M0 months, over which the first revalorisation is pro-rated.
+    """
+    v = int(model_point()["effective_month"])
+    if not 1 <= v <= 12:
+        raise ValueError("invalid effective_month")
+    return v
+
+
+def age_at_entry(life):
+    """x(0): the entry age of the annuitant (``life = 1``) or reversionary (``life = 2``).
+
+    **Age last birthday** at the effective date, chosen to index the shipped
+    single-year-of-age generational table **[std]**.  It is not derived from the
+    *millésime* and does not derive it: the two are separate attributes, because a table
+    keyed on year of birth and an age keyed on birthday do not determine one another
+    inside a calendar year.
+    """
+    if life == 1:
+        return int(model_point()["annuitant_age"])
+    if life == 2 and reversion_pct() > 0.0:
+        return int(model_point()["reversion_age"])
+    raise ValueError("invalid life")
+
+
+def birth_year(life):
+    """g: the *millésime* of ``life``, the generational table's key.
+
+    **Never derived from the projection year.**  The table is generational, so the rate
+    a life experiences at an attained age depends on the year it was born and on nothing
+    else about the calendar.
+    """
+    if life == 1:
+        return int(model_point()["annuitant_birth_year"])
+    if life == 2 and reversion_pct() > 0.0:
+        return int(model_point()["reversion_birth_year"])
+    raise ValueError("invalid life")
+
+
+def sex(life):
+    """The best-estimate table of ``life``: ``M``, ``F`` or ``mix``.
+
+    ``mix`` is the **[std]** portfolio blend of assumption (vi), for a model point that
+    stands for a cohort rather than a person.  This selects the **best-estimate** table
+    only; the tariff is ``tariff_table_sex`` for every life, whatever this returns.
+    """
+    if life == 1:
+        v = model_point()["annuitant_sex"]
+    elif life == 2 and reversion_pct() > 0.0:
+        v = model_point()["reversion_sex"]
+    else:
+        raise ValueError("invalid life")
+    if v not in ("M", "F", "mix"):
+        raise ValueError("invalid sex")
+    return v
+
+
+def annuity_rate():
+    """rho: the *taux de rente* struck at conversion, per unit of capital per annum.
+
+    A model point attribute, because it is what a real *barème* quotes and no French
+    insurer publishes one.  Every shipped model point carries the rate the shipped tariff
+    table implies at its own age, *millésime* and *taux technique*, rounded to six
+    decimals; :func:`check_taux_rente` asserts that agreement, and
+    :func:`taux_rente_tariff` is the derivation.
+    """
+    return float(model_point()["annuity_rate"])
+
+
+def reversion_pct():
+    """delta: the *taux de réversion*; 0 where no *réversion* is elected.
+
+    The survivor receives delta times the *rente atteinte* at death, for life, from the
+    1st day of the month following it.  Mutually exclusive with the *annuités garanties*
+    in the representative design.
+    """
+    v = model_point()["reversion_pct"]
+    return 0.0 if pd.isna(v) else float(v)                           # noqa: F821
+
+
+def guarantee_mths():
+    """n: the *annuités garanties* in months, 0 or 60 to 300 in 60-month steps.
+
+    Instalments are certain for n months to the designated beneficiaries, at the same
+    amount and rising with the same revalorisation index.  No lump-sum commutation of the
+    remaining term is offered.
+    """
+    return 12 * int(model_point()["guarantee_years"])
+
+
+def palier_scheme():
+    """The *rente par paliers* scheme: ``none``, ``inc1``, ``inc2``, ``dec1`` or ``dec2``.
+
+    A *rente par paliers* is a level-within-step function of duration, not an escalation:
+    nothing compounds and the steps are contractual percentages of the initial level.
+    """
+    v = model_point()["palier_scheme"]
+    if v not in ("none", "inc1", "inc2", "dec1", "dec2"):
+        raise ValueError("invalid palier_scheme")
+    return v
+
+
+def palier_step_years():
+    """S: the length of the first *palier* step in years, 5 or 10; 0 when none.
+
+    The second step is "d'une durée égale" to the first, which is why one number
+    parameterizes both.
+    """
+    v = int(model_point()["palier_step_years"])
+    if palier_scheme() == "none":
+        return 0
+    if v not in (5, 10):
+        raise ValueError("invalid palier_step_years")
+    return v
+
+
+def payment_freq():
+    """m: payments per year, in {12, 4, 2, 1}."""
+    v = int(model_point()["payment_freq"])
+    if v not in (12, 4, 2, 1):
+        raise ValueError("invalid payment_freq")
+    return v
+
+
+def payment_timing():
+    """Whether instalments fall in *arrears* (*terme échu*) or in *advance*.
+
+    Every retrieved French carrier pays *terme échu*; ``advance`` is retained as an
+    unobserved model variant only.  Arrears instalments require survival at the end of
+    the payment month and advance instalments at the start of it; using end-of-period
+    survival for advance payments understates the liability by roughly one period's
+    mortality per payment, which is material at annuitant ages.
+    """
+    v = model_point()["payment_timing"]
+    if v not in ("arrears", "advance"):
+        raise ValueError("invalid payment_timing")
+    return v
+
+
+def arrerage_charge_rate():
+    """f: the *frais d'arrérages* retained out of each gross *quittance*.
+
+    A percentage of the payment, deducted per *quittance d'arrérages* and not off the
+    annualised *rente*.  At a flat percentage the two coincide; at a per-instalment cap or
+    a flat per-instalment fee they do not, and the payment frequency then changes the
+    total.  Ranges from 0.00% to 3% across the retrieved carriers.
+    """
+    return float(model_point()["arrerage_charge_rate"])
+
+
+def technical_rate():
+    """i: the *taux technique* the *taux de rente* was struck on.
+
+    It reaches the projection **only through** rho, by way of :func:`annuity_factor`, and
+    appears in no cash flow recursion.  It is **not** a discount rate: the best estimate
+    discounts at the risk-free term structure, and reusing i for that produces neither a
+    price nor a reserve.  It is carried so a reader can see which rate rho was struck on.
+    """
+    return float(model_point()["technical_rate"])
+
+
+def mort_basis():
+    """Whether the run is probability-weighted (*table*) or deterministic (*scenario*).
+
+    *table* runs the monthly recursion off the shipped generational table; *scenario*
+    **[std]** replaces it with the step function ``1{t <= death_mth(life)}`` so the notes'
+    worked example - which is a scenario, not an expectation - reproduces exactly.  It
+    never reaches the pricing side.  See the Space docstring.
+    """
+    v = model_point()["mort_basis"]
+    if v not in ("table", "scenario"):
+        raise ValueError("invalid mort_basis")
+    return v
+
+
+def death_mth(life):
+    """The scenario month of death of ``life``; -1 if the life survives throughout.
+
+    Read only when ``mort_basis() == "scenario"``.  The month index is on the projection
+    frame's own 0-based clock, so the shipped worked example dies in month 25, the 26th
+    month of service.  A blank cell in the model point table means the life never dies in
+    the scenario and is returned as -1, a value no month can take: with ``t`` 0-based,
+    month 0 is a projectable event and cannot double as the sentinel.  A death in month d
+    is decremented at the end of that month, so ``lives_if(t, life)`` - survival to time t
+    - is 0 from ``t = d + 1`` and the *arrérage* of month d is nevertheless due in full,
+    as the *prorata*.
+    """
+    v = model_point()["death_mth_1" if life == 1 else "death_mth_2"]
+    return -1 if pd.isna(v) else int(v)                              # noqa: F821
+
+
+def pols_if_init():
+    """Initial number of contracts in force; 1.0 on a single-contract model point."""
+    return float(model_point()["pols_if_init"])
+
+
+def duration(t):
+    """Completed policy years at the start of month t: ``duration_mth(t) // 12``.
+
+    0-based, as ``duration`` is throughout lifelib: 0 through the first policy year.
+    """
+    return duration_mth(t) // 12
+
+
+def duration_mth(t):
+    """Months elapsed from the effective date at the start of month t; equal to t.
+
+    ``t`` is 0-based and counted from the effective date, so the identity is trivial - the
+    cells exists so the monthly models in this library share one vocabulary, and so that
+    ``duration(t) = duration_mth(t) // 12`` reads as lifelib writes it.
+    """
+    return t
+
+
+def policy_year(t):
+    """The policy year containing month t; 1 for t = 0..11.
+
+    Nothing in this product happens on a policy anniversary: the *paliers* and the
+    attained ages step on 12-month multiples of the effective date, and revalorisation
+    and expense inflation step at 31 December.  The cells exists for the shared
+    vocabulary and for the *palier* boundaries.
+    """
+    return duration(t) + 1
+
+
+def age(t, life):
+    """The attained age (ALB) of ``life`` in month t: ``x(0) + t // 12`` **[std]**.
+
+    Age increments on each 12-month multiple of the effective date, not on a birthday:
+    the model point carries an age last birthday at the effective date and a *millésime*,
+    and neither fixes the birthday within the year.
+    """
+    return age_at_entry(life) + duration(t)
+
+
+def calendar_year(t):
+    """The calendar year containing month t.
+
+    Derived from the effective date's year and civil month, ``Y0 + (M0 + t - 1) // 12``,
+    ``t`` being 0-based so that month 0 is the civil month of the effective date itself.
+    It is **not** an argument to any mortality lookup: the table is generational.
+    """
+    return effective_year() + (effective_month() + t - 1) // 12
+
+
+def civil_month(t):
+    """The civil month containing month t, 1 for January."""
+    return (effective_month() + t - 1) % 12 + 1
+
+
+def cal_year_index(t):
+    """k(t): completed 31 Decembers strictly before the start of month t.
+
+    The annuity is in service for ``13 - M0`` months of its first calendar year - months
+    ``t = 0 .. 12 - M0`` on the 0-based clock - so ``k(t) = 0`` while ``t < 13 - M0`` and
+    ``1 + (t - (13 - M0)) // 12`` afterwards.  It counts 31 Decembers **strictly before**
+    month t, because the uplift credited at 31 December reaches instalments payable from
+    the following 1 January.  :func:`check_calendar_index` asserts that this agrees with
+    the calendar the model carries independently, ``calendar_year(t) - Y0``.
+    """
+    first = 13 - effective_month()
+    if t < first:
+        return 0
+    return 1 + (t - first) // 12
+
+
+def mort_rate_at_age(table_sex, gen, x):
+    """q(s, g, x): the annual mortality rate of the shipped generational table.
+
+    A **pure table lookup** keyed on sex, *millésime* and attained age - no improvement
+    factor, no rating factor, no calendar-year argument.  Rates at and above the limiting
+    age are 1.  ``table_sex = "mix"`` returns the **[std]** portfolio blend
+    ``theta q(M) + (1 - theta) q(F)``, which is a best-estimate device for a model point
+    standing for a cohort and is never a tariff basis.
+    """
+    if x >= omega_age:                                               # noqa: F821
+        return 1.0
+    if table_sex == "mix":
+        return (portfolio_male_share * mort_rate_at_age("M", gen, x)  # noqa: F821
+                + (1.0 - portfolio_male_share)                       # noqa: F821
+                * mort_rate_at_age("F", gen, x))
+    if table_sex not in ("M", "F"):
+        raise ValueError("invalid table_sex")
+    return float(data.mort_table().loc[(table_sex, gen, x), "mort_rate"])  # noqa: F821
+
+
+def mort_rate(t, life):
+    """q: the annual best-estimate mortality rate applied to ``life`` in month t.
+
+    ``mort_rate_at_age(sex(life), birth_year(life), age(t, life))`` and nothing else.  The
+    table is generational, so the trend is inside it and there is no improvement scale to
+    apply on top; the projection year does not enter.  This is the **best-estimate**
+    rate, not the tariff rate - see :func:`annuity_factor`.
+    """
+    return mort_rate_at_age(sex(life), birth_year(life), age(t, life))
+
+
+def mort_rate_mth(t, life):
+    """q_m = 1 - (1 - q)^(1/12): the monthly mortality rate **[std]**.
+
+    Uniform force within the year of age, which is the standard reading of an annual
+    table on a monthly grid and is strictly below the annual rate wherever that is
+    positive.
+    """
+    return 1.0 - (1.0 - mort_rate(t, life)) ** (1.0 / 12.0)
+
+
+def lives_if(t, life):
+    """l(t): the probability that ``life`` is alive at **time** t, t = 0 at the outset.
+
+    A **time-point** cells, not a period one: ``l(0) = 1`` at the effective date, month t
+    opens at ``l(t)`` and closes at ``l(t + 1)``, and no index is ever negative.  On the
+    *table* basis ``l(t) = l(t-1)(1 - q_m(t-1))``, the rate of month ``t - 1`` decrementing
+    over that month.  On the *scenario* basis **[std]** the survival path is the step
+    function ``1{t <= death_mth(life)}``, with a negative ``death_mth`` meaning the life
+    survives the whole projection - which is what the notes' worked example specifies.
+    Returns 0 for life = 2 where no *réversion* is elected.
+    """
+    if life == 2 and reversion_pct() <= 0.0:
+        return 0.0
+    if t <= 0:
+        return 1.0
+    if mort_basis() == "scenario":
+        d = death_mth(life)
+        return 0.0 if (d >= 0 and t > d) else 1.0
+    return lives_if(t - 1, life) * (1.0 - mort_rate_mth(t - 1, life))
+
+
+def lives_death(t, life):
+    """d(t) = l(t) - l(t+1): the death density of ``life`` in month t.
+
+    A period quantity built from the two time points month t runs between: the deaths of
+    month t are decremented at its end.
+    """
+    return lives_if(t, life) - lives_if(t + 1, life)
+
+
+def tariff_horizon_mths():
+    """The months the tariff annuity factor runs over: ``12 (omega - x_a0)``.
+
+    The annuitant's own horizon, not the projection's: an annuity factor is a property of
+    the life being priced.
+    """
+    return 12 * (omega_age - age_at_entry(1))                        # noqa: F821
+
+
+def tariff_lives(t, table_sex):
+    """The annuitant's survival to **time** t on a **pricing** table, t = 0 at conversion.
+
+    A different object from :func:`lives_if`: it runs on whichever table it is asked for,
+    it always runs off the table, and it ignores the scenario switch entirely - a
+    scenario is a statement about one realisation, and pricing is not.  Like
+    :func:`lives_if` it is a time-point cells, and the step from ``t - 1`` to ``t`` takes
+    the rate of month ``t - 1``, at the attained age ``age(t - 1, 1)``.
+    """
+    if t <= 0:
+        return 1.0
+    q = mort_rate_at_age(table_sex, birth_year(1), age(t - 1, 1))
+    return tariff_lives(t - 1, table_sex) * (1.0 - (1.0 - (1.0 - q) ** (1.0 / 12.0)))
+
+
+def annuity_factor(table_sex):
+    """The annuity factor at conversion on ``table_sex``, per unit of annual *rente*.
+
+    ``sum(l(t) v^t) / 12`` over the annuitant's horizon, monthly in arrears, with
+    ``v = (1 + i)^(-1/12)`` at the *taux technique*.  This is the **only** place i
+    enters the model, and it enters the pricing side, not a cash flow.  At the shipped
+    zero *taux technique* the factor is the residual life expectancy of the table.
+
+    The sum runs over the **payment times** ``t = 1 .. 12(omega - x_a0)`` on the pricing
+    clock - the instants an arrears instalment falls due, counted from conversion - and
+    not over the projection frame's month indices, so it does not move with the frame.
+    """
+    v = (1.0 + technical_rate()) ** (-1.0 / 12.0)
+    return sum(tariff_lives(t, table_sex) * v ** t
+               for t in range(1, tariff_horizon_mths() + 1)) / 12.0
+
+
+def taux_rente_tariff():
+    """The *taux de rente* the tariff table implies: ``1 / (a x (1 + loading))``.
+
+    Struck on ``tariff_table_sex`` for **every** life, whatever the annuitant's own sex,
+    because the Code requires the single table applied to all lives to be the more
+    prudent one.  ``rate_loading`` is the **[std]** margin between the pure factor and the
+    quoted rate, at a level no source publishes.  The shipped mortality proxy is anchored
+    so that this reproduces the technical notes' placeholder rho exactly at the worked
+    configuration's age and *millésime*.
+    """
+    return 1.0 / (annuity_factor(tariff_table_sex)                   # noqa: F821
+                  * (1.0 + rate_loading))                            # noqa: F821
+
+
+def taux_rente_own_table():
+    """The *taux de rente* the annuitant's **own** table would imply.
+
+    The counterfactual the unisex rule forbids.  It is not used in any cash flow; it
+    exists so that :func:`unisex_gap` can be read off the model rather than asserted.
+    """
+    return 1.0 / (annuity_factor(sex(1)) * (1.0 + rate_loading))     # noqa: F821
+
+
+def unisex_gap():
+    """The income a life gives up to the unisex rule, as a fraction of what it receives.
+
+    ``taux_rente_own_table() / rho - 1``.  Positive for a male annuitant - about 13% on
+    the shipped anchor - and it is the systematic technical surplus the eight-year
+    profit-sharing rule requires to flow back to policyholders, which in this model it
+    does through the revalorisation rate.  Negative or zero for a female annuitant, whose
+    own table *is* the tariff table.
+    """
+    return taux_rente_own_table() / annuity_rate() - 1.0
+
+
+def certain_excess_years():
+    """The years of annuity factor the *annuités garanties* add, on the tariff table.
+
+    ``sum((1 - l(t)) v^t) / 12`` over the guaranteed months: the certain-period annuity
+    factor exceeds the life factor by exactly the payments made to beneficiaries after a
+    death inside the term.  Zero where no guarantee is elected.  Like
+    :func:`annuity_factor` this is a pricing sum over payment times ``t = 1 .. n`` and
+    not over the projection frame.
+    """
+    n = guarantee_mths()
+    if n <= 0:
+        return 0.0
+    v = (1.0 + technical_rate()) ** (-1.0 / 12.0)
+    return sum((1.0 - tariff_lives(t, tariff_table_sex)) * v ** t    # noqa: F821
+               for t in range(1, n + 1)) / 12.0
+
+
+def guarantee_coeff():
+    """The definitive coefficient the *annuités garanties* cost, ``a / (a + excess)``.
+
+    **[std]**: no retrieved document publishes the cost of *annuités garanties*, so it is
+    derived here from the tariff table by the only construction the notes give - the
+    certain-period factor exceeds the life factor by the payments made after a death
+    inside the term.  Derived rather than carried as a model point column so that it
+    cannot drift out of step with the table that implies it, and so that a 25-year term
+    costs more than a 5-year one, which a single published figure cannot express.
+    Substituting a licensed mortality basis therefore moves this coefficient too.
+    """
+    if guarantee_mths() <= 0:
+        return 1.0
+    a = annuity_factor(tariff_table_sex)                             # noqa: F821
+    return a / (a + certain_excess_years())
+
+
+def reversion_coeff():
+    """The definitive *réversion* coefficient, from the published [S6] table.
+
+    Keyed on the *taux de réversion* and on the difference in *millésime* between the
+    reversionary and the annuitant, a positive difference meaning the reversionary is the
+    younger life.  The three published columns are 60%, 80% and 100%; a *taux de
+    réversion* off that grid has no retrieved coefficient and raises rather than being
+    guessed at.  The reduction is **definitive** and applies to the annuitant's own
+    annuity once, at conversion: it does not also scale the reversion stream, which is
+    delta times the *already reduced* annuity reached at death, and it is not released if
+    the reversionary predeceases the annuitant.
+    """
+    if reversion_pct() <= 0.0:
+        return 1.0
+    d = birth_year(2) - birth_year(1)
+    tbl = data.reversion_coeff_table()                               # noqa: F821
+    hit = tbl[((tbl["reversion_pct"] - reversion_pct()).abs() < 1e-9)
+              & (tbl["gen_diff_lo"] <= d) & (d <= tbl["gen_diff_hi"])]
+    if len(hit) != 1:
+        raise ValueError("no published reversion coefficient for this model point")
+    return float(hit["reversion_coeff"].iloc[0])
+
+
+def option_coeff():
+    """kappa: the definitive coefficient the elected option costs; 1 with no option.
+
+    The *réversion* coefficient where a *réversion* is elected and the **[std]**
+    guarantee coefficient where *annuités garanties* are.  The options are **not
+    cumulative**, so exactly one of them may be non-trivial and a model point carrying
+    both raises rather than compounding two coefficients.
+    """
+    if reversion_pct() > 0.0 and guarantee_mths() > 0:
+        raise ValueError("reversion and annuites garanties are not cumulative")
+    if reversion_pct() > 0.0:
+        return reversion_coeff()
+    if guarantee_mths() > 0:
+        return guarantee_coeff()
+    return 1.0
+
+
+def annual_income_init():
+    """A0 = C rho kappa: the gross annual *rente* at conversion.
+
+    Derived, not carried: rho and kappa are the two quantities a real *barème* computes,
+    and the model shows the arithmetic rather than taking its answer as an input.
+    """
+    return purchase_price() * annuity_rate() * option_coeff()
+
+
+def revalo_factor(t):
+    """R(t): the cumulative revalorisation index in month t; R = 1 while k(t) = 0.
+
+    Steps at each **31 December** and reaches instalments payable from the following
+    1 January, never on a policy anniversary.  The first step is pro-rated
+    ``nu (13 - M0)/12`` for the part-year of service, which degenerates to the full nu
+    for a 1 January effective date.  The uplift is floored at zero, the only contractual
+    bound any retrieved document states, so R is non-decreasing.  The ``k(t) = 0`` branch
+    is the base case of the recursion: it holds over the whole first partial calendar
+    year, which always contains month 0, so no month before the first is ever read.
+    """
+    k = cal_year_index(t)
+    if k == 0:
+        return 1.0
+    if k == cal_year_index(t - 1):
+        return revalo_factor(t - 1)
+    if k == 1:
+        step = revalo_rate * (13 - effective_month()) / 12.0         # noqa: F821
+    else:
+        step = revalo_rate                                           # noqa: F821
+    return revalo_factor(t - 1) * (1.0 + max(0.0, step))
+
+
+def palier_factor(t):
+    """Pi(t): the *rente par paliers* step multiplier; 1 where no scheme is elected.
+
+    A step function of **duration**, not an escalation: nothing compounds, and the steps
+    are contractual percentages of the initial level.  The first step runs 12S months -
+    ``t = 0 .. 12S - 1`` - and the second, where the scheme has three levels, an equal
+    further 12S months.
+    """
+    scheme = palier_scheme()
+    if scheme == "none":
+        return 1.0
+    if scheme == "inc1":
+        steps = (1.0, 2.0)
+    elif scheme == "inc2":
+        steps = (1.0, 1.25, 1.50)
+    elif scheme == "dec1":
+        steps = (1.0, 0.50)
+    else:
+        steps = (1.0, 0.75, 0.50)
+    s = 12 * palier_step_years()
+    if t < s:
+        return steps[0]
+    if len(steps) == 2 or t < 2 * s:
+        return steps[1]
+    return steps[2]
+
+
+def annual_income(t):
+    """A(t) = A0 R(t) Pi(t): the gross annualised *rente* in force in month t.
+
+    **Deterministic** given the assumption set: the annuity level does not depend on
+    survival, only the payment factors do.  The *frais sur encours de rentes* are not
+    netted from it - they bite on the *provision mathématique* and reduce the
+    profit-sharing base, hence nu, and never an instalment.
+    """
+    return annual_income_init() * revalo_factor(t) * palier_factor(t)
+
+
+def is_payment_mth(t):
+    """Whether month t is a payment date.
+
+    Arrears (*terme échu*): the k-th instalment falls at the end of month
+    ``12k/m - 1``, so ``t = 2, 5, 8, ...`` at m = 4.  Advance: it falls one full payment
+    period earlier, at the start of month ``12(k-1)/m``, so t = 0, 3, 6, ...  At m = 12
+    every month is a payment month on either convention.
+    """
+    if t < 0:
+        return False
+    step = 12 // payment_freq()
+    if payment_timing() == "arrears":
+        return (t + 1) % step == 0
+    return t % step == 0
+
+
+def payment_surv_mth(t):
+    """The **time** at which survival is measured for the instalment falling in month t.
+
+    An index into :func:`lives_if`, which is a time-point cells.  Arrears: the end of
+    month t, time ``t + 1``.  Advance: the start of month t, time ``t``, because an
+    advance instalment falls at the start of the month; 0 for the first instalment, where
+    ``lives_if`` is 1.
+    """
+    return t + 1 if payment_timing() == "arrears" else t
+
+
+def annuity_pp(t):
+    """A(t)/m: the scheduled *arrérage* per contract in month t, zero outside T.
+
+    This is the annuitant's instalment.  The reversionary's is delta times it, on the
+    *rente atteinte* - the same schedule - which is what "delta of the annuity reached at
+    death" reduces to under a schedule that does not depend on survival.
+    """
+    if not is_payment_mth(t):
+        return 0.0
+    return annual_income(t) / payment_freq()
+
+
+def mths_since_payment(t):
+    """h(t) = t mod (12/m): complete months since the last payment date, at the start of t.
+
+    The accrual base of the *prorata d'arrérages*.  At m = 12 it is 0 for every t, so the
+    *prorata* is a whole instalment; at m = 4 a death in the first month of a quarter
+    gives h = 0 and settles one third of the quarterly instalment, the second month h = 1
+    and two thirds.
+    """
+    return t % (12 // payment_freq())
+
+
+def prorata_pp(t):
+    """The *prorata d'arrérages* accrued and unpaid at a death in month t.
+
+    ``((h(t) + 1)/(12/m)) A(t)/m``: the arrears that have accrued up to and including the
+    month of death, which belong to the heirs.  At m = 12 that is exactly **one full
+    instalment**, the French rule being that instalments cease from the 1st day of the
+    month *following* the death.  Zero on the unobserved ``advance`` variant **[std]**,
+    where the instalment covering the month of death was already paid at its start and
+    nothing has accrued unpaid.
+    """
+    if payment_timing() != "arrears":
+        return 0.0
+    step = 12.0 / payment_freq()
+    return (mths_since_payment(t) + 1) / step * annual_income(t) / payment_freq()
+
+
+def certain_floor(t):
+    """gamma(t) = 1{t < n}: the annuity-certain floor of the *annuités garanties*.
+
+    The guarantee covers the n months ``t = 0 .. n - 1`` and is spent from month n.
+    """
+    return 1.0 if t < guarantee_mths() else 0.0
+
+
+def payment_factor_life(t):
+    """l_a measured at the payment point: the annuitant's survival factor alone."""
+    return lives_if(payment_surv_mth(t), 1)
+
+
+def payment_factor(t):
+    """max(gamma(t), l_a): the annuitant stream's payment factor.
+
+    The ``max`` makes the *annuités garanties* an annuity-**certain floor** rather than a
+    second stream: while the guarantee runs the full instalment is payable regardless of
+    survival, and an additive form would pay ``1 + l_a`` for the whole term.
+    """
+    return max(certain_floor(t), payment_factor_life(t))
+
+
+def reversion_factor(t):
+    """delta (1 - l_a(t)) l_r: the *réversion* stream's payment factor.
+
+    The gate is ``(1 - l_a(t))``, the annuitant's survival to the **start** of month t,
+    and **not** ``(1 - l_a(t + 1))``, its survival to the end: the survivor's first
+    instalment falls in the month *after* the month of death, immediately after the
+    *prorata d'arrérages* has settled it.  The only source that dates the reversion start
+    gives it as the 1st day of the "month **or** quarter" following death, so a one-month
+    gate at every payment frequency is a **[std]** reading of its monthly limb - exact at
+    m = 12, and up to a quarter early on a quarterly contract.  No shipped model point
+    combines a *réversion* with m < 12.  The survivor's own survival is measured at the
+    payment point.  Zero where no *réversion* is elected.
+    """
+    if reversion_pct() <= 0.0:
+        return 0.0
+    return (reversion_pct() * (1.0 - lives_if(t, 1))
+            * lives_if(payment_surv_mth(t), 2))
+
+
+def prorata_factor(t):
+    """The probability-weight of a *prorata d'arrérages* settlement in month t.
+
+    ``d_a(t)(1 - gamma(t)) + delta (1 - l_a(t)) d_r(t)``: the annuitant's own death,
+    suppressed while the *annuités garanties* run because the full instalment is already
+    payable there, plus the symmetric settlement on the reversionary's death once the
+    reversion stream is running - gated, like :func:`reversion_factor`, on the
+    annuitant's survival to the **start** of month t.
+    """
+    res = lives_death(t, 1) * (1.0 - certain_floor(t))
+    if reversion_pct() > 0.0:
+        res += (reversion_pct() * (1.0 - lives_if(t, 1))
+                * lives_death(t, 2))
+    return res
+
+
+def cum_annuity_pp(t, kind):
+    """G(t): cumulative gross *arrérages* per contract through month t.
+
+    ``"ANNUITANT"``
+        the **deterministic as-if-alive** annuitant schedule, which needs no
+        path simulation precisely because it ignores survival.  It is the
+        *rente* the contract promises, and it is what a reader should compare
+        a *barème* against.
+
+    ``"ALL"``
+        the expected total actually paid across both streams, including the
+        *prorata* settled on death.  On a probability-weighted run it is an
+        *expectation* rather than a path; in a scenario run the two coincide
+        for a surviving annuitant.
+
+    Month 0 is the first projected month, so the accumulation opens there rather than
+    carrying a month-zero row: ``G(0)`` is what month 0 itself pays.
+    """
+    prev = 0.0 if t <= 0 else cum_annuity_pp(t - 1, kind)
+    if kind == "ANNUITANT":
+        return prev + annuity_pp(t)
+    if kind == "ALL":
+        paid = (annuity_pp(t) * (payment_factor(t) + reversion_factor(t))
+                + prorata_pp(t) * prorata_factor(t))
+        return prev + paid
+    raise ValueError("invalid kind")
+
+
+def horizon_mths():
+    """The number of months over which some covered life is still below the limiting age.
+
+    ``12 (omega - min x_i)``: the notes stop once ``t/12 + x_i > omega`` for every covered
+    life, so the months projected are ``t = 0 .. 12(omega - min x_i) - 1``, the last of
+    them the last month of age ``omega - 1`` for the youngest life.  Stopping on the
+    annuitant's age alone would truncate a younger reversionary's tail.
+    """
+    ages = [age_at_entry(1)]
+    if reversion_pct() > 0.0:
+        ages.append(age_at_entry(2))
+    return 12 * (omega_age - min(ages))                              # noqa: F821
+
+
+def proj_len():
+    """Projection length in months: the mortality horizon, or the guarantee if longer.
+
+    The **number of months projected**, so the frame is ``range(proj_len())`` and its last
+    index is ``proj_len() - 1``.
+    """
+    return max(horizon_mths(), guarantee_mths())
+
+
+def annuity_payments(t):
+    """E[ANN(t)]: expected *arrérages* outgo in month t.
+
+    ``A(t)/m x [max(gamma, l_a) + delta (1 - l_a) l_r]``, scaled by ``pols_if_init``: the
+    annuitant stream with its certain floor, plus the *réversion* stream.
+    """
+    return (pols_if_init() * annuity_pp(t)
+            * (payment_factor(t) + reversion_factor(t)))
+
+
+def claims(t, kind=None):
+    """Expected death-settlement outgo in month t, by kind; the total when kind is omitted.
+
+    ``"PRORATA"``
+        the *prorata d'arrérages*: the arrears accrued and unpaid at a death,
+        which belong to the heirs.  At m = 12 that is a whole instalment, so
+        losing it understates the outgo by one full *arrérage* per death.  It
+        is the **only** death benefit this product has: the representative
+        design is *capital aliéné*, with no death capital and no refund of any
+        part of the *capital constitutif*.
+    """
+    if kind is None:
+        return sum(claims(t, k) for k in ("PRORATA",))
+    if kind == "PRORATA":
+        return pols_if_init() * prorata_pp(t) * prorata_factor(t)
+    raise ValueError("invalid kind")
+
+
+def arrerage_charges(t):
+    """E[FRA(t)]: the *frais d'arrérages* the insurer retains in month t.
+
+    ``f x (E[ANN(t)] + E[PRO(t)])`` - per *quittance*, on every payment including the
+    *prorata* settled on death, and **not** on the annualised *rente*.  Published as a
+    positive column and **subtracted** in :func:`liability_cf`, because the insurer keeps
+    it: it is the one component of this statement that runs the other way.
+    """
+    return arrerage_charge_rate() * (annuity_payments(t) + claims(t, "PRORATA"))
+
+
+def pols_if(t):
+    """IF(t): the probability that any payment obligation remains in month t.
+
+    ``min(1, max(gamma(t), l_a(t+1)) + 1{delta>0}(1 - l_a(t)) l_r(t+1))`` **[std]** - the
+    guarantee certain, the annuitant alive, or the reversion stream in payment.  Survival
+    is read at the **end** of month t, the point the arrears instalment is measured at,
+    and the reversion leg is gated on the annuitant's survival to its start.  This is
+    the weight the maintenance expense is carried on, which is why it keeps the library's
+    name for the expense weight even though it is not a policy count.
+
+    Note the one-month gap the notes' own formula produces: in the month of an
+    annuitant's death the annuitant leg is already 0 and the reversion leg has not yet
+    opened, so no maintenance expense is accrued in that month even though the *prorata*
+    is being settled in it.  The formula is implemented as the notes write it rather than
+    smoothed, and the gap is one month of a EUR 30 a year expense.
+    """
+    la = lives_if(t + 1, 1)
+    obligation = max(certain_floor(t), la)
+    if reversion_pct() > 0.0:
+        obligation += (1.0 - lives_if(t, 1)) * lives_if(t + 1, 2)
+    return pols_if_init() * min(1.0, obligation)
+
+
+def inflation_factor(t):
+    """The expense inflation factor in month t: ``(1 + pi)^k(t)`` **[std]**.
+
+    It steps at each 31 December like the revalorisation index, but **without** the
+    first-year pro-rating: an expense base is restated at a full year's inflation
+    whenever the calendar year turns, whereas the pro-rating of the revalorisation is a
+    contractual rule about a *rente* in service for part of a year.
+    """
+    return (1.0 + inflation_rate) ** cal_year_index(t)               # noqa: F821
+
+
+def expenses(t):
+    """E[EXP(t)]: maintenance expense in month t **[std]**.
+
+    ``(c_e / 12)(1 + pi)^k IF(t)``: a round placeholder for in-payment administration,
+    paid monthly while any payment obligation remains.  No French insurer publishes
+    expense assumptions.  Note that at the composite's 3% *frais d'arrérages* the charge
+    on the worked configuration is about EUR 150 a year against this EUR 30, so the French
+    charging structure recovers far more than in-payment administration and the balance
+    funds distribution and margin.  Acquisition cost is out of scope: the premium is
+    single and the cost is priced in.
+    """
+    return expense_maint / 12.0 * inflation_factor(t) * pols_if(t)   # noqa: F821
+
+
+def liability_cf(t):
+    """CF(t): total gross liability outgo in month t, the notes' cash flow definition.
+
+    ``E[ANN] + E[PRO] - E[FRA] + E[EXP]``.  **Outgo positive**, the notes' own sign.  The
+    *frais d'arrérages* carry a minus because the insurer retains them out of the
+    payment.  There is no premium income in the projection - the *capital constitutif* is
+    a pricing input at the effective date - no surrender outgo, because the contract has
+    no surrender value at any duration, and no death capital, the representative design
+    being *capital aliéné*.
+    """
+    return (annuity_payments(t) + claims(t) - arrerage_charges(t)
+            + expenses(t))
+
+
+def net_cf(t):
+    """Net cash flow to the insurer in month t: income less outgo, so ``-liability_cf``.
+
+    **Income positive**, the sign convention every model in this library carries, kept
+    even though this product has no projected income so that every model's ``net_cf`` can
+    be compared or summed across the library.  :func:`liability_cf` carries the opposite,
+    outgo-positive sign of the technical notes; both are published as columns of
+    :func:`result_cf` rather than one being made to stand for the other.
+    """
+    return -liability_cf(t)
+
+
+def check_lives_roll_fwd_resid(t):
+    """Residual between :func:`lives_if` and an independently rebuilt survival path.
+
+    Deliberately **not** the telescoping identity ``l(t) - d(t) - l(t + 1)``:
+    :func:`lives_death` is *defined* as that difference, so the identity is identically
+    zero whatever :func:`lives_if` returns and constrains nothing.  Each life's survival
+    is rebuilt here from the assumptions instead, with no reference to the recursion - on
+    the *table* basis as the **annual** form ``prod (1 - q_x)`` over the completed years
+    of age and ``(1 - q)^(rest/12)`` over the part-year, which the monthly recursion must
+    telescope to.  A recursion that reads the age one month early or late, or that indexes
+    the table by the projection year instead of the *millésime*, breaks it.  ``t`` is a
+    **time**, as in :func:`lives_if`: the survival rebuilt here is the one to time t.
+    """
+    res = 0.0
+    scenario = mort_basis() == "scenario"
+    for life in (1, 2):
+        if life == 2 and reversion_pct() <= 0.0:
+            continue
+        if scenario:
+            d = death_mth(life)
+            built = 0.0 if (d >= 0 and t > d) else 1.0
+        else:
+            built = 1.0
+            full = t // 12
+            rest = t - 12 * full
+            for j in range(full):
+                built *= 1.0 - mort_rate_at_age(
+                    sex(life), birth_year(life), age_at_entry(life) + j)
+            if rest:
+                q = mort_rate_at_age(
+                    sex(life), birth_year(life), age_at_entry(life) + full)
+                built *= (1.0 - q) ** (rest / 12.0)
+        res += built - lives_if(t, life)
+    return res
+
+
+def check_lives_roll_fwd():
+    """Whether the survival recursion closes at **every** projected month.
+
+    Takes no argument and returns a ``bool``, the library-wide shape of a ``check_*``
+    cells, so one test can call the same check across every model.  The signed residual
+    of a failing month stays available as :func:`check_lives_roll_fwd_resid`.  It sweeps
+    the **time points** the frame reads, ``t = 0 .. proj_len()``: the last projected
+    month, ``proj_len() - 1``, closes at time ``proj_len()``.
+    """
+    return bool(all(abs(check_lives_roll_fwd_resid(t)) < 1e-10
+                    for t in range(proj_len() + 1)))
+
+
+def check_revalo_roll_fwd_resid(t):
+    """Residual between :func:`revalo_factor` and its closed form.
+
+    The recursion steps whenever ``k(t)`` advances; the closed form is
+    ``(1 + nu (13 - M0)/12)(1 + nu)^(k - 1)`` for ``k >= 1`` and 1 for ``k = 0``.  The two
+    are independent constructions of the same index, and the residual catches both of the
+    notes' revalorisation pitfalls: a step taken on the policy anniversary instead of at
+    31 December moves ``k`` by ``13 - M0`` months, and dropping the first-year pro-rating
+    scales every later month by ``(1 + nu)/(1 + nu (13 - M0)/12)`` for the whole of the
+    annuity's remaining life, because R is a running product.
+    """
+    k = cal_year_index(t)
+    if k == 0:
+        built = 1.0
+    else:
+        first = max(0.0, revalo_rate * (13 - effective_month()) / 12.0)  # noqa: F821
+        built = ((1.0 + first)
+                 * (1.0 + max(0.0, revalo_rate)) ** (k - 1))         # noqa: F821
+    return built - revalo_factor(t)
+
+
+def check_revalo_roll_fwd():
+    """Whether the revalorisation index closes against its closed form at every month."""
+    return bool(all(abs(check_revalo_roll_fwd_resid(t)) < 1e-12
+                    for t in range(proj_len())))
+
+
+def check_cum_annuity_roll_fwd_resid(t):
+    """Residual between :func:`cum_annuity_pp` on ``"ANNUITANT"`` and a direct sum.
+
+    The recursion is rebuilt here as an explicit sum of the scheduled instalments over
+    the payment months up to t, with no reference to the accumulation.  A cumulation that
+    starts at the wrong month, double-counts a payment month, or reads ``annuity_pp`` at
+    ``t - 1`` shows up here; the telescoping form would not, because it is the recursion
+    written twice.  The first payment month is ``12/m - 1`` in arrears and month 0 in
+    advance.
+    """
+    step = 12 // payment_freq()
+    start = step - 1 if payment_timing() == "arrears" else 0
+    built = sum(annuity_pp(s) for s in range(start, t + 1, step))
+    return built - cum_annuity_pp(t, "ANNUITANT")
+
+
+def check_cum_annuity_roll_fwd():
+    """Whether the cumulative *arrérages* schedule closes at every projected month."""
+    return bool(all(abs(check_cum_annuity_roll_fwd_resid(t)) < 1e-8
+                    for t in range(proj_len())))
+
+
+def check_calendar_index_resid(t):
+    """``k(t) - (calendar_year(t) - Y0)``: two constructions of the same count.
+
+    :func:`cal_year_index` counts the 31 Decembers from the length of the first partial
+    calendar year, ``13 - M0``; :func:`calendar_year` steps the year from the civil month
+    of the effective date.  They are independent and must agree at every month.  An
+    implementation that counts anniversaries instead of 31 Decembers disagrees from the
+    first turn of the year.
+    """
+    return cal_year_index(t) - (calendar_year(t) - effective_year())
+
+
+def check_calendar_index():
+    """Whether the calendar index agrees with the calendar at every projected month."""
+    return bool(all(check_calendar_index_resid(t) == 0
+                    for t in range(proj_len())))
+
+
+def check_payment_factor_resid(t):
+    """``payment_factor(t) - max(gamma(t), l_a)``: the guarantee double-count guard.
+
+    Zero by construction, and asserted anyway: an additive floor - ``gamma + l_a`` instead
+    of ``max(gamma, l_a)`` - is a listed pitfall and would pay ``1 + l_a`` for the whole
+    guaranteed term.  It would show up here as ``min(gamma, l_a)``.
+    """
+    return payment_factor(t) - max(certain_floor(t), payment_factor_life(t))
+
+
+def check_payment_factor():
+    """Whether the guarantee stays a floor rather than a second stream, at every month."""
+    return bool(all(abs(check_payment_factor_resid(t)) < 1e-12
+                    for t in range(proj_len())))
+
+
+def check_revalo_floor():
+    """Whether the revalorisation index is non-decreasing at every month.
+
+    The contractual floor on the uplift is zero in every retrieved formulation, so a
+    *rente* in payment can rise and can stand still but can never fall.  A negative
+    ``revalo_rate`` fed into the model must therefore leave the annuity where it was
+    rather than cutting it.  The sweep starts at month 1, month 0 having no predecessor.
+    """
+    return bool(all(revalo_factor(t) >= revalo_factor(t - 1) - 1e-15
+                    for t in range(1, proj_len())))
+
+
+def check_options_xor():
+    """Whether the contract carries at most one of a *réversion* and *annuités garanties*.
+
+    The representative design offers one or the other, never both, and the coefficients
+    are definitive reductions of the same annuity: compounding two of them would price an
+    option pair no retrieved carrier sells.
+    """
+    return not (reversion_pct() > 0.0 and guarantee_mths() > 0)
+
+
+def check_commutation_floor():
+    """Whether the gross *quittance* clears the statutory commutation threshold.
+
+    ``A0 Pi(0) / m > 110 x (12/m)``: below it the insurer may, with the annuitant's
+    agreement, pay a capital instead, so there is no annuity to project.  This is an
+    **admission test**, not a cash flow - the one policyholder election that survives
+    conversion - and a model point that fails it is a defect in the table rather than a
+    projection with a small answer.
+    """
+    gross = annual_income_init() * palier_factor(0) / payment_freq()
+    return bool(gross > commutation_floor * (12.0 / payment_freq()))  # noqa: F821
+
+
+def check_taux_rente():
+    """Whether the carried *taux de rente* agrees with the one the tariff table implies.
+
+    The shipped mortality proxy is anchored so that ``taux_rente_tariff()`` reproduces the
+    technical notes' placeholder rho exactly at the worked configuration, and every other
+    model point carries the rate the same construction gives at its own age, *millésime*
+    and *taux technique*, rounded to six decimals.  The check ties the model point table
+    to the mortality table: editing one without the other fails here rather than silently
+    pricing on a basis the projection does not use.
+    """
+    return bool(abs(taux_rente_tariff() - annuity_rate()) < 1e-6)
+
+
+def result_cf():
+    """Result table of cashflows, indexed by month t.
+
+    ``pols_if`` is the probability any payment obligation remains, which is the expense
+    weight rather than a policy count.  ``arrerage_charges`` is the one column the
+    insurer **retains**: it is positive here and subtracted in ``liability_cf``.  Both
+    signs of the net flow are published: ``net_cf`` is income-positive, the library-wide
+    convention, and ``liability_cf`` is the technical notes' outgo-positive ``CF(t)``.
+
+    The index is the 0-based month, ``t = 0 .. proj_len() - 1``.
+    """
+    ts = list(range(proj_len()))
+    return pd.DataFrame(                                             # noqa: F821
+        {
+            "pols_if": [pols_if(t) for t in ts],
+            "annuity_payments": [annuity_payments(t) for t in ts],
+            "claims_prorata": [claims(t, "PRORATA") for t in ts],
+            "arrerage_charges": [arrerage_charges(t) for t in ts],
+            "expenses": [expenses(t) for t in ts],
+            "liability_cf": [liability_cf(t) for t in ts],
+            "net_cf": [net_cf(t) for t in ts],
+        },
+        index=pd.Index(ts, name="t"),                                # noqa: F821
+    )
+
+
+def result_pols():
+    """Result table of survival probabilities and payment factors, indexed by month t.
+
+    ``lives_if_1`` and ``lives_if_2`` are the survival probabilities to the **end** of
+    month t, ``lives_if(t + 1, life)``: :func:`lives_if` is a time-point cells and this is
+    a table of periods, so the row carries the closing value, which is also the point an
+    arrears instalment is measured at.  The index is ``t = 0 .. proj_len() - 1``.
+    """
+    ts = list(range(proj_len()))
+    return pd.DataFrame(                                             # noqa: F821
+        {
+            "lives_if_1": [lives_if(t + 1, 1) for t in ts],
+            "lives_if_2": [lives_if(t + 1, 2) for t in ts],
+            "revalo_factor": [revalo_factor(t) for t in ts],
+            "palier_factor": [palier_factor(t) for t in ts],
+            "annual_income": [annual_income(t) for t in ts],
+            "certain_floor": [certain_floor(t) for t in ts],
+            "payment_factor": [payment_factor(t) for t in ts],
+            "reversion_factor": [reversion_factor(t) for t in ts],
+            "prorata_factor": [prorata_factor(t) for t in ts],
+            "annuity_pp": [annuity_pp(t) for t in ts],
+            "cum_annuity_all": [cum_annuity_pp(t, "ALL") for t in ts],
+            "pols_if": [pols_if(t) for t in ts],
+        },
+        index=pd.Index(ts, name="t"),                                # noqa: F821
+    )
+
+
+# ---------------------------------------------------------------------------
+# References
+
+data = ("Interface", ("..", "Data"), "auto")
+
+point_id = 1
+
+omega_age = 120
+
+tariff_table_sex = "F"
+
+portfolio_male_share = 0.45
+
+rate_loading = 0.0227
+
+revalo_rate = 0.015
+
+commutation_floor = 110.0
+
+expense_maint = 30.0
+
+inflation_rate = 0.015
+
+pd = ("Module", "pandas")
+
+--- code: model Rente_FR_S (with cell docstrings and comments) ---
+# modelx: pseudo-python
+# This file is part of a modelx model.
+# It can be imported as a Python module, but functions defined herein
+# are model formulas and may not be executable as standard Python.
+
+
+from modelx.serialize.jsonvalues import *
+
+_name = "Rente_FR_S"
+
+_allow_none = False
+
+_spaces = [
+    "Data",
+    "Projection"
+]

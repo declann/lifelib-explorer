@@ -35,6 +35,7 @@ from lifelib_explorer.lifelib_info import (  # noqa: E402
     version_label,
 )
 from lifelib_explorer.model_catalog import (  # noqa: E402
+    PROMPTS_DIR,
     _repo,
     code_sources,
     llm_sources,
@@ -96,11 +97,26 @@ def main() -> int:
                 entry["detail"] = {
                     "markdown": detail["markdown"],
                     "generated_by": meta.get("generated_by"),
+                    # the LLM id, e.g. anthropic/claude-sonnet-5.5 (older files:
+                    # parsed from "generated_by: <id> via OpenRouter")
+                    "llm": meta.get("llm") or (meta.get("generated_by") or "").split(" via ")[0] or None,
                     "generated": meta.get("generated"),
+                    # optional: shown as "not reviewed" unless stamped
+                    # by `tools/model_docs.py review` / mark-reviewed
                     "reviewed": meta.get("reviewed"),
+                    "verified": bool(meta.get("reviewed")),
                     "lifelib": meta.get("lifelib"),
                     "stale": meta.get("sources_sha") not in (None, sha),
                 }
+                # the recorded prompt, served next to the page (BOM so browsers
+                # don't guess the charset of text/plain: it has CJK product names)
+                psrc = PROMPTS_DIR / f"{key}.txt"
+                if psrc.is_file():
+                    pdst = out / "catalog" / "prompts" / f"{key}.txt"
+                    pdst.parent.mkdir(parents=True, exist_ok=True)
+                    pdst.write_bytes(b"\xef\xbb\xbf" + psrc.read_bytes())
+                    entry["detail"]["prompt"] = f"catalog/prompts/{key}.txt"
+                    entry["detail"]["prompt_kb"] = round(psrc.stat().st_size / 1024)
         if entry["supported"]:
             zpath = models_out / f"{key}.zip"
             zip_model_dir(Path(info.path), zpath)
@@ -130,7 +146,8 @@ def main() -> int:
         bad = [k for k, p in profs.items() if "error" in p]
         print(f"  profiles: {len(profs) - len(bad)} OK" + (f", failed: {bad}" if bad else ""))
     n_detail = sum(1 for e in manifest if e.get("detail"))
-    print(f"  catalogue: {n_detail} reviewed details, "
+    print(f"  catalogue: {n_detail} descriptions "
+          f"({sum(1 for e in manifest if e.get('detail', {}).get('verified'))} reviewed), "
           f"{sum(1 for e in manifest if e.get('detail', {}).get('stale'))} stale")
 
     (out / "manifest.json").write_text(

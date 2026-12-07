@@ -395,6 +395,7 @@ else:
     print(f"lifelib_info: {version_label(_v)} (no git history — change log skipped)")
 
 # --------------------------------------------- model catalogue (model page)
+import ast  # noqa: E402
 import tempfile  # noqa: E402
 
 from lifelib_explorer import model_catalog as mc  # noqa: E402
@@ -421,9 +422,13 @@ assert "product docs product-spec.md" in _labels and "product docs model-sec.md"
 assert "product docs model.md" not in _labels, _labels
 assert len(mc.sources_digest(mc.llm_sources(_m, _repo))) == 16
 _code = mc.code_sources(_m)
-assert [lbl for lbl, _ in _code][:2] == ["code: space Data (docstrings removed)", "code: space Projection (docstrings removed)"], _code
-assert "def model_point_table" in _code[0][1] and '"""' not in _code[1][1], "code must keep formulas, drop docstrings"
-# drafts -> reviewed details: front matter round-trips; build reads details only
+assert [lbl for lbl, _ in _code][:2] == ["code: space Data (with cell docstrings and comments)",
+                                         "code: space Projection (with cell docstrings and comments)"], _code
+_proj = _code[1][1]
+assert "def premiums" in _proj and '"""' in _proj and "  # " in _proj, "code keeps cell docstrings and comments"
+_mod_doc = ast.get_docstring(ast.parse((Path(_m.path) / "Projection" / "__init__.py").read_text()))
+assert _mod_doc.splitlines()[0] not in _proj, "the module docstring is in the docs part, not repeated in the code"
+# descriptions: front matter round-trips
 with tempfile.TemporaryDirectory() as _d:
     _p = Path(_d) / "X.md"
     mc.write_detail(_p, {"model": "X", "sources_sha": "abc"}, "### What it models\n- a thing\n")
@@ -445,16 +450,39 @@ with tempfile.TemporaryDirectory() as _d:
     _env = {k: os.environ.pop(k) for k in ("OPENROUTER_API_KEY", "OPENROUTER_MODEL") if k in os.environ}
     assert md_tool.config()["api_key"] == "sk-test" and md_tool.config()["model"] == "x/y"
     os.environ.update(_env)
-    md_tool.DRAFTS_DIR, md_tool.DETAILS_DIR = _d / "drafts", _d / "details"
-    mc.write_detail(md_tool.DRAFTS_DIR / "Term_US_SEC.md", {"model": "Term_US_SEC", "sources_sha": "s"}, "body")
-    assert md_tool._drafts([]) == ["Term_US_SEC"] and md_tool._drafts(["Nope"]) == []
-    md_tool._accept("Term_US_SEC")
+    # generated descriptions are published unreviewed; review is an optional stamp
+    md_tool.DETAILS_DIR = _d / "details"
+    mc.write_detail(md_tool.DETAILS_DIR / "Term_US_SEC.md", {"model": "Term_US_SEC", "sources_sha": "s"}, "body")
+    assert md_tool.detail_state("Term_US_SEC") == {"detail": True, "reviewed": False, "stale": False}
+    assert md_tool.detail_state("Term_US_SEC", "other")["stale"]
+    assert md_tool._details([], unreviewed_only=True) == ["Term_US_SEC"]
+    md_tool._set_reviewed("Term_US_SEC", True)
     _r = mc.read_detail("Term_US_SEC", md_tool.DETAILS_DIR)
     assert _r["markdown"].strip() == "body" and _r["meta"].get("reviewed"), _r
-    assert not (md_tool.DRAFTS_DIR / "Term_US_SEC.md").exists(), "accept must consume the draft"
+    assert md_tool._details([], unreviewed_only=True) == [], "reviewed ones leave the review queue"
+    md_tool._set_reviewed("Term_US_SEC", False)
+    assert "reviewed" not in mc.read_detail("Term_US_SEC", md_tool.DETAILS_DIR)["meta"]
+    # generate (OpenRouter stubbed): writes the description unreviewed, with the
+    # LLM id, and records the exact prompt next to it; default skips current ones
+    import argparse
+
+    md_tool.PROMPTS_DIR = _d / "prompts"
+    _sent = []
+    md_tool.call_openrouter = lambda cfg, prompt: (_sent.append(prompt) or "### What it models\n- stub", {"cost": 0})
+    md_tool.pricing = lambda model: None
+    _ga = argparse.Namespace(models=["BasicTerm_S"], all=False, model=None, dry_run=False)
+    assert md_tool.cmd_generate(_ga) == 0 and len(_sent) == 1
+    _r = mc.read_detail("BasicTerm_S", md_tool.DETAILS_DIR)
+    assert _r["meta"]["llm"] == "x/y" and _r["meta"]["prompt"] == "prompts/BasicTerm_S.txt" and "reviewed" not in _r["meta"]
+    _rec = (md_tool.PROMPTS_DIR / "BasicTerm_S.txt").read_text()
+    assert "# model: x/y" in _rec and "======== SYSTEM ========" in _rec and _sent[0] in _rec
+    assert md_tool.cmd_generate(argparse.Namespace(models=["BasicTerm_S"], all=False, model=None, dry_run=True)) == 0
+    md_tool._apply(argparse.Namespace(models=["BasicTerm_S"]), lambda k: None, "noop")
+    md_tool.cmd_delete(argparse.Namespace(models=["BasicTerm_S"]))
+    assert not (md_tool.PROMPTS_DIR / "BasicTerm_S.txt").exists(), "delete removes the prompt record too"
     _prompt, _srcs = md_tool.build_prompt("Term_US_SEC", _m, _cat["Term_US_SEC"], {})
     assert "=== DOCUMENTATION" in _prompt and "=== FORMULA CODE" in _prompt and "def premiums" in _prompt
     assert len(_prompt) <= mc.PROMPT_CAP + mc.CODE_CAP + 6000, len(_prompt)
-print("model_docs tool: secrets, draft -> accept -> reviewed detail, prompt OK")
+print("model_docs tool: secrets, unreviewed by default, mark/unmark reviewed, prompt OK")
 
 print("done")

@@ -1,0 +1,3213 @@
+# Prompt sent to generate the lifelib Explorer description of SPIA_US_S
+# model: anthropic/claude-opus-5.5 via OpenRouter (https://openrouter.ai/api/v1/chat/completions)
+# temperature: 0.2, max_tokens: 1400
+# sent: 2026-12-07T16:42:25; written by tools/model_docs.py
+
+======== SYSTEM ========
+You write short, accurate catalogue descriptions of actuarial models from lifelib, an open-source library of Python life-insurance models. You use ONLY the documentation and formula code you are given: if they don't say something, leave it out. Never invent numbers, regulations, formulas, features or limitations. Keep the sources' terminology. Output GitHub-flavoured Markdown only.
+
+======== USER ========
+Write the catalogue entry for the lifelib model `SPIA_US_S` (Single Premium Immediate Annuity (SPIA)).
+Library: uslib (Reference Liability Models). Market: US.
+
+Readers are actuaries deciding which model to explore. Aim for 150-260 words. Use these `###` sections, in this order, and leave a section out only if the sources say nothing for it:
+
+### What it models
+### How it projects
+(time step and horizon, new business or in-force, one model point at a time or vectorised over all points, deterministic or stochastic)
+### Key inputs and assumptions
+### Outputs
+### Worth knowing
+(simplifications, limitations, how it relates to other lifelib models)
+
+Short bullet points are fine. Put cell, space and file names in `backticks`, and only if they appear in the sources. No title, no preamble, no closing remarks, no links.
+
+Facts measured by running the model in the explorer (reliable, use if relevant):
+- 15 sample model points, 26 fields each
+- 696 projection steps in result_cf
+- present-value results: no (cash flows only)
+- one model point per projection
+
+The documentation says what the model is meant to do; the formula code (modelx cells, with their docstrings and comments) is what it actually computes. Describe from the documentation and use the code to confirm and make specifics concrete (time step, horizon, which cells produce the results). If the two disagree, describe what the code does and say so in "Worth knowing".
+
+=== DOCUMENTATION (lifelib docs for this model) ===
+--- SPIA_US_S model docstring ---
+Reference liability cash flow model for U.S. single premium immediate annuities.
+
+:mod:`~.SPIA_US_S` is the executable counterpart of
+``products/immediate_annuity/technical-notes.md`` in the lifelib-products library.
+It projects gross liability cash flows for a single SPIA already in payment: scheduled
+instalments to the annuitant and, on a joint contract, to the surviving annuitant at a
+survivor percentage; a certain-period or refund guarantee; a cash-refund lump sum on
+death; optional commutation of the certain portion; and maintenance expense. There is
+no premium income in the projection, no account value, no cash surrender value and
+**no lapse decrement** — mortality is the only decrement, a position VM-22 makes
+prescriptively for this reserving category [R2][REG-R36].
+
+This product is the **payout chassis** of the library: the same survival-indexed
+payment engine serves deferred income annuities, annuitizations of deferred-annuity
+account values and supplementary contracts, which VM-22 places with SPIAs in a single
+Payout Annuity Reserving Category [R2].
+
+**Spaces.** The model contains two:
+
+:mod:`~.SPIA_US_S.Data`
+    Reads the four input CSVs and holds their filename References. It takes no
+    parameters, so each file is read **once per model**.
+
+:mod:`~.SPIA_US_S.Projection`
+    The by-contract projection, parameterized by ``point_id``: ``Projection[1]`` is an
+    ItemSpace projecting model point 1. It reaches the input tables through its
+    ``data`` Reference, which resolves to the single :mod:`~.SPIA_US_S.Data`
+    Space.
+
+The split matters for more than tidiness. Because ``Projection`` is parameterized,
+every ``Projection[N]`` is a separate ItemSpace with its own cells cache; readers
+placed there would re-read every file for every contract. In ``Data`` they are
+evaluated once, however many contracts are projected.
+
+Input data is **external**: CSVs in the model folder's parent directory, read at run
+time rather than stored inside the model. The model folder itself holds no data, so
+the model and its inputs must travel together.
+
+**Projection basis.** Monthly steps. ``t`` counts **policy months from the annuity
+date** and is **0-based**, as everywhere in lifelib: ``t = 0`` is the first projected
+month, the frame is ``t = 0, 1, ..., proj_len() - 1``, month ``t`` runs from time ``t``
+to time ``t + 1``, and the contractual policy year is the derived 1-based label
+``t // 12 + 1``. The annuity date is collapsed onto the issue date, so there is no
+deferral period. Two cells are indexed by a **time point** instead: ``lives_if(k, life)``
+is survival *at* time ``k`` and ``cum_annuity_pp(k)`` the instalments scheduled *before*
+time ``k``, with ``lives_if(0, life) = 1`` and ``cum_annuity_pp(0) = 0`` at the annuity
+date — the notes' own ``l(0) = 1`` and ``G(0) = 0``.
+``proj_len()`` is the **number** of projected months: it runs to the notes' age stop
+rule on the **youngest** covered life, or to the end of the effective certain period if
+that is later — stopping on the primary's age alone would truncate a younger joint
+annuitant's tail. The age rule ends the projection one month *before* any life attains
+the limiting age ω = 120 (696 months on the anchor cell's 65/62 pair, where the younger
+life is then 119), so the notes' other stop test, ``IF(t) < 1e-6``, is not subsumed:
+model point 8 finishes at ``pols_if(695) = 3.41e-06``. A test pins the figure.
+
+The monthly processing order follows the notes: the COLA increase applies at the start
+of month ``12(y-1)`` for ``y >= 2``; mortality is decremented at **end of month**;
+the instalment falls at the end of the month on arrears timing (the default) and at the
+start on advance timing, with survival measured at the payment point in both cases; the
+cash-refund lump sum, any commutation and the maintenance expense accrue in the same
+month. All cash flows are **undiscounted** — reserves and discounting are a separate
+layer, and the only discounting in the model is contractual, inside the commuted value.
+
+**What is sourced and what is not.** The contractual elements come from the composite's
+product documents: the five payout forms and the two survivor-reduction triggers, the
+fixed compound COLA menu, the cash-refund and installment-refund definitions, one
+carrier's ``premium / annualized income`` rule for the derived refund period, and the only
+published SPIA surrender-charge schedule, 8% in contract year 2 grading to 0% from
+year 10 [S1][S2][S3][S5]. Everything else is a standardization introduced for the
+reference implementation, because no public source carries it: the initial income level
+``B(1)`` (no insurer publishes payout factors, so it is exogenous and unverifiable),
+the mortality and improvement tables shipped here, the A/E factor of 1.084, the
+commutation discount basis (**[std]** *and* **[unverified]**), the $60 p.a. maintenance
+expense inflating at 2.5%, and the joint-life independence assumption.
+**This model is a mechanics demonstration, not a pricing or reserving result.**
+
+Not implemented, and named here so the omission is visible: the qualified-money overlay
+(RMD limits on the certain period, the MDIB survivor cap, the post-death distribution
+period — the ``qualified`` column is inert); the rate-driven dynamic commutation take-up
+``u(y, t)``, of which only the deterministic ``u(y)`` construction is built; a 10-year
+CMT path (``cmt10_shift`` is a flat scalar); the ALB/ANB conversion VM-22 supplies for
+valuation-rate bucketing; the exclusion-ratio tax split, which is a policyholder
+computation and generates no insurer cash flow; and every valuation layer — CARVM,
+VM-22 CTE70, the 2012 IAR valuation table with its no-compound-rounding rule.
+
+**Model points.** ``model_point_table.csv`` carries fifteen contracts on the same anchor
+configuration — $100,000 premium, $6,000 p.a. initial income, joint primary male ANB 65
+and joint annuitant female ANB 62, monthly in arrears, 3% compound COLA, survivor
+percentage 2/3 — differing only in what the notes' worked example and its "Known
+modeling pitfalls" list vary: the reduction trigger, which life dies, the payout form,
+arrears against advance timing, the payment frequency, the income level behind the
+derived refund period, and whether the run is a deterministic **scenario** or a
+probability-weighted **table** run.
+Points 1 and 2 are the two columns of the worked-example table; points 3–6, 10, 11 and 13
+are its traces and the pitfall cases; points 7, 8, 9 and 12 project on the shipped
+mortality tables, point 8 being the anchor cell on that basis. Two points exist to hold
+open a case the notes leave under-specified and would otherwise go untested: point 14 is
+**quarterly in advance**, the frequency at which the notes' ``t + 1 - 12/m`` survival
+point and their own advance payment schedule disagree, and point 15 is the
+**certain_only** form, where the notes' expense formula ``IF(t) = max(C, l_alive(t+1))``
+outlives the contract that their own prose ends in month ``n_eff - 1``. Both divergences
+are resolved in
+:mod:`~.SPIA_US_S.Projection`'s docstring and pinned by tests. A test asserts
+every model point projects.
+
+**Verification.** ``tests/test_immediate_annuity_us.py`` asserts every row and column of
+the notes' worked-example table — both trigger columns at ``t`` = 0, 11, 12, 13, 14, 23
+and 24, to the cent — plus each of the five traces below it: the reversed death on which
+the two triggers coincide, the COLA continuing after the survivor reduction, the 10-year
+certain period deferring the reduction to ``t = 120``, the cash-refund lump sum of
+$93,485.00 on a death in the fourteenth month (``t = 13``), and the derived
+installment-refund period of 200 months.
+
+Example:
+
+    >>> import modelx as mx
+    >>> model = mx.read_model("products/immediate_annuity/SPIA_US_S")
+    >>> model.Projection[1].result_cf()
+
+--- docs page libraries/uslib/products/immediate_annuity/SPIA_US_S/SPIA_US_S.rst ---
+The **SPIA_US_S** Model
+=======================
+
+Reference liability cash flow model for U.S. single premium immediate annuities.
+
+:mod:`~.SPIA_US_S` is the executable counterpart of
+``products/immediate_annuity/technical-notes.md`` in the lifelib-products library.
+It projects gross liability cash flows for a single SPIA already in payment: scheduled
+instalments to the annuitant and, on a joint contract, to the surviving annuitant at a
+survivor percentage; a certain-period or refund guarantee; a cash-refund lump sum on
+death; optional commutation of the certain portion; and maintenance expense. There is
+no premium income in the projection, no account value, no cash surrender value and
+**no lapse decrement** — mortality is the only decrement, a position VM-22 makes
+prescriptively for this reserving category [R2][REG-R36].
+
+This product is the **payout chassis** of the library: the same survival-indexed
+payment engine serves deferred income annuities, annuitizations of deferred-annuity
+account values and supplementary contracts, which VM-22 places with SPIAs in a single
+Payout Annuity Reserving Category [R2].
+
+**Spaces.** The model contains two:
+
+:mod:`~.SPIA_US_S.Data`
+    Reads the four input CSVs and holds their filename References. It takes no
+    parameters, so each file is read **once per model**.
+
+:mod:`~.SPIA_US_S.Projection`
+    The by-contract projection, parameterized by ``point_id``: ``Projection[1]`` is an
+    ItemSpace projecting model point 1. It reaches the input tables through its
+    ``data`` Reference, which resolves to the single :mod:`~.SPIA_US_S.Data`
+    Space.
+
+The split matters for more than tidiness. Because ``Projection`` is parameterized,
+every ``Projection[N]`` is a separate ItemSpace with its own cells cache; readers
+placed there would re-read every file for every contract. In ``Data`` they are
+evaluated once, however many contracts are projected.
+
+Input data is **external**: CSVs in the model folder's parent directory, read at run
+time rather than stored inside the model. The model folder itself holds no data, so
+the model and its inputs must travel together.
+
+**Projection basis.** Monthly steps. ``t`` counts **policy months from the annuity
+date** and is **0-based**, as everywhere in lifelib: ``t = 0`` is the first projected
+month, the frame is ``t = 0, 1, ..., proj_len() - 1``, month ``t`` runs from time ``t``
+to time ``t + 1``, and the contractual policy year is the derived 1-based label
+``t // 12 + 1``. The annuity date is collapsed onto the issue date, so there is no
+deferral period. Two cells are indexed by a **time point** instead: ``lives_if(k, life)``
+is survival *at* time ``k`` and ``cum_annuity_pp(k)`` the instalments scheduled *before*
+time ``k``, with ``lives_if(0, life) = 1`` and ``cum_annuity_pp(0) = 0`` at the annuity
+date — the notes' own ``l(0) = 1`` and ``G(0) = 0``.
+``proj_len()`` is the **number** of projected months: it runs to the notes' age stop
+rule on the **youngest** covered life, or to the end of the effective certain period if
+that is later — stopping on the primary's age alone would truncate a younger joint
+annuitant's tail. The age rule ends the projection one month *before* any life attains
+the limiting age ω = 120 (696 months on the anchor cell's 65/62 pair, where the younger
+life is then 119), so the notes' other stop test, ``IF(t) < 1e-6``, is not subsumed:
+model point 8 finishes at ``pols_if(695) = 3.41e-06``. A test pins the figure.
+
+The monthly processing order follows the notes: the COLA increase applies at the start
+of month ``12(y-1)`` for ``y >= 2``; mortality is decremented at **end of month**;
+the instalment falls at the end of the month on arrears timing (the default) and at the
+start on advance timing, with survival measured at the payment point in both cases; the
+cash-refund lump sum, any commutation and the maintenance expense accrue in the same
+month. All cash flows are **undiscounted** — reserves and discounting are a separate
+layer, and the only discounting in the model is contractual, inside the commuted value.
+
+**What is sourced and what is not.** The contractual elements come from the composite's
+product documents: the five payout forms and the two survivor-reduction triggers, the
+fixed compound COLA menu, the cash-refund and installment-refund definitions, one
+carrier's ``premium / annualized income`` rule for the derived refund period, and the only
+published SPIA surrender-charge schedule, 8% in contract year 2 grading to 0% from
+year 10 [S1][S2][S3][S5]. Everything else is a standardization introduced for the
+reference implementation, because no public source carries it: the initial income level
+``B(1)`` (no insurer publishes payout factors, so it is exogenous and unverifiable),
+the mortality and improvement tables shipped here, the A/E factor of 1.084, the
+commutation discount basis (**[std]** *and* **[unverified]**), the $60 p.a. maintenance
+expense inflating at 2.5%, and the joint-life independence assumption.
+**This model is a mechanics demonstration, not a pricing or reserving result.**
+
+Not implemented, and named here so the omission is visible: the qualified-money overlay
+(RMD limits on the certain period, the MDIB survivor cap, the post-death distribution
+period — the ``qualified`` column is inert); the rate-driven dynamic commutation take-up
+``u(y, t)``, of which only the deterministic ``u(y)`` construction is built; a 10-year
+CMT path (``cmt10_shift`` is a flat scalar); the ALB/ANB conversion VM-22 supplies for
+valuation-rate bucketing; the exclusion-ratio tax split, which is a policyholder
+computation and generates no insurer cash flow; and every valuation layer — CARVM,
+VM-22 CTE70, the 2012 IAR valuation table with its no-compound-rounding rule.
+
+**Model points.** ``model_point_table.csv`` carries fifteen contracts on the same anchor
+configuration — $100,000 premium, $6,000 p.a. initial income, joint primary male ANB 65
+and joint annuitant female ANB 62, monthly in arrears, 3% compound COLA, survivor
+percentage 2/3 — differing only in what the notes' worked example and its "Known
+modeling pitfalls" list vary: the reduction trigger, which life dies, the payout form,
+arrears against advance timing, the payment frequency, the income level behind the
+derived refund period, and whether the run is a deterministic **scenario** or a
+probability-weighted **table** run.
+Points 1 and 2 are the two columns of the worked-example table; points 3–6, 10, 11 and 13
+are its traces and the pitfall cases; points 7, 8, 9 and 12 project on the shipped
+mortality tables, point 8 being the anchor cell on that basis. Two points exist to hold
+open a case the notes leave under-specified and would otherwise go untested: point 14 is
+**quarterly in advance**, the frequency at which the notes' ``t + 1 - 12/m`` survival
+point and their own advance payment schedule disagree, and point 15 is the
+**certain_only** form, where the notes' expense formula ``IF(t) = max(C, l_alive(t+1))``
+outlives the contract that their own prose ends in month ``n_eff - 1``. Both divergences
+are resolved in
+:mod:`~.SPIA_US_S.Projection`'s docstring and pinned by tests. A test asserts
+every model point projects.
+
+**Verification.** ``tests/test_immediate_annuity_us.py`` asserts every row and column of
+the notes' worked-example table — both trigger columns at ``t`` = 0, 11, 12, 13, 14, 23
+and 24, to the cent — plus each of the five traces below it: the reversed death on which
+the two triggers coincide, the COLA continuing after the survivor reduction, the 10-year
+certain period deferring the reduction to ``t = 120``, the cash-refund lump sum of
+$93,485.00 on a death in the fourteenth month (``t = 13``), and the derived
+installment-refund period of 200 months.
+
+Example:
+
+    >>> import modelx as mx
+    >>> model = mx.read_model("products/immediate_annuity/SPIA_US_S")
+    >>> model.Projection[1].result_cf()
+
+.. toctree::
+   :hidden:
+   :maxdepth: 1
+
+   Data
+   Projection
+
+
+--- space Data docstring ---
+Input data shared by every by-contract projection.
+
+The four input CSVs are read here, **once per model**, and referenced from
+:mod:`~.SPIA_US_S.Projection` as ``data``. :mod:`~.SPIA_US_S.Projection`
+is parameterized by ``point_id``, so each ``Projection[N]`` is a separate ItemSpace with
+its own cells cache; if the readers lived there, every model point would re-read every
+file. Holding them in an unparameterized Space reads each file once no matter how many
+contracts are projected.
+
+Inputs are **external files**: plain CSVs in the model folder's parent directory,
+``products/immediate_annuity/``, rather than data stored inside the model. The model
+folder therefore holds nothing but formulas — no ``_data/``, no IOSpec, no embedded
+values — so a diff of the model shows logic changes only. This follows
+``annuallife.TradLife_A``; contrast ``basiclife.BasicTerm_S``, which keeps its inputs
+*inside* the model through modelx's IOSpec machinery.
+
+The consequence worth knowing: **the model is not portable on its own.** Copying the
+``SPIA_US_S`` folder without its parent's CSVs produces a model that reads and
+then fails on first evaluation.
+
+:func:`input_dir` resolves the directory from ``_model.path.parent`` at run time, so
+the model works wherever the repository is checked out. Each table has a filename
+Reference and a reader Cells:
+
+========================  ==============================  ==========================
+Reference                 Cells                           File
+========================  ==============================  ==========================
+model_point_file          model_point_table()             model_point_table.csv
+mort_table_file           mort_table()                    mort_table.csv
+improvement_scale_file    improvement_scale()             improvement_scale.csv
+surr_charge_file          surr_charge_table()             surr_charge_table.csv
+========================  ==============================  ==========================
+
+The two mortality tables are keyed by ``(age, sex)`` and the surrender-charge table by
+``policy_year``. They are separate files on purpose: the technical notes require the
+best-estimate basis to be the **2012 IAM Basic** table projected with **Projection Scale
+G2**, two distinct objects with distinct provenance, and neither may be embedded in the
+model — the shipped tables are illustrative **[std]** stand-ins. To swap in a licensed
+basis, replace ``mort_table.csv`` with a same-schema file, or point ``mort_table_file``
+at a different name, then clear the cache. No formula changes. The improvement scale is
+swappable the same way, which is how the notes' first sensitivity — a 50% / 150% scaling
+of tabulated improvement — is run.
+
+--- space Projection docstring ---
+The by-contract projection of the :mod:`~.SPIA_US_S` model.
+
+The Space is parameterized by ``point_id``, so ``Projection[1]`` is an ItemSpace
+projecting model point 1::
+
+    >>> Projection[1].result_cf()          # the worked-example anchor cell
+    >>> Projection.point_id = 8            # or switch the default
+
+``t`` counts **policy months from the annuity date**, 0-based: ``t = 0`` is the first
+projected month and the frame is ``t = 0, 1, ..., proj_len() - 1``, lifelib's own
+convention. Month ``t`` runs from time ``t`` to time ``t + 1``, so an arrears instalment
+falls at time ``t + 1`` and an advance one at time ``t``.
+
+Two cells are indexed by a **time point** rather than by a month, and their argument
+therefore does not move with the frame: ``lives_if(k, life)`` is the survival probability
+*at* time ``k`` and ``cum_annuity_pp(k)`` the instalments scheduled *before* time ``k``,
+both with ``k = 0`` at the annuity date (``lives_if(0, life) = 1``,
+``cum_annuity_pp(0) = 0``). Month ``t`` opens at ``k = t`` and closes at ``k = t + 1``,
+which is why the death density of month ``t`` is ``l(t) - l(t + 1)`` and the arrears
+survival point is ``t + 1``.
+
+.. rubric:: Input data
+
+Inputs are **external files**: plain CSVs living in the model folder's parent
+directory, ``products/immediate_annuity/``, read at run time rather than stored inside
+the model. The model folder therefore holds nothing but formulas — no ``_data/``, no
+IOSpec, no embedded values — so a diff of the model shows logic changes only, and an
+input can be edited or swapped without rewriting the model. This follows
+``annuallife.TradLife_A``; contrast ``basiclife.BasicTerm_S``, which keeps its inputs
+*inside* the model through modelx's IOSpec machinery.
+
+The consequence worth knowing: **the model is not portable on its own.** Copying the
+``SPIA_US_S`` folder without its parent's CSVs produces a model that reads and
+then fails on first evaluation.
+
+Each table has a filename Reference and a reader Cells, both on
+:mod:`~.SPIA_US_S.Data`:
+
+========================  ==================================  ======================
+Reference                 Cells                               File
+========================  ==================================  ======================
+model_point_file          data.model_point_table()            model_point_table.csv
+mort_table_file           data.mort_table()                   mort_table.csv
+improvement_scale_file    data.improvement_scale()            improvement_scale.csv
+surr_charge_file          data.surr_charge_table()            surr_charge_table.csv
+========================  ==================================  ======================
+
+.. rubric:: Naming
+
+Cells names follow lifelib's ``basiclife.BasicTerm_S`` and ``savings.CashValue_SE``
+wherever those models have an analogue — ``pols_*`` for contract counts, plural nouns
+for cash flows, ``*_rate`` for rates, ``*_pp`` for per-policy amounts,
+``claims(t, kind)`` with an uppercase ``kind`` string, ``result_cf()`` for the cash flow
+table. The technical notes use compact actuarial symbols instead. The mapping is:
+
+=========================  =================================  =========================
+Notes symbol               Cells                              Meaning
+=========================  =================================  =========================
+t                          (the cells argument)               Month from the annuity date, 0-based
+y(t) = t//12 + 1           policy_year(t)                     Policy year containing month t
+(none)                     duration(t)                        Completed policy years, y(t)-1
+(none)                     duration_mth(t)                    Months elapsed at the start of month t
+m                          payment_freq()                     Payments per year
+timing                     payment_timing()                   arrears (default) or advance
+T                          is_payment_mth(t)                  Month t is a payment date
+(payment point)            payment_surv_mth(t)                Time survival is measured at
+P                          premium_pp()                       Single premium
+tau                        premium_tax_rate()                 State premium tax rate
+P_net                      premium_net_pp()                   P(1 - tau), the amount annuitized
+B(y)                       annual_income(y)                   Unreduced annualized income
+inst(t)                    annuity_pp(t)                      Instalment per contract payable
+(inst, untrimmed)          annuity_pp_sched(t)                Scheduled instalment before trim
+g                          cola_rate()                        Fixed compound COLA rate
+delta                      survivor_pct()                     Survivor percentage
+trig                       reduction_trigger()                either / primary
+form                       form()                             Payout form, one of five
+n                          certain_mths()                     Elected certain months
+n_R                        certain_mths_refund()              Derived installment-refund months
+n_eff                      certain_mths_eff()                 Effective certain months by form
+joint                      is_joint()                         Contract covers two lives
+x1, x2                     age_at_entry(life)                 Issue ages (ANB), life = 1 or 2
+(none)                     age(t, life)                       Attained age (ANB)
+(none)                     sex(life)                          Sex of each covered life
+l_i(k)                     lives_if(k, life)                  Survival probability to time k
+d_i(t)                     lives_death(t, life)               Death density of month t
+l_last(k)                  lives_if_last(k)                   At least one covered life alive
+d_last(t), d_term(t)       lives_death_last(t)                Last-death density of month t
+L(t)                       payment_factor_life(t)             Life-contingent payment factor
+C(t)                       certain_floor(t)                   Certain floor 1{t < n_eff}
+Phi(t)                     payment_factor(t)                  max(C(t), L(t))
+G(k)                       cum_annuity_pp(k)                  Instalments scheduled before time k
+IF(t)                      pols_if(t)                         Obligation open at end of month t
+(none)                     pols_if_init()                     Contracts in force at time 0
+(none)                     annuity_year()                     Calendar year of the annuity date
+(none)                     calendar_year(t)                   Calendar year containing month t
+q_x (table)                mort_rate_base(t, life)            Base-table annual mortality rate
+G2_x                       improvement_rate(t, life)          Generational improvement rate
+AE                         mort_ae_factor                     A/E factor, 1.084 **[std]**
+theta                      rating_factor()                    Substandard multiplier
+q_rated(x, cal)            mort_rate(t, life)                 Annual rate after AE and theta
+q_m(t)                     mort_rate_mth(t, life)             Monthly rate 1-(1-q)^(1/12)
+(none)                     mort_basis()                       table or scenario run **[std]**
+(none)                     death_mth(life)                    Scenario month of death **[std]**
+omega                      omega_age                          Limiting age, 120
+(stopping rule)            horizon_mths()                     Months before the age stop rule
+(none)                     proj_len()                         Number of projected months
+(inst after commutation)   annuity_pp_paid(t)                 inst(t)*(1 - theta_cum*C)
+E[ANN(t)]                  annuity_payments(t)                Expected annuity outgo
+E[CR(t)]                   claims(t, "REFUND")                Cash-refund lump sum
+(per contract)             claim_pp(t, kind)                  Refund amount per contract
+E[COMM(t)]                 commutations(t)                    Commutation paid to the owner
+E[EXP(t)]                  expenses(t)                        Maintenance expense
+CF(t)                      liability_cf(t)                    Total gross liability outgo
+(none)                     net_cf(t)                          -liability_cf(t), insurer sign
+commutation_enabled        commutation_enabled()              Contract has the withdrawal right
+(same name)                issue_state_excludes_withdrawal()  Oregon bars the withdrawal
+qualified                  qualified()                        Qualified money; inert here
+(none)                     commute_elig(t)                    Withdrawal allowed in month t
+CV(t)                      commuted_value(t)                  Commuted value of certain tail
+j(t)                       commute_disc_rate(t)               Commutation discount rate
+j0                         commute_disc_rate_base             Base commutation rate, 4.00%
+CMT10(t) - CMT10(0)        cmt10_shift                        10-yr CMT change since issue
+sc(y)                      surr_charge_rate(y)                Surrender charge rate
+sc(y) x W                  surr_charge(t)                     Surrender charge retained
+W                          commute_amount(t)                  Gross withdrawal requested
+theta_cum(t)               commute_frac_cum(t)                Cumulative commutation fraction
+u(y)                       commute_util_rate(y)               Commutation utilization **[std]**
+c_e                        expense_maint                      Maintenance expense p.a.
+pi                         inflation_rate                     Expense inflation
+=========================  =================================  =========================
+
+Every attribute of the notes' *Model point attributes* table has a row above, and so do
+the model's own additions, which the notes give no symbol but which drive the
+generational basis, the verification anchor and the commutation eligibility test:
+``pols_if_init``, ``annuity_year``, ``calendar_year``, ``mort_basis``, ``death_mth`` and
+``commute_elig``. Only the outputs and diagnostics are left out — :func:`result_cf`,
+:func:`result_pols`, :func:`check_lives_roll_fwd` / :func:`check_lives_roll_fwd_resid`
+and :func:`check_payment_factor` / :func:`check_payment_factor_resid` — because they are
+not quantities the notes define. Most model point attributes keep the
+notes' own name; ``issue_state_excludes_withdrawal`` is one of them and is entered as
+``(same name)`` only because it is too wide for the first column.
+
+Five names in that table needed care.
+
+``l`` and ``L`` differ in the notes only by case — survival probability versus the
+life-contingent payment factor — so they become ``lives_if`` and
+``payment_factor_life``. Likewise ``G(t)``, cumulative instalments, collides with
+``G2_x``, the improvement scale: ``cum_annuity_pp`` and ``improvement_rate``. And
+``theta`` is used twice, once as the substandard mortality multiplier and once as
+``theta_cum``, the cumulative commutation fraction: ``rating_factor`` and
+``commute_frac_cum``.
+
+``d_term(t)`` is not a separate quantity. The notes define it as ``d_1`` on a
+single-life contract and ``d_last`` on a joint one; because :func:`lives_if_last`
+returns ``l_1`` when the contract is single-life, ``lives_death_last`` *is* ``d_term``
+in both cases and no second cells is needed.
+
+``CF(t)`` needs one sentence of warning. The notes define
+``CF(t) = E[ANN] + E[CR] + E[COMM] + E[EXP]``, an outgo-positive total, and that is
+:func:`liability_cf`. But the **CF column of the worked-example table is the annuity
+instalment alone** — at ``t = 0`` it shows 500.00, not the 505.00 that the definition
+gives once the $5.00 monthly maintenance expense is added. The worked example is
+therefore asserted against :func:`annuity_payments`, and :func:`net_cf` carries the
+house sign convention of ``Term_US_S`` (income less outgo, so ``-liability_cf``). Both
+signs are published as columns of :func:`result_cf`, the notes' outgo-positive total
+under ``liability_cf`` and the library-wide income-positive one under ``net_cf``.
+
+The two self-checks follow the library convention: :func:`check_lives_roll_fwd` and
+:func:`check_payment_factor` take **no argument and return a bool** covering every
+projected month, so one test can call the same no-arg check across every model in the
+library. The signed per-month residual — the more useful object once a check fails —
+stays available as :func:`check_lives_roll_fwd_resid` and
+:func:`check_payment_factor_resid`, and each boolean is implemented in terms of its own
+residual.
+
+.. rubric:: Two mortality bases: table and scenario
+
+The notes' worked example is not a probability-weighted run. It is a **scenario**: "the
+joint (secondary) annuitant dies during month 14" — the fourteenth month, ``t = 13`` on
+the 0-based grid — "the primary survives throughout",
+evaluated at ``l_1 = 1``, ``l_2 = 0``. The notes' *Model points* section, by contrast,
+projects "on an expected (probability-weighted) basis". Both readings are shipped, and
+which one applies is a model point column:
+
+``mort_basis = "table"``
+    ``lives_if`` runs the notes' generational recursion off the shipped mortality and
+    improvement tables. Model points 7, 8, 9, 12 and 15; point 8 is the anchor cell on
+    this basis and is the run to read for a realistic cash flow shape.
+
+``mort_basis = "scenario"`` **[std]**
+    ``lives_if(k, life)`` is the deterministic step function
+    ``1{k <= death_mth(life)}``: the life is alive at every time point up to the start of
+    its month of death, and dead from the end of that month on, with a blank
+    ``death_mth`` meaning the life survives the whole projection. Model points 1-6, 10,
+    11, 13 and 14, which reproduce the worked example and its traces exactly.
+
+The scenario switch is a **[std]** modelling device, not a product feature; it exists
+because the notes' verification anchor is a scenario and retuning assumptions to force a
+probability-weighted run onto it would be dishonest.
+
+.. rubric:: The certain period is a floor, not a second stream
+
+``payment_factor(t) = max(certain_floor(t), payment_factor_life(t))`` is the single most
+important line in the model and the notes' first listed pitfall. During the certain
+period the full, *unreduced* instalment is payable regardless of survival; an additive
+construction would pay ``1 + L`` and silently double the guarantee. The ``max`` also
+reproduces, with no extra logic, one carrier's rule that a survivor reduction inside a
+certain period is deferred to the end of that period [S5] — see model point 5, where the
+reduction to ``delta`` begins at ``t = 120`` and not at the death in ``t = 13``.
+
+.. rubric:: ``certain_only``, where the notes' expense formula outlives the contract
+
+The notes carry the maintenance expense on ``IF(t) = max(C(t), l_alive(t+1))`` and, in the
+same table, describe it as paid *"while any payment obligation remains"*. The two agree
+on the four life-contingent forms. They do not agree on ``certain_only``, where the notes
+also set ``L(t) = 0``: the last instalment falls in month ``n_eff - 1`` and nothing is
+owed afterwards, but ``l_alive`` is a survival probability, not a payment factor, and stays
+positive for the annuitant's whole remaining lifetime. Read literally the formula keeps
+billing a contract that ended years earlier. :func:`pols_if` follows the prose and drops
+the life-contingent leg on ``certain_only`` — the one form with no life contingency in it
+— so ``IF(t) = C(t)`` there and ``max(C(t), l_alive(t+1))`` on every other form. Model
+point 15 exercises it; no other form and no other model point moves.
+
+.. rubric:: Survival-measurement and refund-balance timing
+
+Two timing conventions move the liability by one payment period each and are wired to
+the same switch, ``timing``:
+
+- an **arrears** instalment falling at the end of month ``t`` requires survival to time
+  ``t + 1``; an **advance** instalment falls at the *start* of month ``t``, which is time
+  ``t``, so survival is measured one full month earlier whatever the frequency. That is
+  :func:`payment_surv_mth`, which returns a **time point**, not a month. The notes write
+  the advance point as ``t + 1 - 12/m``, one full payment period earlier than the arrears
+  point ``t + 1`` — but that measures from the **arrears** month of the same instalment,
+  which falls one payment period later than the advance month. :func:`is_payment_mth`
+  indexes an advance instalment by the
+  month it falls *in* (``t = 0, 3, 6, …`` at ``m = 4``), so the start of month ``t`` is
+  the reading that holds at every frequency; the two agree at ``m = 12``, the only
+  frequency the notes spell out.
+- the cash-refund balance nets instalments *already paid*: ``G(t)`` on arrears — with
+  ``G`` indexed by time, everything paid before month ``t`` opened — but ``G(t + 1)`` in
+  an advance payment month, because an instalment paid at the start of the month of death
+  has been paid. That is :func:`claim_pp`.
+
+Deaths are decremented at end of month, so a survivor reduction takes effect **from the
+instalment due at the end of the month of death** — which is why the worked example's
+trigger split bites at ``t = 13``, the month of the death, and not at ``t = 14``.
+
+--- product docs product-spec.md ---
+# Product Specification
+
+**Status:** Draft, 2026-08-04 (all cited sources accessed 2026-08-04).
+
+**Scope note.** This is a *standardized composite specification* assembled for reference
+liability cash-flow modeling. It does not describe any single insurer's product. Facts
+carrying a source tag — [S#] (primary product documents) and [R#] (regulatory/actuarial
+references), both numbered per `_research/immediate-annuity.md`, and [REG-R#] (the
+cross-product reference library `references/regulatory-and-actuarial-references.md`,
+one shared numbering space now running **R1–R157** with most of the **R73–R149** block
+unused: R1–R34 from `_research/regulatory-actuarial.md`,
+R35–R72 from `_research/regulatory-actuarial-annuities.md`, and
+R150–R157 from the AP&P Manual appendix reading of **2026-08-06**, of which **R151** (AG 33)
+and **R153** (A-820 with A-821 and A-822) are cited here) — were extracted from the
+cited document. Values marked **[std]** are standardizations introduced for the reference
+implementation; each [std] table row carries a footnote giving the rationale and the
+observed range across insurers. Facts the research file could not verify are flagged
+[unverified].
+
+The design anchor is one carrier's single premium immediate fixed annuity [S1] combined
+with a second carrier's SPIA [S2] [S3]. The second supplies the cleanest published
+statement of the two joint-life reduction triggers; the first supplies the only published
+SPIA surrender-charge schedule and the 1–4% compound COLA menu.
+
+---
+
+## Product overview and market role
+
+A SPIA converts a single premium immediately into a payment stream. Income must begin
+within a short window: **12 months** [S1] [S5], **one year** [S2] [S3], **13 months** [S8]; a
+state regulator frames it as income "starting no later than one year after you pay the
+premium" [R11], a carrier as "typically within a month (and never more than one year out)"
+[S11]. Once issued the contract is **irrevocable**, has **no account value, no cash
+surrender value, and cannot be surrendered** [S4] [S5]; one carrier: "there is no accumulation
+or cash value — and, therefore, limited liquidity" [S1]. Income option, frequency and every
+optional feature are **fixed at issue** [S2] [S3] [S5]; the one general exception is the
+*period certain only* form, whose certain period may be lengthened or shortened after the
+first contract year [S1]. Both qualified (Traditional / SEP / Custodial / Roth / inherited
+IRA) and nonqualified money is accepted [S1] [S2] [S4] [S5]. More than **$3.6 billion** of
+SPIAs were sold in Q1 2024 [S11].
+
+**Position in this library.** This is the **payout chassis** for the U.S. annuity family:
+the same survival-indexed payment engine serves deferred income annuities (which prepend a
+deferral period), annuitizations of deferred-annuity account values, supplementary contracts
+and pension risk transfer — VM-22 places all of them with SPIAs in a single **"Payout
+Annuity Reserving Category"** [R2] [REG-R36]. Structured settlement annuities are SPIA-shaped
+but statutorily distinct: under IRC §130 payments must be fixed and determinable and "cannot
+be accelerated, deferred, increased, or decreased by the recipient", so no commutation of
+any kind is permissible, and their valuation mortality basis differs [R10] [R4]. Out of scope.
+
+A closely parallel model exists at `uk/products/pension-annuity/technical-notes.md`; the
+payment engine is shared and the U.S. differences are tabulated in `technical-notes.md`
+(Model scope). In summary: 2012 IAM Basic with Projection Scale G2 for best estimate and the
+2012 IAR generational table for valuation [R2] [R3] [R4] versus the UK's CMI-restricted
+proxies; **fixed compound COLA only** — no RPI/LPI escalation and **no CPI-linked option in
+any retrieved U.S. document** [S1] [S2] [S4] [S5] [S6] [S8]; **cash refund and installment
+refund** [S1] [S2] [S5] versus UK value protection; **period certain** [S1] [S2] [S4] [S5] versus
+UK guarantee period; and exclusion-ratio taxation under IRC §72 [R6] [R7] [REG-R55].
+
+---
+
+## Representative specification
+
+### Product identity and issue rules
+
+| Parameter | Representative value | Basis |
+|---|---|---|
+| Design type | Single premium immediate **fixed** annuity; irrevocable; non-participating; no account value | [S1] [S2] [S4] [S5] |
+| Contract nature | "The owner has no access to the premium… no cash value, no death benefit and the annuity can't be surrendered" (base form, before refund/certain options) | [S4] |
+| Market types | Nonqualified and qualified (Traditional / SEP / Custodial / Roth / Beneficiary IRA) | [S1] [S2] [S4] [S5] |
+| Market type in base model | Nonqualified | scope **[std]** (1) |
+| Issue ages — lifetime forms | 18–90 | [S1]; [S2] max 90; band **[std]** (2) |
+| Issue ages — period-certain-only form | to attained age 100 | [S1] |
+| Age basis | **Age nearest birthday** ("74 years, six months and one day old ⇒ contract age 75") | [S1] |
+| Annuity date (first payment date) | Within 12 months of issue; base model sets annuity date = issue date | [S1] [S5]; simplification **[std]** (3) |
+| Changes after issue | None; exception: certain period on the *period-certain-only* form may be altered after year 1 | [S2] [S3] [S5]; exception [S1] |
+| Anchor model point (used in both documents) | Premium $100,000; joint form; primary male ANB 65, joint annuitant female ANB 62; monthly in arrears; survivor percentage 66⅔%; 3% compound COLA; no certain period | **[std]** (2)(5)(6)(8)(10)(13) |
+
+### Premium and income
+
+| Parameter | Representative value | Basis |
+|---|---|---|
+| Single premium — minimum | $10,000 | [S1] [S4] [S5] [S6]; [S2] $25,000; choice **[std]** (4) |
+| Single premium — maximum without insurer approval | $2,000,000 | [S2] [S4] [S5] [S6]; [S1] $1.5M; choice **[std]** (4) |
+| Minimum scheduled periodic payment | $100 | [S1] [S4] [S6] |
+| Payment frequency menu | Monthly, quarterly, semiannual, annual | [S1] [S2] [S4] [S5] [S6] [S8] |
+| Payment frequency — base model | Monthly | choice **[std]** (5) |
+| Payment timing — base model | **Arrears** | **[std]** (6) |
+| State premium tax deducted from premium | 0.00% | mechanism [S6] [S7] [S11]; rate **[std]** (7) |
+| Initial annual income — anchor cell | **$6,000 per $100,000 premium** = $500.00/month | **[std]** (8) |
+| Explicit policyholder charges | None — "there are zero fees" | [S1] |
+
+### Payout forms
+
+| Parameter | Representative value | Basis |
+|---|---|---|
+| Single-life forms | Life only; life with period certain; life with cash refund; life with installment refund | [S1] [S2] [S4] [S5] |
+| Non-life-contingent form | Period certain only | [S1] [S2] [S4] [S7] (not offered on [S5]'s lifetime-income form) |
+| Period certain range / base default | 5–30 years / **10 years** | range [S1] [S2] [S4] [S5] [S7]; default **[std]** (9) |
+| Joint reduction trigger | **Switch** — reduce on death of **EITHER** annuitant, or on death of the **PRIMARY** annuitant only | [S1] [S2] [S3] [S7] |
+| Survivor percentage menu | 50%, 66⅔%, 75%, 100% | [S1] [S2] [S5] [S6] [S7]; set **[std]** (10) |
+| Joint × guarantee combinations | Each trigger available as Only / with Period Certain / with Cash Refund / with Installment Refund | [S2]; [S1] crosses the two triggers with No Refund / Installment Refund / Period Certain only |
+| Cash refund benefit | Lump sum at death = max(0, premium − cumulative income payments received) | [S1] [S3] [S5] |
+| Installment refund benefit | Scheduled payments continue until cumulative payments equal the premium | [S1] [S4] [S5] [S6] |
+| Guaranteed period implied by a refund form | premium ÷ annualized income benefit amount | [S5] |
+| Survivor reduction during a certain period | Full unreduced instalment continues to the end of the certain period; reduction takes effect at the later of the triggering death and the certain-period end | [S5]; adoption **[std]** (11) |
+| Temporary life; % -of-premium death benefit; pre-first-payment return of premium | Out of scope | [S4] [S5] [S2]; scope **[std]** (12) |
+
+### Cost-of-living adjustment (COLA)
+
+| Parameter | Representative value | Basis |
+|---|---|---|
+| COLA menu / base model | 1%, 2%, 3%, 4% **compound** / **3.00%** | [S1] [S5]; [S2] 2–4%, [S4] 1–5%, [S6] 1–3%, [S8] up to 6%; choice **[std]** (13) |
+| Application | Automatic increase on each anniversary of the annuity date; elected at issue; not cancellable or changeable; annually compounded | [S1] [S4] [S6] |
+| Reduction base | δ applies to the **current** income payment, so the survivor's payment escalates too | [S2] |
+| Index-linked (CPI/RPI) escalation | **None offered** — no CPI-linked COLA found in any retrieved U.S. product document | survey of [S1] [S2] [S4] [S5] [S6] [S8]; permitted for qualified money by [R8] |
+| Not available with | Life with Installment Refund | [S1] |
+| Qualified-money ceiling on constant-percentage increases | Strictly **less than 5% per year** | [R8] |
+
+### Liquidity: commutation and surrender charges
+
+| Parameter | Representative value | Basis |
+|---|---|---|
+| Eligibility | Forms including a period certain only; after the first contract year; one withdrawal per contract year; not for contracts issued in Oregon | [S1] |
+| Withdrawal minimum / residual constraint | $5,000 / each remaining guaranteed payment ≥ $100 | [S1] |
+| Withdrawal maximum | **PV of all remaining period certain payments, less surrender charges** | [S1] |
+| Surrender charge (% of amount withdrawn) by contract year | yr 2: 8%; 3: 7%; 4: 6%; 5: 5%; 6: 4%; 7: 3%; 8: 2%; 9: 1%; 10+: 0% | [S1] |
+| Effect on life-contingent payments after the certain period | None | [S1] [S2] [S5] |
+| Commutation discount basis | Compound annual j(t) = 4.00% + (10-yr CMT(t) − 10-yr CMT(0)) | **[std]** [unverified] (14) |
+| Cash surrender value | None | [S1] [S4] [S5] |
+| Nonforfeiture minimum | **None** — immediate annuities are expressly outside Model #805 | [R5] [REG-R42] |
+| Payment acceleration features | Out of scope | [S2] [S5]; scope **[std]** (15) |
+
+### Footnotes to [std] rows
+
+1. Nonqualified keeps the projection free of the RMD overlay. Qualified adds: period certain
+   capped near 10 years (9 for an inherited IRA) [S2] [R8]; installment refund unavailable
+   [S2]; non-spouse survivor percentage capped by the MDIB table, 52% at a 40+ year age gap
+   up to 100% at ≤ 10 years [R8]; constant-percentage COLA < 5% [R8]; and shortening of
+   remaining payments to the 10-year post-death distribution period [S1] [S5].
+2. Observed lifetime-form issue ages: 18–90 [S1]; max 90 [S2]; 0–85 individual with one joint
+   annuitant to 90 [S4]; 0–95 nonqualified / 18–89 qualified [S5]; through 85 [S6]; 0–85
+   [S8]. 18–90 is the intersection of the two anchors. VM-V's own representative cell set
+   uses single-life ages 55, 60, 65, 70, 75, 80, 85, 91 [R1] — a good default age grid, and
+   the source of the anchor cell's primary age 65. The joint annuitant's age 62 is a plain
+   **[std]** three-year gap, chosen to stay inside the qualified "no more than 10 years
+   younger" joint-annuitant rule [S2] so the same cell can be re-run as qualified.
+3. Up to 12 months' deferral is permitted [S1] [S5]. Collapsing the annuity date onto the issue
+   date removes a short pre-income period carrying a death benefit at one insurer only
+   (that insurer pays return of premium on death, or on terminal illness with life expectancy
+   ≤ 12 months, before the first payment date [S2]). Any nonzero deferral turns this product
+   into the deferred-income-annuity chassis.
+4. Minimum premium clusters at $10,000 [S1] [S4] [S5] [S6], one carrier the outlier at $25,000
+   [S2]. Maximum without approval clusters at $2 million [S2] [S4] [S5] [S6], one carrier at $1.5
+   million [S1]; the modal value is adopted. Sub-limits not carried into the composite: $1M to
+   issue age 75 and $500K for ages 76–85 on single-life-only and temporary life [S4]; $1M for
+   ages 86+ [S2].
+5. All six product sources offer the same four-frequency menu; monthly is the frequency in
+   which the published illustrations and rate anchors are predominantly quoted (the one
+   exception is [S3]'s age-69 cell, quoted annually) [S3] [S9] [S10]. One carrier's
+   right to *reduce* frequency if a payment would fall below $100 [S6] is not modeled.
+6. No product document states advance versus arrears. VM-V's prescribed weight-table cash flow
+   model assumes "annuity payments are made at the end of each year" [R1] — an
+   annuity-immediate convention — so arrears is the default. The model exposes the choice
+   because it moves the liability by about one payment period's mortality and interest.
+7. Premium tax is deducted before income is determined at three sources [S6] [S7] [S11], but
+   **no source quantifies a rate** and state rates were not researched (research gap). τ = 0
+   in the base, exposed as a parameter.
+8. **No insurer publishes payout factors, guaranteed annuity purchase rates, or the pricing
+   basis** for a fixed SPIA; pricing is embedded entirely in the quoted payout rate
+   (research gap). 6.00% p.a. of premium is a **round arithmetic anchor** ($500.00 a month
+   on $100,000), chosen so every figure in the worked example is exact — **not** a priced
+   rate. The nearest insurer illustration is a hypothetical Joint Life Only for two
+   65-year-olds, $230,856 buying $1,200/month = **6.24%** annualized (February 2024, "for
+   illustrative purposes only") [S3], but that cell carries **no** COLA, and a COLA
+   materially reduces the initial payment [S1] [S2] [S3] [S4]: the same source's single
+   male 65 with a 3% COLA runs at ≈**5.28%** against ≈**7.97%** for an un-escalated
+   male 65 in the broker survey [S3] [S9] — a reduction of about a third.
+   Scaling the 6.24% joint anchor by that ratio (≈4.1%) and allowing an uplift for the
+   66⅔% survivor percentage against the illustration's implied 100% puts a 3%-COLA joint
+   65/62 cell nearer **4.5%**. **The 6.00% level is therefore deliberately generous
+   relative to the COLA-adjusted anchors and must be replaced by a real quote before any
+   output is read as a price**; `B(1)` is an exogenous input, not a model output. Weaker
+   anchors, context only:
+   Life with 10-Year Period Certain at 69 ≈**7.11%**, single life male 65 with a 3% COLA
+   ≈**5.28%** initial rising from ≈$900 to ≈$1,600/month over 20 years [S3]; a
+   low-reliability broker survey (July 2026, best of 8 carriers per $100,000, life only)
+   giving male 65 $664/month = **7.97%**, female 65 $635, joint 65 $583, carrier spread
+   about 5–6% [S9]; a carrier's weekly "annualized payout as percent of total premium" table,
+   life-with-cash-refund basis, male with $100,000, which is JavaScript-rendered and could
+   not be captured [S10]. **Consequence: no pricing or annuity-rate test against public
+   data is possible for this product.**
+9. Certain-period ranges observed: 5–30 years [S1] [S4] [S5] [S7], up to 30 [S2], 5–20 [S6]. Ten
+   years is the modal illustrated length [S3] [S9], sits inside the qualified cap [S2] [R8],
+   and clears one carrier's 10-year floor for commutation eligibility [S4].
+10. Observed survivor menus: 50/67/75 [S2]; 1/2, 2/3, 3/4 [S1]; two-thirds or one-half by
+    contract form [S7]; 50/100 [S6]; continuous 40–99 [S5]. The discrete set {50, 66⅔, 75,
+    100} covers essentially the whole market; 100% is included because refund forms
+    frequently *require* it (one carrier's Joint Life with Cash Refund is available only if the
+    survivor's income is 100% [S5]) and because the legacy "joint and 100% last survivor"
+    form is still in the market [S6].
+11. Only one carrier addresses the interaction: "if the first annuitant dies during the guaranteed
+    payment period, the payments to the second annuitant will not be reduced until the end of
+    that period", restated as the later of first death and the guaranteed-period end [S5].
+    Neither anchor states a rule, so this one is adopted. It costs nothing to implement: because
+    the certain floor pays the **full, unreduced** instalment, the `max(certain floor,
+    life-contingent factor)` construction in `technical-notes.md` reproduces the deferral
+    automatically. The alternative reading — a certain floor set at the *reduced* level — is
+    supported by no retrieved document and is not implemented.
+12. Each was found at a single insurer: temporary life payouts (5–30 years, income only while
+    the annuitant lives, no benefit on or after death), at one carrier [S4]; Life with Percent
+    of Premium Death Benefit (25% or 50% of premium), at a second [S5]; the pre-first-payment
+    return-of-premium death benefit, at a third [S2].
+13. The 1–4% compound menu is modal [S1] [S5] and the only menu that works for both qualified
+    and nonqualified money under the sub-5% constant-percentage rule [R8]. Three percent is
+    the upper-middle rung of that menu, the rate common to every observed menu
+    [S1] [S2] [S4] [S5] [S6] [S8], and the rate in the only retrieved COLA illustration [S3].
+14. **No fixed SPIA issuer publishes a commutation discount formula** (research gap).
+    One carrier caps the withdrawal at "the present value of all remaining period certain
+    payments, less any surrender charges" without stating a rate [S1]; a second
+    discloses only that "an interest-rate adjustment will apply" [S2]; a third names the change
+    in the **10-Year Constant Maturity Treasury (CMT) Index** between purchase and election
+    as the driver but gives no formula [S5]. The only explicit formula found anywhere is
+    a fourth's, on a 2008 *variable* contract: for the fixed account "the commuted
+    value is the sum of payments less the interest that would have been earned from the
+    effective date of the commuted value calculation to the date each payment would have
+    been made" — a simple-interest discount — with 4% (the assumed investment return) on
+    variable accounts [S7]. The composite therefore *assumes* a compound discount at a base
+    4.00% [S7] moved one-for-one with the 10-year CMT change [S5]. Both level and functional
+    form are a modeling invention: **[std]** and **[unverified]**. A simple-interest variant
+    per [S7] is offered as a switch in `technical-notes.md`.
+15. Excluded to keep the payment engine schedule-driven: one carrier's income payment
+    acceleration (3× or 6× the monthly payment as a lump sum after 59½ and five years of
+    payments, then no payments for three or six months, max two uses) [S2] [S3]; another's
+    payment acceleration (six months of income at once, then five months of nothing, twice)
+    [S5]. Both borrow forward from the schedule with no PV discount.
+
+---
+
+## Contractual mechanics
+
+### Premium and income determination
+
+A single premium `P` is paid at issue; where a state levies premium tax it is deducted
+before income is determined [S6] [S7] [S11], so the amount annuitized is `P_net = P × (1 − τ)`.
+The insurer converts `P_net` into a level annualized income `B(1)` using an unpublished
+payout factor depending on form, annuitant age(s) and sex, certain period and COLA election.
+No retrieved document discloses the mortality table, interest rate or expense loading behind
+that factor [S1]–[S6] [S10]; one carrier states only that its published payout rates "include both
+interest and return of principal" [S10]. Structural regularities across every anchor: payout
+rate rises with age, female below male at the same age, joint below single, certain periods
+and refund guarantees reduce income, and a COLA materially reduces the initial payment
+[S3] [S9] [S10]. One carrier flags one genuine non-monotonicity: "there are limited situations
+(primarily younger annuitants) where the same or essentially the same income payment is
+available for longer guarantee periods or cash refund options" [S5].
+
+### The five payout forms
+
+With `inst` the scheduled instalment (annualized income ÷ frequency) and `G(t)` cumulative
+income payments made through `t`:
+
+1. **Life only** — instalment at each payment date while the annuitant lives; nothing on
+   or after death [S1] [S2] [S4] [S5].
+2. **Life with period certain** — instalment at every payment date in the certain period
+   **regardless of survival**, and thereafter while the annuitant lives: an
+   annuity-certain floor under a life annuity [S1] [S2] [S5]. On death within the certain
+   period the beneficiary may generally elect the remaining scheduled payments **or** a
+   lump-sum present value [S1] [S5] [S6] [S7].
+3. **Life with cash refund** — life-only payments plus a lump sum at death of
+   `max(0, P − G(death))`, "your original purchase payment minus the total income payments
+   received" [S3]; nothing further once payments equal or exceed the premium [S5].
+4. **Life with installment refund** — the same shortfall paid as *continuing scheduled
+   payments* until cumulative payments equal the premium [S1] [S4] [S5] [S6]. One carrier gives
+   the implementable equivalence: guaranteed payment period = **premium ÷ annualized income
+   benefit amount** [S5], so this form is a life annuity with a derived certain period.
+5. **Period certain only** — payments for a chosen 5–30 year term, no life contingency
+   [S1] [S2] [S4] [S7]. (One carrier's lifetime-income form does not offer it; its option list is
+   life-contingent throughout [S5].)
+
+### Joint-life structure — the two reduction triggers
+
+The sharpest structural variation in the U.S. market, modeled as a **switch, not a
+footnote**. One carrier draws the line in the option names themselves: **"Joint Life"
+options** — "Income payments can be reduced to 50%, 67%, or 75% of the current income
+payment **upon the death of either annuitant**" [S2], restated as "Payments can be reduced
+upon either person's death (Joint Life option)" [S3]; **"Joint and Survivor Life"
+options** — "…reduced to 50%, 67%, or 75% of the current income payment **upon the death
+of the primary annuitant**" [S2], so the secondary annuitant's death changes nothing while
+the primary lives. A second carrier offers the same choice under per-option names — *Reduction
+at Death of Annuitant* versus *Reduction at Death of Either Annuitant*, each crossed with
+No Refund / Installment Refund / Period Certain, reductions of 1/2, 2/3 or 3/4 [S1] — and
+a third carrier's contract names encode the identical asymmetry: *Two-Thirds Benefit While
+**Either** Annuitant Survives* versus *One-Half Benefit While **Second** Annuitant
+Survives First Annuitant* [S7]. Two consequences: the reduction applies to the **current**
+income payment [S2], so a COLA keeps escalating the underlying level and the survivor's
+payment with it; and under the primary-death trigger, if the secondary dies first **100%**
+continues while the primary lives — a fourth carrier makes this mandatory for qualified
+contracts with a non-spouse joint annuitant [S5].
+
+### Cost-of-living adjustment
+
+    B(y) = B(y−1) × (1 + g),   y ≥ 2,   g ∈ {1%, 2%, 3%, 4%}
+
+Applied automatically on each anniversary of the annuity date [S1], "annually compounded"
+[S4]; elected at issue, not cancellable or changeable, and it reduces the initial payment
+[S1] [S2] [S4]. One carrier instead starts the increase "one year after the first income payment"
+and requires the owner to be at least 59½ at the first payment [S5]; another applies it
+to "the fixed payment level for the following year" on each contract anniversary and makes
+the election irrevocable [S6]. A third warns that a payee may receive less total income
+with an escalating payout than without one if the annuitant dies before life
+expectancy [S4].
+
+### Commutation and withdrawals
+
+Withdrawals exist **only** on options that include a period certain [S1]. On the composite
+design: one full or partial withdrawal each contract year after the first on *Period
+Certain Only*; one **partial** withdrawal per year on *Single or Joint Life with
+Period Certain*, reducing the period-certain payments but **not the lifetime payments
+after the end of the period certain**; minimum $5,000; maximum the present value of all
+remaining period certain payments less surrender charges; each remaining guaranteed
+payment at least $100; not permitted in Oregon; surrender charge grading 8% in contract
+year 2 to 1% in year 9 and 0% from year 10 [S1]. The insurer-side present value is not
+disclosed by any fixed SPIA issuer (footnote 14). Three published behaviors a model must
+reproduce:
+
+- One carrier reduces payments through the end of the guaranteed period **by the
+  withdrawal percentage elected**, and if the annuitant is alive at the end of that period
+  full payments resume for life [S5]; another carrier states the same resumption rule for
+  every form except pure Period Certain [S2].
+- An **interest-rate adjustment** applies [S2], driven by the change in the 10-year CMT
+  between purchase and election [S5] — the SPIA analogue of an MVA.
+- On death within a certain period the beneficiary may take the remaining scheduled
+  payments or their lump-sum present value [S1] [S5] [S6] [S7]; one carrier sells this as a
+  death-triggered commutation rider, alongside a living commutation rider paying 10%–90%
+  of the PV of all remaining payouts after year 1 [S4].
+
+### No cash value, no nonforfeiture floor
+
+There is no account value, no cash surrender value and no minimum paid-up benefit
+[S1] [S4] [S5]. This is not a design choice: **immediate annuities are expressly excluded from
+the scope of the Standard Nonforfeiture Law for Individual Deferred Annuities (Model #805)
+§2.A**, alongside variable annuities, investment annuities, deferred annuities after
+payments have commenced, and reversionary annuities [R5] [REG-R42]; the Variable Annuity
+Model Regulation (#250) §7.A carves out the same list [REG-R43]. The modeling consequence is
+that there is **no nonforfeiture minimum to track alongside the payment stream** — the
+single most important difference from the deferred products in this library, whose minimum
+nonforfeiture amount is a live state variable.
+
+---
+
+## Riders and options
+
+**In scope (modeled):** the COLA escalation [S1] [S2] [S4] [S5] [S6]; the period-certain and
+refund guarantee structures, which are payout forms rather than riders [S1] [S2] [S5]; and
+certain-portion commutation with its surrender charge [S1].
+
+**Described but out of scope:**
+
+- **A future adjustment option at one carrier** — one-time scheduled income change, amount and
+  date chosen at issue: increase up to **3×** the initial payment or decrease up to **½**;
+  unavailable with joint options carrying a reduced benefit; an increasing adjustment is
+  unavailable on qualified contracts [S2] [S3]. **A changing-needs option at a second** — one-time
+  increase of 1%–400% (up to 5×) or decrease of 1%–50%, on or after the third anniversary
+  of the income start date, fixed at purchase, nonqualified only [S5].
+- **An income enhancement option** — one-time, index-triggered increase after the fifth
+  anniversary if the **10-Year CMT** in the third full week of the preceding month is at
+  least 2 percentage points above its level before the policy date; amount fixed at issue
+  [S5]. The only index-linked income feature in any retrieved SPIA; no retrieved SPIA had
+  caps, participation rates, spreads, buffers or floors.
+- **Payment acceleration** [S2] [S3] [S5] (footnote 15). **A 30% cash withdrawal** —
+  commutation against **life expectancy** on a life-only contract, 30% of the discounted
+  value of remaining expected payments based on life expectancy at purchase, exercisable
+  on the 5th, 10th or 15th anniversary, permanently cutting all future income by 30% [S5];
+  the only retrieved feature that commutes a life-contingent stream.
+- **Impaired-risk features** — one carrier's "age rating available" on one payout product
+  (the document does not define the term; reading it as an impaired-life rating is
+  [unverified]), plus 10%/20% payment increases for health condition, a 50% increase for
+  nursing home confinement and a survivor continuation option on a second product of the
+  same carrier [S8]. From a 2017 producer document; the carrier's Ultra-Income brochure
+  404s, so re-verify before relying on it. AG 9-C governs valuation of substandard contracts and
+  VM-V's "initial age" accommodates a **rated age** [R1] [REG-R41].
+- **Temporary life payouts** (5–30 years, income only while alive, no death benefit),
+  at one carrier only [S4] — tax-recognized (IRS Tables IV/VIII exist for it [R7]) but rare;
+  **percent-of-premium death benefit** (25% or 50%, barred on qualified policies and in New
+  York), at a second carrier only [S5]; **participating / dividend-paying SPIAs**, mentioned
+  once [S11] with no mechanics located.
+
+**How these excluded features would sort under AG 33, if any were added back.** The guideline's
+two-category test turns on whether a benefit is *freely elected*, not on its label
+[REG-R151 *Definitions* 1](#uslib-reg-r151). **Elective**, and therefore enough on their own to pull the contract
+into AG 33's scope: **payment acceleration**, the **30% cash withdrawal** above, and the
+certain-portion **commutation** already in the composite. **Non-elective**, and therefore not:
+the **nursing-home confinement increase** and the **health-condition payment increases** on
+the impaired-risk designs above [S8] — AG 33's non-elective list names "nursing home
+benefits" expressly, and a benefit payable on a contingent event independent of an owner's
+election stays non-elective however large the payment step. This is the correction that matters
+most for reading older library notes, which had placed nursing-home waivers among the elective
+set [REG-R151].
+
+---
+
+## Variations across insurers
+
+1. **Survivor-reduction trigger — the sharpest structural variation.** Three patterns:
+   (a) explicit two-family designs naming the trigger (*Joint Life* versus
+   *Joint and Survivor Life* [S2] [S3]; *Reduction at Death of Either
+   Annuitant* versus *Reduction at Death of Annuitant* [S1]; the
+   two-thirds-either versus one-half-second-survives forms [S7]); (b) a continuous
+   survivor percentage with tax-driven trigger rules (40%–99% at one carrier, where a spouse joint
+   annuitant on a qualified policy may use either trigger but a non-spouse only the
+   primary-death trigger [S5]); (c) legacy discrete last-survivor forms (a
+   Joint and 50% / 100% last survivor pair [S6]).
+   **Chosen: pattern (a) in its *Joint Life* / *Joint and Survivor Life* form** [S2] [S3] —
+   two triggers × three percentages × four guarantee variants — the cleanest published
+   statement, and it maps directly onto a boolean switch in the payment engine.
+2. **Survivor percentage menus.** 50/67/75 [S2]; 1/2, 2/3, 3/4 [S1]; 2/3 or 1/2 by form
+   [S7]; 50/100 [S6]; continuous 40–99 [S5]. Chosen: {50, 66⅔, 75, 100} (footnote 10).
+3. **Certain-period range.** 5–30 years is standard [S1] [S2] [S4] [S5] [S7]; the older
+   product in the survey caps at 20 [S6]; qualified money is capped near 10 years by RMD rules
+   [S2] [R8]. Chosen: 5–30 with a 10-year default.
+4. **COLA menus.** 1–4% modal [S1] [S5]; 2–4% [S2]; 1–3% [S6]; 1–5% compound [S4]; up to 6%
+   [S8]. **No CPI-linked option was found anywhere.** Chosen: 1–4% fixed compound — the only
+   menu working for both qualified and nonqualified money under the sub-5% rule [R8].
+5. **Liquidity — where designs diverge most.** *None*: a first carrier's base contract
+   [S4]; a second carrier's life-contingent contracts, where "no lump sum payment is
+   available during the lifetime of annuitant(s)" [S7]. *Certain-period-only,
+   charge-bearing*: a third carrier — one withdrawal a year, $5,000 minimum, capped at the
+   PV of remaining certain payments, with the 8%-to-1% nine-year surrender charge, the only
+   published SPIA surrender-charge schedule found [S1]. *Percentage-band rider*: the first
+   carrier's commutation rider — 10%–90% of PV after year 1, excluded on life-only,
+   temporary life and certain periods under 10 years [S4]. *Full PV commutation with income
+   resumption*: a fourth carrier — up to 100% of PV, unlimited withdrawals [S2] [S3]; and a
+   fifth carrier's once-only withdrawal of up to 100% of PV [S5]. *Against life
+   expectancy*: the fifth carrier only [S5]. **Oregon** is repeatedly carved out of
+   withdrawal features [S1] [S2]; **New York** out of the first carrier's commutation
+   riders [S4] and the fifth's percent-of-premium death benefit [S5].
+   **Chosen: the certain-period design** [S1] — the only one with a published charge
+   schedule, and confining commutation to the certain (non-life-contingent) portion keeps
+   the mortality and liquidity models separable.
+6. **Minimum premium** ($10,000 cluster [S1] [S4] [S5] [S6] versus $25,000 [S2]; chosen
+   $10,000) and **death benefits before income starts** (only one carrier publishes a
+   pre-first-payment return-of-premium benefit, extended to terminal illness with ≤ 12
+   months' life expectancy [S2]; excluded with the deferral window, footnote 3).
+7. **Vintage caveat.** The consumer brochure [S6] is a 2004 document; the
+   prospectus [S7] a 2008 SEC filing and a *variable* immediate annuity with a fixed-account
+   option, not a pure fixed SPIA; the producer overview [S8] a 2017
+   document. None is a currently-sold product spec; they supply design vocabulary and
+   contractual precision. Composite parameter *levels* follow the current-era anchors
+   [S1] [S2] [S3]; only *mechanics* come from the older documents.
+
+---
+
+## Regulatory context
+
+**Standard Valuation Law (Model #820) and CARVM.** Model #820 is the enabling statute for
+the Commissioners Annuity Reserve Valuation Method and makes the Valuation Manual
+operative for annuity contracts [REG-R1] [REG-R3]. The codified text is **AP&P Appendix
+A-820**, read at first hand on 2026-08-06 [REG-R153] — the manual turned out to be a **free
+download**, not the paid publication the library had recorded [REG-R33], so the CARVM
+construction no longer rests on the Model #820 print alone. Three A-820 paragraphs bear
+directly on this product. **¶15** states CARVM as the **greatest of the respective
+excesses**, each measured at the valuation date: the present value of the future guaranteed
+benefits (guaranteed nonforfeiture benefits among them) that the contract provides for as at
+each contract year end, less the
+present value of future *valuation considerations* payable before that year end, with the
+guaranteed benefits projected on the **contractual** mortality (if any) and interest basis
+and the valuation basis entering through the discounting [REG-R153 ¶15](#uslib-reg-r153). **¶14** is the
+scope gate: ¶15 reaches all annuity and pure endowment contracts **other than** group
+annuity and pure endowment contracts purchased under an employer or employee-organization
+retirement or deferred compensation plan (IRA/§408 plans excepted), which ¶13.b routes to a
+**CRVM-consistent** method instead — an individual retail SPIA is squarely inside ¶15
+[REG-R153 ¶¶13.b, 14](#uslib-reg-r153). **¶6** fixes the triple: for individual annuity and pure endowment
+contracts the minimum standard is the **method of ¶¶14–15**, the **valuation interest rates
+of ¶¶7–10**, and **the tables defined in Appendix A-821** [REG-R153 ¶6](#uslib-reg-r153). One carrier
+states the application to this product directly: "For deferred annuities in the pay out
+stage, Single Premium Immediate Annuities ('SPIA') and supplementary contracts, the path of
+future guaranteed benefits with the highest present value is used to set policy reserves"
+[S7].
+
+**AG 33 does not reach a no-option SPIA.** Actuarial Guideline XXXIII — printed title
+*"Determining CARVM Reserves for Annuity Contracts With Elective Benefits"* — has now been
+read in full [REG-R151], and the finding for this product is a **negative** one. Its
+applicability sentence reaches every annuity contract subject to CARVM, but only **where
+any elective benefit, as the guideline defines the term, is open to the contract owner** under the
+contract's terms; and its *Definitions* block classes as **non-elective** the benefits payable
+under a deferred or immediate annuity, life-contingent or not, "**where no benefit options are
+available**" under the contract's terms [REG-R151 *Purpose*, *Definitions* 1](#uslib-reg-r151). A `life_only`, `cash_refund`
+or `life_certain` contract of the composite design with **no commutation right** — the base
+configuration here, `commutation_enabled = false` — is therefore **inside CARVM and outside
+AG 33**. Add the commutation of the certain portion that two carriers offer [S1] [S5]
+and the contract is inside both, because commutation is a benefit option "freely elected
+under the terms of the contract"; the mechanics of that case are worked in
+`technical-notes.md`, "Reserve basis". Two corrections to statements the library had carried
+second-hand, recorded here because both were repeated wherever AG 33 was cited by title only.
+**One, the effective date.** The guideline's own printed **Effective Date** block makes it effective on **December 31, 1998**, reaching every contract
+issued on or after January 1, 1981, against the **December 31, 1995** date the library
+carries from the Revenue Ruling for a differently-titled instrument — the 1 January 1981
+issue-date reach is common to both, the effective date is not, and the extracted pages carry
+**no amendment history**, so the natural reconciliation (a later revision) is an inference
+this library does not assert. **Two, the elective/non-elective split.** **Nursing home
+benefits are non-elective**, not elective — they are named in the *Definitions* non-elective
+list — so any earlier library note placing nursing-home waivers among the elective set is
+wrong [REG-R151]. AG 33's grade-in ran to 100% by December 31, 2000
+and has **no live effect on any current valuation** [REG-R151 *Effective Date*](#uslib-reg-r151).
+
+**VM-22 (PBR for non-variable annuities).** Effective for valuation dates on or after
+**January 1, 2026**, VM-22 constitutes CARVM for non-variable annuities, with a three-year
+elective transition under VM-A/VM-C/VM-M/VM-V and a small-company Annuity PBR Exemption
+keyed to $1.0 billion of exemption reserves ($2 billion at group level) [R2] [REG-R36].
+SPIAs sit in the **Payout Annuity Reserving Category** with DIAs, structured settlements,
+annuitizations of host contracts, supplementary contracts and pension risk transfer
+annuities; the stochastic reserve is **CTE70**; the prescribed **annuitization rate is
+0%**; and the prescribed lapse table "is not applicable" for contracts with no account
+value or surrender benefit — exactly this product [R2] [REG-R36]. **Correction to a common
+citation error:** in the January 1, 2026 Valuation Manual, VM-22 is *entirely* the PBR
+framework; the maximum valuation interest rate machinery for income annuities that VM-22
+historically carried now sits in **VM-V Section 1** [R1] [R2] [REG-R36] [REG-R37]. A model
+citing "VM-22 income annuity interest rates" against a current Valuation Manual is citing
+the wrong section.
+
+**VM-V Section 1 (maximum valuation interest rates for income annuities), and the AG IX
+family.** For immediate annuities issued after December 31, 2017, VM-V §1 defines the
+statutory maximum valuation interest rate complying with Model #820, "to be used in the CARVM
+and for some contracts, CRVM" [R1] [REG-R37]. The quarterly rate is `Iq = R + S − D − E` with
+spread deduction `E = 0.25%`, rounded to the nearest ¼% for non-jumbo contracts; jumbo
+contracts (initial consideration ≥ $250 million) use a daily `Id = Iq + C(d−1) − Cq` rounded
+to 1/100 of 1% [R1]. The bucket A–D follows from the **reference period** (premium
+determination date to the earlier of the last non-life-contingent payment and the first
+life-contingent payment, rounded to the nearest year) and the **initial age** (age **last**
+birthday at that date, the *younger* annuitant on a joint contract, the rated age if valued
+as impaired) [R1]. Of the annuity/CARVM guidelines indexed in VM-C, four touch this product —
+**AG IX** (form classification of individual SPIAs), **AG IX-A** and **AG IX-C** (substandard
+annuity mortality for impaired lives, structured settlements and SPIAs respectively) and
+**AG IX-B** (methods under the SVL for individual SPIAs) [REG-R41] — and VM-V §1 expressly
+**supersedes** AG 9-B and the valuation-interest-rate references in AG 9-C
+[R1] [REG-R37] [REG-R41].
+
+**The formulaic rate A-820 prints, for the issues VM-V §1 does not reach.** For a single
+premium immediate annuity the A-820 dynamic formula is `I = .03 + W(R − .03)` with a **flat
+weighting factor W = .80** — no Plan Type and no guarantee-duration lookup enters, those
+being reserved to "other annuities" — and `R` is the **12-month average** of the Moody's
+composite yield on seasoned corporate bonds ending June 30 of the calendar year **of** issue
+or purchase, the result "rounded to the nearer one-quarter of one percent (1/4 of 1%)"
+[REG-R153 ¶¶7.a.i(b), 8.b, 9.b](#uslib-reg-r153). Two limits are recorded rather than papered over: A-820
+**prints no tie-break** for that rounding — the "ties down" convention belongs to VM-20
+§3.C.2.a and must not be read off A-820 [REG-R153 ¶7.a.i](#uslib-reg-r153) [REG-R3] — and the whole ¶7
+machinery is triggered "for policies issued on or after **the effective date of the
+Codification**", a threshold date A-820 never prints [REG-R153 ¶7](#uslib-reg-r153). For immediate annuities
+issued after 12/31/2017 this formula is superseded for maximum-rate purposes by **VM-V §1**
+above [R1] [REG-R37]; it governs the older in-force layer.
+
+**Valuation mortality (Model #821 and VM-M).** The **2012 Individual Annuity Reserving
+(2012 IAR) Mortality Table** is the minimum valuation standard for individual annuity
+contracts [R4], and it is **generational**:
+`q_x^(2012+n) = q_x^2012 × (1 − G2_x)^n`, with `q_x^2012` from the 2012 IAM Period Table and
+`G2_x` from Projection Scale G2 [R3] [R4] [REG-R59]. The result "shall be rounded to three
+decimal places per 1,000… the rounding shall occur according to the formula above,
+**starting at the 2012 period table rate**" — chaining already-rounded rates is explicitly
+incorrect (male 30, `q^2012 = 0.741`; `q^2014 = 0.741 × 0.99² = 0.7262541 → 0.726`, **not**
+`0.734 × 0.99 = 0.727`) [R3] [R4] [REG-R59]. Structured settlements funding tort,
+workers'-compensation or LTD claims instead use **1983 Table "a" without projection** [R4].
+
+**The effective dates, now read from the codified appendix rather than inferred.** A-820 ¶6
+makes **Appendix A-821** the mortality leg by direct cross-reference, and A-821 prints the
+table-by-issue-date rules the library previously did not carry [REG-R153 ¶6, A-821
+¶¶10–12, 15](#uslib-reg-r153): the **Annuity 2000 Mortality Table** for any individual annuity or pure
+endowment contract issued **1 January 2001 through 31 December 2014**; the **2012 IAR
+Mortality Table** for issues **on or after 1 January 2015**; **1983 Table "a" without
+projection** only where the contract is life-contingent and funds periodic benefits that
+arise from tort or out-of-court settlements, workers'-compensation-type
+claims, or long-term-disability claims where an annuity replaces continuing disability
+payments; and the **1994 GAR Table** for annuities purchased under a group annuity or pure
+endowment contract, **for which no effective date is printed**. A-821 also **prints the 2012
+IAM Period Table and Projection Scale G2 in full**, both sexes, age nearest birthday, at its
+Appendices I–IV; the male-30 anchor above (`1000·q = 0.741`, `G2 = 0.010`) is confirmed
+against the printed tables [REG-R153]. **Two limits stay open.** A-821 prints **no standard
+for an individual annuity issued before 1 January 2001**, so the valuation table for the
+oldest in-force layer is not sourced here; and the **1994 GAR**, **Annuity 2000** and **1983
+Table "a"** are **named and not printed**, so A-821's 1994 GAR projection formula
+`q_x^(1994+n) = q_x^1994 · (1 − AA_x)^n` is not computable from library sources
+[REG-R153].
+
+**Nonforfeiture — expressly inapplicable.** Model #805 §2.A excludes **immediate
+annuities** (and deferred annuities after payments commence) from the Standard
+Nonforfeiture Law [R5] [REG-R42]. **Correction to a common misstatement:** Model #805's
+indexed nonforfeiture rate is the lesser of 3% and the five-year CMT (rounded to the
+nearest 1/20th of 1%) reduced by 125 basis points, **subject to a floor of 15 basis points
+(0.15%) — not 1%** [REG-R42]. That floor governs the deferred products in this library and
+is stated here only so it is not mis-applied to a SPIA, which has no nonforfeiture floor
+at all.
+
+**Disclosure and suitability.** **Correction to a common citation error:** the **Annuity
+Disclosure Model Regulation is Model #245**, not #250 — #250 is the *Variable Annuity Model
+Regulation* [REG-R45] [REG-R43]. Model #245 §3.A excludes "immediate and deferred annuities
+containing no non-guaranteed elements" from scope [REG-R45], so a plain fixed SPIA of the
+composite design falls outside the ann
+
+--- product docs model.md ---
+# Implementation Notes
+
+**Status:** Draft, 2026-08-14. Built from
+[`products/immediate_annuity/technical-notes.md`](technical-notes.md);
+the product it implements is specified in
+[`product-spec.md`](product-spec.md).
+
+> **This is a mechanics demonstration, not a pricing or reserving result.** The
+> contractual elements — the five payout forms, the two survivor-reduction triggers, the
+> fixed compound COLA, the cash-refund and installment-refund definitions, and the 8%-to-0%
+> commutation surrender-charge scale — are sourced from the composite's product documents.
+> Everything else is a **[std]** standardization introduced for the reference
+> implementation. In particular **no insurer publishes payout factors or the pricing
+> basis for a fixed SPIA**, so the initial annual income `B(1)` is an exogenous input, not
+> a model output, and the $6,000-per-$100,000 level shipped here is a round arithmetic
+> anchor that makes the worked example exact — deliberately generous against the
+> COLA-adjusted illustrations, which imply nearer 4.5% for this cell. Replace it with a
+> real quote, and the mortality tables with company data, before drawing any conclusion
+> from the numbers.
+
+## Run it
+
+```bash
+python products/immediate_annuity/run.py
+python products/immediate_annuity/run.py 8      # the same cell, probability-weighted
+```
+
+Three lines to the same thing:
+
+```python
+import modelx as mx
+model = mx.read_model("products/immediate_annuity/SPIA_US_S")
+model.Projection[1].result_cf()
+```
+
+`Projection` takes a `point_id`; `Projection[1]` is the worked-example anchor cell.
+`result_cf()` returns a tidy `DataFrame` indexed by the 0-based policy month `t`
+(`0 … proj_len() - 1`) with one column per
+cash flow line; `result_pols()` returns the survival probabilities and payment factors
+behind it, its survival columns read at the **end** of each month.
+
+The model and its `Projection` Space both carry docstrings — `model.doc` describes the
+product and the projection basis, and `model.Projection.doc` holds the full mapping
+between the technical notes' symbols and the cells names.
+
+## Monthly, not annual
+
+`t` counts **policy months from the annuity date** and is **0-based**, running
+`0 … proj_len() - 1` — lifelib's own convention, the one every model in this library
+follows. The notes set the grid (months from the annuity date) and the product forces it:
+instalments fall monthly on the anchor cell, the COLA steps at
+month 12, 24, …, and deaths are decremented at end of month, so a survivor reduction that
+takes effect "from the instalment due at the end of the month of death" needs a monthly
+grid to be expressible at all. The annuity date is collapsed onto the issue date, so
+there is no deferral period; any nonzero deferral turns this product into the
+deferred-income-annuity chassis. The contractual **policy year is the derived 1-based
+label `t // 12 + 1`** and is never used to index the frame.
+
+**`pols_if(t)` is a closing measure here, deliberately.** It is the notes' own end-of-month
+obligation indicator `IF(t) = max(C(t), l_alive(t+1))`, scaled by `pols_if_init()`, and not
+the library's usual count in force at the *opening* of period `t`. So `pols_if(0)` is not
+`pols_if_init()` — on model point 8 it is 0.99999986 against 1.0 — because the month's
+mortality has already been taken out of it. `pols_if_init()` is the scaling constant the
+indicator multiplies, not the frame's first row. The alternative, an opening count, would
+carry the maintenance expense on a measure the notes do not use and would move every
+`expenses(t)` figure the notes' table pins.
+
+**Two cells are indexed by a time point, not by a month, and their arguments do not move
+with the frame.** `lives_if(k, life)` is survival *at* time `k` and `cum_annuity_pp(k)`
+the instalments scheduled *before* time `k`, both with `k = 0` at the annuity date —
+`lives_if(0, life) = 1` and `cum_annuity_pp(0) = 0`, which is the notes' own `l(0) = 1`
+and `G(0) = 0`. Month `t` opens at `k = t` and closes at `k = t + 1`, so:
+
+| Reading | Expression |
+|---|---|
+| survival at the arrears payment point of month `t` | `lives_if(t + 1, life)` |
+| survival at the advance payment point of month `t` | `lives_if(t, life)` |
+| deaths *during* month `t` | `lives_if(t, life) - lives_if(t + 1, life)` |
+| refund balance for a death in month `t`, arrears | `cum_annuity_pp(t)` |
+| the same on advance, in a payment month | `cum_annuity_pp(t + 1)` |
+
+That is why the notes' `G(13) = 12 × 500.00 + 515.00` and their `l(14) = 0` for a death in
+the fourteenth month read unchanged in the model, while every *month*-indexed figure moves
+down by one: the worked example's rows are `t = 0, 11, 12, 13, 14, 23, 24`.
+
+`proj_len()` is the **number** of projected months — the exclusive end of the frame, so
+the last month is `proj_len() - 1`. It runs to the notes' age stop rule on the
+**youngest** covered life — 696 months on the anchor cell's 65/62 pair, `t = 0 … 695` —
+or to the end of the effective certain period if that is later. Stopping on the primary's
+age alone would truncate the joint annuitant's tail; the notes say so explicitly, and a
+test pins it. Counts of months are counts throughout: `certain_mths()`,
+`certain_mths_refund()` and `certain_mths_eff()` are numbers of months, so a 10-year
+certain period covers `t = 0 … 119` and `certain_floor(t) = 1{t < n_eff}`.
+
+That rule stops the projection *one month before* any life attains ω = 120: `age(t, life)`
+advances on policy anniversaries, so at `t = 695` the younger life is 119, and the `q = 1`
+row of the mortality table is never reached inside the run. The notes' other stop test —
+`IF(t) < 1e-6` — is therefore **not** subsumed by it, contrary to what an earlier draft of
+this file and the model's own docstrings claimed: model point 8 ends at
+`pols_if(695) = 3.41e-06`, 3.4 times the threshold. The age rule is the one
+implemented, because it keeps `proj_len()` independent of the projection it bounds, and
+the truncated tail — one further month, after which the attained age is 120, `q = 1` and
+every flow is zero — is worth 3.41e-06 of a contract. A test pins the residual so the
+claim cannot quietly become false again.
+
+## Inputs are external files
+
+The four input CSVs live **in this directory**, beside `run.py` — not inside the model
+folder. `SPIA_US_S/` holds nothing but formulas:
+
+```
+products/immediate_annuity/
+  model_point_table.csv        <- inputs live here
+  mort_table.csv
+  improvement_scale.csv
+  surr_charge_table.csv
+  run.py
+  README.md
+  SPIA_US_S/          <- formulas only
+    __init__.py                   (model docstring)
+    _system.json
+    Data/__init__.py              (reads the CSVs, once per model)
+    Projection/__init__.py        (the by-contract projection)
+```
+
+This follows lifelib's `annuallife/TradLife_A`, which keeps `input.xlsx` beside the
+model and reads it at run time. It is the opposite of `basiclife/BasicTerm_S`, which
+stores its inputs *inside* the model through modelx's IOSpec machinery — hence no
+`_data/` directory and no embedded values here at all.
+
+### Read once, in `Data`
+
+`Projection` is parameterized by `point_id`, so every `Projection[N]` is a separate
+ItemSpace with its own cells cache. Readers placed there would re-read every file for
+every contract. They live instead in an unparameterized **`Data`** Space, which
+`Projection` references as `data` — so each file is read once per model no matter how
+many contracts are projected.
+
+`Data.input_dir()` resolves the location from `_model.path.parent` when the model is
+read, so it works wherever the repository is checked out. Each table has a filename
+Reference and a reader Cells, both on `Data`:
+
+| Reference | Cells | File |
+|---|---|---|
+| `model_point_file` | `model_point_table()` | `model_point_table.csv` |
+| `mort_table_file` | `mort_table()` | `mort_table.csv` |
+| `improvement_scale_file` | `improvement_scale()` | `improvement_scale.csv` |
+| `surr_charge_file` | `surr_charge_table()` | `surr_charge_table.csv` |
+
+**The trade-off:** the model is not portable on its own. Copy `SPIA_US_S/`
+without the CSVs and it will read fine, then fail on first evaluation. What you gain is
+that a diff of the model shows logic changes only, and an input can be swapped in place —
+point `Data.mort_table_file` at another same-schema file and the projection follows, with
+no formula change. That is also how the notes' first sensitivity is run: scale
+`improvement_scale.csv` to 50% or 150% of tabulated improvement and re-read.
+
+| File | Contents | Provenance |
+|---|---|---|
+| `model_point_table.csv` | Fifteen contracts on one anchor configuration, varying only what the worked example varies, plus two that hold open a case the notes under-specify (14: quarterly in advance; 15: `certain_only`). **Point 1 is the worked-example anchor cell** (trig = `either`); point 2 is the same cell on trig = `primary`, which is the table's second CF column | anchor cell **[std]**, technical notes "Worked example" |
+| `mort_table.csv` | Base annuitant mortality `q_x` by age (40–120) and sex, with a `provenance` column | **[std]** illustrative Gompertz–Makeham curve — ***not*** the 2012 IAM Basic table, and not any published table |
+| `improvement_scale.csv` | Generational improvement rates by age and sex | **[std]** illustrative G2-shaped scale — ***not*** Projection Scale G2 |
+| `surr_charge_table.csv` | Commutation surrender charge by contract year, 8% in year 2 to 0% from year 10 | sourced [S1] — the only published SPIA surrender-charge schedule found |
+
+**Time-like columns in the inputs.** `model_point_table.csv` carries two, `death_mth_1`
+and `death_mth_2`, and both are **points on the frame's month axis**: they shifted with
+the frame when the model moved to the 0-based index, so the notes' death "during the
+fourteenth month, `t = 13`" is `death_mth = 13` (and 3 → 2, 30 → 29). A blank still means
+the life never dies, but the
+sentinel `death_mth()` returns for it is now `-1`, because month 0 is a projectable month
+of death like any other. `certain_months` is a **count** of months and did not move;
+`annuity_year` is a calendar year and did not move. `surr_charge_table.csv` is keyed by
+`policy_year`, the contract's own 1-based label, so the file is unchanged and the reader
+maps into it through `policy_year(t) = t // 12 + 1`. `mort_table.csv` and
+`improvement_scale.csv` are keyed by `(age, sex)` — not a time axis at all.
+
+**On the mortality tables.** The technical notes prescribe the **2012 IAM Basic** table
+projected with **Projection Scale G2**, applied generationally, with a ×1.084 A/E factor
+from the 2020–2024 SOA/LIMRA payout study. The notes also forbid embedding it: "The model
+must load them; it cannot hard-code them", and the Basic table is in any case not printed
+in any source this library holds — A-821 prints the *loaded* Period Table only. The two
+files shipped here are illustrative stand-ins carrying the right shape and the right
+schema, marked **[std]** in their `provenance` columns. Swap in a licensed basis by
+replacing the files. Keep the two objects separate: the loaded Period Table is a
+valuation object and the Basic table a best-estimate one, and they must not be
+interchanged.
+
+## Naming
+
+Cells follow lifelib's `basiclife/BasicTerm_S` and `savings/CashValue_SE` wherever those
+models have an analogue: `pols_*` for contract counts, plural nouns for cash flows,
+`*_rate` for rates, `*_pp` for per-policy amounts, `claims(t, kind)` with an uppercase
+`kind`, `result_cf()`, plus `model_point`, `age_at_entry`, `sex`, `age`, `duration`,
+`duration_mth`, `policy_year`, `proj_len`, `mort_rate`, `mort_rate_mth`, `expenses`,
+`inflation_rate`, `surr_charge`, `surr_charge_rate` and `net_cf`. A test asserts that
+shared set is present, so the models cannot drift apart silently.
+
+Four names are the library-wide spelling rather than this product's own shorthand, so that
+the twelve reference models can be read against each other:
+
+- `mort_ae_factor` is the mortality A/E deviation factor — the notes' `AE`, 1.084 **[std]**.
+- `omega_age` is the limiting age ω = 120.
+- `check_lives_roll_fwd()` and `check_payment_factor()` take **no argument and return a
+  bool** covering every projected month, which is what lets one test call the same check
+  across every model. The signed per-month residual — the more useful object once a check
+  fails — is `check_lives_roll_fwd_resid(t)` and `check_payment_factor_resid(t)`, and each
+  bool is implemented in terms of its own residual.
+- `net_cf` is income-positive in every model in the library, so `liability_cf` carries the
+  notes' outgo-positive `CF(t)` verbatim and both are published as columns of
+  `result_cf()` (below).
+
+The technical notes use compact actuarial symbols instead; the full mapping lives in the
+`Projection` Space docstring. Five cases needed care:
+
+| Notes | Cells | Why |
+|---|---|---|
+| `l(k)` survival vs `L(t)` payment factor | `lives_if` / `payment_factor_life` | The notes' two symbols differ only by case — and the first is indexed by time, the second by month |
+| `G(k)` cumulative instalments vs `G2_x` | `cum_annuity_pp` / `improvement_rate` | Same letter, unrelated quantities |
+| `θ` substandard vs `θ_cum` commutation | `rating_factor` / `commute_frac_cum` | Same letter, unrelated quantities |
+| `d_term(t)` | `lives_death_last` | Not a separate quantity — see below |
+| `CF(t)` | `liability_cf` / `annuity_payments` | The worked example's "CF" column is not the notes' `CF(t)` — see below |
+
+`d_term(t)` is defined in the notes as `d₁` on a single-life contract and `d_last` on a
+joint one. Because `lives_if_last(k)` returns `l₁` when the contract is single-life, the
+two collapse: `lives_death_last` *is* `d_term` in both cases, and no second cells is
+needed.
+
+## The worked example is a scenario, not a table run — so the model ships both
+
+The notes' verification anchor is not a probability-weighted projection. It is a
+**scenario**: "the joint (secondary) annuitant dies during month 14" — the fourteenth
+month, `t = 13` — "the primary survives
+throughout", evaluated at `l₁ = 1`, `l₂ = 0`. But the same notes say model points are
+"projected on an expected (probability-weighted) basis". Both readings are shipped, and
+which one applies is a model point column, `mort_basis`:
+
+- `mort_basis = "table"` runs the notes' generational recursion off `mort_table.csv` and
+  `improvement_scale.csv`. Model points 7, 8, 9, 12 and 15.
+- `mort_basis = "scenario"` **[std]** replaces `lives_if(k, life)` with the deterministic
+  step function `1{k ≤ death_mth(life)}` — alive at every time point up to the start of
+  the month of death, dead from its end — with a blank `death_mth` (returned as `-1`)
+  meaning the life survives
+  the whole projection. Model points 1–6, 10, 11, 13 and 14 — the worked example's runs.
+
+The scenario switch is a **[std]** modelling device, not a product feature. It exists
+because retuning assumptions until a probability-weighted run happened to land on
+500.00 / 515.00 / 343.33 would be dishonest, and because the notes' trace is only
+meaningful as a scenario: it is checking the *payment factor algebra*, not the mortality
+basis. Model point 8 is the anchor cell on the table basis and is what a reader should
+look at for a realistic cash flow shape.
+
+## The worked example's "CF" column is not the notes' `CF(t)`
+
+The notes define `CF(t) = E[ANN(t)] + E[CR(t)] + E[COMM(t)] + E[EXP(t)]` and, separately,
+a maintenance expense of $60 p.a. paid monthly. But the worked-example table's "CF" column
+reads **500.00** at `t = 0`, not the **505.00** that definition gives once the $5.00
+monthly expense is added. The column is the annuity instalment alone.
+
+This is not resolvable from the notes, so the model names both and the tests assert both.
+`annuity_payments(t)` is `E[ANN(t)]` and is what the worked-example rows are asserted
+against; `liability_cf(t)` is the notes' `CF(t)`, outgo positive, and is asserted at
+505.00. `net_cf(t) = −liability_cf(t)` keeps `Term_US_S`'s sign convention (income less
+outgo) so the two models' cash flow statements read the same way, even though this product
+has no projected income at all. **Both are columns of `result_cf()`** — the notes' stream
+survives verbatim under the name the notes give it, and the library-wide income-positive
+convention is available under the name every other model uses, so neither has to stand
+for the other.
+
+## `max(C, L)` — the certain period is a floor, not a second stream
+
+`payment_factor(t) = max(certain_floor(t), payment_factor_life(t))` is the single most
+important line in the model, and the notes' first-listed pitfall:
+
+> During the certain period the instalment is certain — do not also weight it by survival.
+> `max(C, L)` prevents paying `1 + L`; an additive construction silently doubles the
+> guarantee.
+
+Two consequences fall out for free, with no extra flag:
+
+- Because the floor pays the **full, unreduced** instalment, a survivor reduction inside a
+  certain period is automatically deferred to the end of that period — one carrier's
+  published rule [S5]. Model point 5 kills the joint annuitant in month `t = 13` under a
+  10-year certain period and pays the full instalment until `t = 119`, dropping to δ only
+  at `t = 120` — the certain period's 120 months being `t = 0 … 119`.
+- A commutation reduces certain-period instalments only, because `θ_cum` is multiplied by
+  `C(t)`: at `t = 120` the life-contingent tail is paid in full. Applying `θ_cum` to that
+  tail contradicts every retrieved contract, and model point 9 pins it.
+
+Model point 13 is the harder case: **both** annuitants die inside the certain period, so
+`L = 0` while `C = 1`. The full instalment continues, `pols_if` stays at 1 because a
+payment obligation is still open, and everything — annuity, expense, in-force — goes to
+zero together at `t = 120`.
+
+## `certain_only` — where the notes' expense formula outlives the contract
+
+The notes carry the maintenance expense on `IF(t) = max(C(t), l_alive(t+1))` and, in the
+same assumption table, describe it as "$60 per contract p.a., paid monthly **while any
+payment obligation remains**". On the four life-contingent forms the formula and the
+prose say the same thing. On `certain_only` they do not, because the notes also set
+`L(t) ≡ 0` there: the last instalment falls in month `n_eff - 1` and nothing whatever is owed
+afterwards, but `l_alive` is a *survival probability*, not a payment factor, and stays
+positive for the annuitant's whole remaining lifetime.
+
+Taken literally the formula keeps billing a contract that ended years earlier. On model
+point 15 — `certain_only`, 10-year certain, single male 65, table basis — that is
+**1,539.83 of expense spread over the 540 months after the last payment**, still charging
+5.63 in month `t = 239` against a `pols_if` of 0.7046 on a contract whose final instalment
+was paid ten policy years before.
+
+`pols_if` follows the prose: the life-contingent leg is dropped on `certain_only`, the one
+form that carries no life contingency at all, so `IF(t) = C(t)` there and
+`IF(t) = max(C(t), l_alive(t+1))` on every other form. Nothing on any other form or model
+point moves — no shipped point used `certain_only` before, which is exactly why the notes'
+internal inconsistency went unnoticed. Model point 15 exists to hold the case open, and a
+test asserts `pols_if(120) = 0` and zero expense from `t = 120` on.
+
+## Two timing conventions, each worth one instalment
+
+The notes flag both as pitfalls, and they are wired to the same model point switch,
+`timing`:
+
+- **Survival measurement.** An arrears instalment falling at the end of month `t` requires
+  survival to time `t + 1`; an advance instalment falls at the *start* of month `t`, which
+  is time `t`, so survival is measured a full month earlier — at every
+  frequency. `payment_surv_mth(t)` returns that **time point**, `t + 1` or `t`. Using
+  end-of-period survival for advance payments understates the liability
+  by about one period's mortality per payment. Model points 6 (arrears) and 10 (advance)
+  are the same single life dying in the fourteenth month, `t = 13`: the arrears run stops
+  paying at `t = 13`, the advance run at `t = 14`.
+
+  The notes write that advance point as `t + 1 − 12/m`, "one full payment period earlier"
+  than the arrears point `t + 1`.
+  That is measured from the **arrears** month of the same instalment, which falls one
+  payment period *later* than the advance month; `is_payment_mth` indexes an advance
+  instalment by the month it actually falls in (`t = 0, 3, 6, …` at `m = 4`), so the two
+  readings coincide only at `m = 12` — the only frequency the notes spell out, and the
+  only one every other shipped model point uses. Taking `t + 1 − 12/m` literally at
+  `m = 4` reads survival two months too early and pays the quarterly instalment due at the
+  start of month 3 to a life the projection has already killed off in month 2. Model
+  point 14 is that contract: quarterly in advance, single male 65, dying in month `t = 2`.
+  It pays $1,500.00 in the first year, not $3,000.00, and a test asserts both the payment
+  months `0, 3, 6, 9, 12` and the survival times behind them.
+- **Refund balance.** The cash refund nets instalments *already paid*: `G(t)` on arrears —
+  with `G` indexed by time, that is everything paid before month `t` opened — but `G(t+1)`
+  in an advance payment month, because an instalment paid at the start of the
+  month of death has been paid. Model point 6 pays $93,485.00 and model point 11 pays
+  $92,970.00 — exactly one instalment apart, and using the arrears balance on advance
+  would overstate the liability by that instalment.
+
+## `n_R` is derived, never hard-coded
+
+The installment-refund certain period is `n_R = min{t + 1 : t ∈ T, G(t+1) ≥ P}`, a **count**
+of months whose last certain month is `t = n_R − 1` — payments continue
+until cumulative payments equal the premium, which is the cited `premium ÷ annualized income`
+rule rounded up to a payment date [S5]. On the anchor it lands on the notes' 200 months,
+and the temptation is to write 200 down. `certain_mths_refund()` searches the schedule
+instead, so it moves with `B(1)`: model point 12 is the same contract at $4,800 of annual
+income and returns 250 months. The notes' "hard-coding it breaks every sensitivity run on
+`B(1)`" is a test.
+
+The final-instalment trim the notes prescribe — `P − G(n_R − 12/m)` **[std]** — is
+implemented literally, and is a no-op wherever `P` is an exact multiple of the instalment,
+which is the shipped case. One caveat the notes do not address: strictly the trim belongs
+to the payment made *under the guarantee*, not to one made because the annuitant is alive.
+The flat trim is what the notes specify and what is implemented.
+
+## Standardizations used
+
+Everything in this list is **[std]**: the monthly grid and the arrears default; the
+`mort_basis` scenario switch; the shipped mortality table and improvement scale (neither
+is a published table); the A/E factor of 1.084 on the *projected* basis; the monthly
+mortality conversion `q_m = 1 − (1 − q)^(1/12)`; joint-life independence in
+`l_last = l₁ + l₂ − l₁l₂`; the limiting age ω = 120 on the best-estimate side; the initial
+income level `B(1) = $6,000`; premium tax τ = 0; maintenance expense $60 p.a. inflating at
+2.5% and carried by `IF(t) = max(C(t), l_alive(t+1))`, with the `l_alive` leg dropped on
+`certain_only` so the expense ends with the contract (above); the
+anniversary-of-annuity-date COLA rule
+(the cited "one year after the first income payment" alternative [S5] is *not* implemented); the
+installment-refund trim; and the whole commutation basis — the 4.00% base discount rate,
+the compound convention and the flat `cmt10_shift` are **[std]** *and* **[unverified]**,
+since no fixed SPIA issuer publishes a commutation discount formula.
+
+Commutation utilization is switched **off** by default (`commute_util_base = 0`) so the
+payment engine is exercised in isolation, which is what the notes' base run specifies. Two
+warnings travel with it: any run with `commutation_enabled` inherits an unsupported
+discount assumption, and a `u(y)` vector fed into a reserve calculation is **not** a
+conservative approximation of CARVM — commutation is an elective benefit under AG 33,
+whose incidence rates must be maximised over rather than assumed [REG-R151].
+
+**Not implemented**, and named in the model docstring for the same reason: the
+qualified-money overlay (the `qualified` column is inert); the rate-driven dynamic take-up
+`u(y, t)`; a 10-year CMT path; the ALB/ANB conversion; the exclusion-ratio tax split,
+which is a policyholder computation generating no insurer cash flow; and every valuation
+layer — CARVM, VM-22 CTE70, and the 2012 IAR valuation table with its
+no-compound-rounding rule.
+
+## Tests
+
+`tests/test_immediate_annuity_us.py` asserts every row and column of the worked-example
+table to the cent on both trigger columns, the income levels behind it, and each of the
+notes' five traces: the trigger split at `t = 13` with `L = 0.6667` against `L = 1`, the
+reversed death on which the two triggers coincide at 343.33, the COLA continuing after the
+reduction, the 10-year certain period deferring the reduction to `t = 120`, the
+$93,485.00 cash refund, and the 200-month derived refund period. It then works through the
+notes' "Known modeling pitfalls" list one test at a time — certain-period double counting,
+the A/E factor on the wrong base, period versus generational, survival-measurement timing
+at `m = 12` **and** at `m = 4` in advance, refund-balance timing, a hard-coded `n_R`,
+joint-life independence, commutation applied to the wrong slice, and exclusion-ratio tax
+modelled as a cash flow — plus the product invariants: no lapse decrement, no premium
+income, no discounting, the stop rule on the younger life and the residual `IF` it leaves,
+the `certain_only` expense stopping with the last payment, the in-force roll-forward,
+`result_cf()` shape — the frame is `t = 0 … proj_len() - 1`, asserted row by row — and
+that every model point projects.
+
+The roll-forward test is not the usual tautology. `check_lives_roll_fwd_resid` rebuilds
+each life's survival from the monthly rates rather than telescoping `lives_death` — which
+is *defined* as `l(t) − l(t+1)` and so closes for any `lives_if` whatever — and one test
+proves the difference by replacing `lives_if` with a misindexed recursion in a throwaway
+model instance and asserting the residual moves off zero and the no-argument
+`check_lives_roll_fwd()` goes `False` with it.
+
+```bash
+python -m pytest tests/test_immediate_annuity_us.py -q
+```
+
+<!-- BEGIN generated: tools/gen_scaffolding.py -->
+## Verifying this copy
+
+`tests/test_immediate_annuity_us.py` asserts this model against the worked example in
+[technical-notes.md](technical-notes.md), and it ships **inside this library** — so it runs
+against the copy you are holding, including any changes you have made to it:
+
+```bash
+python -m pytest tests/test_immediate_annuity_us.py -q
+```
+
+The whole suite, all twelve models and the shared conventions, is `python -m pytest tests -q`.
+If you change an assumption and a test goes red, the worked example in the notes and the
+model have parted company — which is the question this library exists to let you ask.
+<!-- END generated -->
+
+<!-- BEGIN generated citation links -- regenerate with tools/gen_citation_links.py -->
+[REG-R151]: #uslib-reg-r151
+[std]: #uslib-std
+[unverified]: #uslib-unverified
+<!-- END generated citation links -->
+
+
+--- product docs technical-notes.md ---
+# Technical Notes
+
+**Status:** Draft, 2026-08-04 (all cited sources accessed 2026-08-04).
+
+**Scope note.** These notes specify a reference liability cash-flow projection model for
+the standardized composite product defined in `product-spec.md` (same directory). This is
+not any single insurer's product. [S#]/[R#] tags refer to the source list in `sources.md`,
+numbering carried verbatim from `_research/immediate-annuity.md`; [REG-R#] tags refer
+to the cross-product reference library
+`references/regulatory-and-actuarial-references.md`, one shared numbering space now
+running **R1–R157** with most of the **R73–R149** block unused (R1–R34 from
+`_research/regulatory-actuarial.md`, R35–R72 from
+`_research/regulatory-actuarial-annuities.md`, and R150–R157
+from the AP&P Manual appendix reading of **2026-08-06** — of which **R151** (AG 33)
+and **R153** (A-820 with A-821 and A-822) are cited here). **[std]** marks standardizations
+introduced for the reference implementation. Parameter values are identical to those in
+`product-spec.md`; the mechanics anchors are one carrier's SPIA [S1] and a second
+carrier's [S2] [S3].
+
+---
+
+## Model scope and conventions
+
+- **Purpose.** Project gross best-estimate liability cash flows (income instalments to the
+  annuitant, joint annuitant and beneficiary; certain-period and refund payments; cash-refund
+  lump sums; commutation payments; maintenance expenses) for a single SPIA in payment.
+  Discounting and reserves are not computed (see Valuation and reserve pointers).
+- **Mortality is the model.** No premium after outset, no account value, no cash surrender
+  value, no policyholder option other than certain-portion commutation [S1] [S4] [S5]. The only
+  decrement is death; the only stochastic driver is longevity. There is **no lapse
+  decrement** — a point VM-22 makes prescriptively for this reserving category: the prescribed
+  lapse table "is not applicable" for contracts with no account value or surrender benefit,
+  and the prescribed annuitization rate is 0% [R2] [REG-R36].
+- **Projection frequency and time index.** Monthly grid, months from the annuity date
+  **[std]**. The index `t` is **0-based**: `t = 0` is the first projected month, the
+  projection runs `t = 0, 1, …, proj_len − 1`, and month `t` spans the interval from time
+  `t` to time `t + 1`. The contractual **policy year is the 1-based label
+  `y(t) = ⌊t/12⌋ + 1`**, derived from `t` and never used to index the projection. Two
+  quantities take a **time point** as their argument rather than a month — the survival
+  probabilities `lᵢ(·)`, with `lᵢ(0) = 1`, and the cumulative instalment schedule `G(·)`,
+  with `G(0) = 0` — so `lᵢ(t)` and `G(t)` are read at the *start* of month `t` and the
+  end-of-month values are `lᵢ(t+1)` and `G(t+1)`. Payment dates
+  fall on the grid per the frequency `m`; day-count and business-day conventions are not
+  modeled **[std]**.
+- **Timing conventions [std].** COLA increases apply at the start of the month containing the
+  anniversary of the annuity date (first at `t = 12`) [S1]. **Arrears is the default**: an
+  instalment due at the end of month `t` requires survival to time `t + 1`; on advance
+  timing it is paid at the period start and requires survival to time `t`. The arrears
+  default follows VM-V's own prescribed weight-table cash flow model, which assumes "annuity
+  payments are made at the end of each year" [R1]. Deaths are decremented at end of month; a
+  death during month `t` means the life does not receive an arrears instalment due at the end
+  of month `t`, and a survivor reduction likewise takes effect **from the instalment due at
+  the end of the month of death** — not from the following payment date **[std]**. Both
+  follow from evaluating `L(t)` at end-of-month survival, `lᵢ(t+1)`, and both must be applied
+  the same way or the two decrements disagree by one payment period.
+- **Age basis.** **Age nearest birthday (ANB)** **[std]**: one carrier defines contract age as
+  age nearest birthday [S1]; the 2012 IAM/IAR family is tabulated ANB [R2] [R9]; IRS
+  Publication 939 uses "the age at the birthday nearest to the annuity starting date" [R7].
+  One place prescribes a **different** basis: VM-V's "initial age" for valuation-rate bucket
+  selection is the annuitant's **age last birthday** at the premium determination date (the
+  *younger* annuitant on a joint contract, or the rated age if valued as impaired) [R1].
+  VM-22 supplies the conversion [R2]:
+  `q(x)_ALB = [q(x)_ANB + (1 − q(x)_ANB)·q(x+1)_ANB] / (2 − q(x)_ANB)`.
+- **Limiting age.** ω = 120. **No longer [std] on the valuation side**: A-821's printed 2012
+  IAM Period Table runs to **age 120** for both sexes and prints `1000·q₁₂₀ = 1000.000`
+  there, so ω = 120 is the table's own terminal age and no extrapolation is required for the
+  valuation basis [REG-R153]. The printed rates also confirm the ultimate cap the 2012 IAR
+  development report describes — **400.000 per 1,000 = 0.40000** — and expose a
+  terminal-age asymmetry a shared array will hide: **female** rates reach 400.000 at age
+  **108**, **male** rates are 380.000 at **105** and 400.000 from **106** [REG-R153] [REG-R60].
+  (The development report's account of how that cap arises — the 10% margin holds to age 100,
+  then grades down 1% a year until the cap is invoked, where the margin is zero [REG-R60] —
+  is a construction property, not a terminal age.) The **[std]** extrapolation rule stays for
+  the **best-estimate** basis, which runs on the 2012 IAM **Basic** table: A-821 prints only
+  the *loaded* Period Table, so the Basic table's own tabulation limit is not sourced here.
+- **Model points.** USD; single-contract model points projected on an expected
+  (probability-weighted) basis: survival probabilities multiply scheduled per-contract cash
+  flows. No aggregation logic is specified here. **Joint-life independence [std]** — the
+  SOA/LIMRA payout study is explicit that its data cannot inform this: "no recognition is
+  given to the secondary annuitant if alive while the primary annuitant is alive", because of
+  under-reporting of secondary-annuitant deaths [R9].
+
+**Relation to `uk/products/pension-annuity/technical-notes.md`.** The survival-indexed
+payment engine is the same object — a scheduled instalment multiplied by a payment factor
+blending a certain floor with life-contingent survival. The U.S. differences are all
+structural:
+
+| Dimension | UK pension annuity | U.S. SPIA |
+|---|---|---|
+| Best-estimate mortality | CMI-restricted SAPS/PMA-PFA tables, proxied by an ONS population table × α **[std]** | **2012 IAM Basic × Projection Scale G2**, generational, × an A/E factor from a public experience study [R3] [R9] [REG-R59] [REG-R61] |
+| Valuation mortality | Solvency UK best estimate + risk margin (no prescribed table) | **2012 IAR** generational table with an explicit no-compound-rounding rule [R3] [R4] [REG-R59] |
+| Escalation | RPI 0-floor with catch-up ratchet, LPI-5, fixed | **Fixed compound only** (1–4%); no RPI/LPI analogue and **no CPI-linked option in any retrieved U.S. document** [S1] [S2] [S4] [S5] [S6] [S8] |
+| Death benefit on a refund basis | Value protection (v × P − payments) | **Cash refund** (P − payments) and **installment refund** (payments continue until P is recovered) [S1] [S3] [S5] |
+| Guaranteed term | Guarantee period | **Period certain** (5–30 yrs), plus a *derived* certain period on refund forms = premium ÷ annualized income [S5] |
+| Survivor reduction | Dependant percentage δ on the annuitant's death; the dependant's pension is an **additive second stream** that may run alongside the guarantee | δ on **either** the primary's death or **any** annuitant's death — a switch, not a parameter [S1] [S2] [S3] [S7]; the reduction **rescales the single stream** and is suspended by the certain floor [S5] |
+| Taxation | Income taxed in full as pension income | **Exclusion ratio** under IRC §72 / IRS Pub. 939 [R6] [R7] [REG-R55] |
+| Liquidity | None after cancellation window | Commutation of the **certain portion only**, net of a declining surrender charge [S1] |
+
+---
+
+## Model point attributes
+
+| Attribute | Type | Example (anchor cell) |
+|---|---|---|
+| `premium` P | currency | 100,000 **[std]** |
+| `premium_tax_rate` τ | float | 0.00 **[std]** (mechanism [S6] [S7] [S11]) |
+| `annual_income` B(1) | currency p.a. | 6,000 **[std]** (spec footnote 8) |
+| `form` | enum {life_only, life_certain, cash_refund, installment_refund, certain_only} — the five forms of [S1] [S2] [S4] [S5] | life_only (joint) **[std]** |
+| `joint` | bool | true **[std]** |
+| `primary_age` x₁ / `primary_sex` | int (ANB [S1]) / enum {M, F} | 65 / M **[std]** (spec footnote 2) |
+| `joint_age` x₂ / `joint_sex` | int (ANB [S1]) / enum {M, F} | 62 / F **[std]** (spec footnote 2) |
+| `survivor_pct` δ | float ∈ {0.50, 2/3, 0.75, 1.00} [S1] [S2] [S5] [S6] [S7] | 2/3 **[std]** (spec footnote 10) |
+| `reduction_trigger` | enum {either, primary} [S1] [S2] [S3] [S7] | switch — both runs shown |
+| `certain_months` n | int, 0 or 60–360 [S1] [S2] [S4] [S5] | 0 (120 when `life_certain`) **[std]** |
+| `frequency` m | enum {12, 4, 2, 1} [S1] [S2] | 12 **[std]** |
+| `timing` | enum {advance, arrears} | arrears **[std]** |
+| `cola_rate` g | float ∈ {0, .01, .02, .03, .04} [S1] [S5] | 0.03 **[std]** |
+| `commutation_enabled` | bool (certain-bearing forms only [S1]) | false in base **[std]** |
+| `issue_state_excludes_withdrawal` | bool (Oregon [S1] [S2]; NY for [S4] riders) | false |
+| `qualified` | bool | false **[std]** (spec footnote 1) |
+
+`B(1)` is a *pricing* input, not a modeled output: no insurer publishes payout factors or
+the pricing basis, so it must be taken from a quote or calibrated (spec footnote 8). The
+model does **not** derive `B(1)` from `P`.
+
+---
+
+## State variables
+
+| Variable | Description | Updated |
+|---|---|---|
+| `B(y)` | Annualized income in policy year y, unreduced ("as if all annuitants alive") | anniversaries |
+| `l₁(t)`, `l₂(t)` | Survival probabilities of primary / joint annuitant **to time t**, the start of month t; l(0) = 1 | monthly |
+| `d₁(t)`, `d₂(t)` | Death densities of month t, `dᵢ(t) = lᵢ(t) − lᵢ(t+1)` | monthly |
+| `l_last(t)` | Probability at least one annuitant alive at time t = l₁ + l₂ − l₁·l₂ **[std independence]** | monthly |
+| `d_last(t)` | Last-death density of month t = l_last(t) − l_last(t+1) | monthly |
+| `G(t)` | Cumulative gross instalments scheduled **before time t** (the months 0 … t−1) | payment dates |
+| `n_R` | Derived installment-refund certain period (a count of months) | once, at time 0 |
+| `θ_cum(t)` | Cumulative commutation fraction applied to certain-period instalments | on withdrawal |
+| `CV(t)` | Commuted value of the remaining certain instalments | on request |
+
+`G(t)` is a **deterministic** schedule: instalments payable while any covered life is alive
+follow the deterministic escalation path, so the refund balance needs no path simulation.
+
+---
+
+## Assumption inputs
+
+### (a) Contractual / guaranteed elements (cited)
+
+| Input | Value | Basis |
+|---|---|---|
+| Instalment | B(y)/m at each payment date | [S1] [S2] |
+| COLA rule | B(y) = B(y−1)(1+g) on each anniversary of the annuity date; compound; irrevocable | [S1] [S4] [S6] |
+| Survivor benefit | δ × the **current** income payment | [S2] |
+| Reduction trigger | death of either annuitant, or of the primary annuitant only | [S1] [S2] [S3] [S7] |
+| Certain period | n months of instalments payable regardless of survival | [S1] [S2] [S4] [S5] |
+| Cash refund | lump sum at death = max(0, P − G(death)) | [S1] [S3] [S5] |
+| Installment refund | instalments continue until cumulative payments equal P | [S1] [S4] [S5] [S6] |
+| Refund-implied guaranteed period | premium ÷ annualized income benefit amount | [S5] |
+| Withdrawal cap / minimum / residual floor | PV of remaining certain payments less surrender charges / $5,000 / $100 per remaining payment | [S1] |
+| Surrender charge sc(y) | yr 2: 8%; 3: 7%; 4: 6%; 5: 5%; 6: 4%; 7: 3%; 8: 2%; 9: 1%; 10+: 0% (no withdrawal in yr 1) | [S1] |
+| Effect of a withdrawal on post-certain lifetime payments | none | [S1] [S2] [S5] |
+| Cash surrender value | none, at any time | [S1] [S4] [S5] |
+| Nonforfeiture floor | none — immediate annuities excluded from Model #805 §2.A | [R5] [REG-R42] |
+| Charges to the policyholder | none ("zero fees") | [S1] |
+
+### (b) Insurer-declared current elements (snapshot)
+
+For a fixed SPIA this class is nearly empty: no credited rate, no cap, no participation
+rate, no declared rider terms. Two quantities remain, and neither is published.
+
+| Input | Value | Basis |
+|---|---|---|
+| Initial annual income per unit premium (the payout factor) | 6.00% of premium p.a. (= $6,000 on $100,000) | **[std]**, spec footnote 8 (i) |
+| Commutation discount rate `j(t)` | 4.00% + (10-yr CMT(t) − 10-yr CMT(0)), compound | **[std]** [unverified], spec footnote 14 (ii) |
+| Commutation discount convention | `compound` (default **[std]**) or `simple` (per [S7]) | (ii) |
+| State premium tax τ | 0.00% | mechanism [S6] [S7] [S11]; rate **[std]** (iii) |
+
+(i) **No insurer publishes payout factors, guaranteed annuity purchase rates or the
+pricing basis** for a fixed SPIA (research gap). The only insurer-sourced anchors are
+illustrations labelled "for illustrative purposes only": Joint Life Only, both 65,
+$230,856 → $1,200/month ⇒ **6.24%** annualized; Life with 10-Year Period Certain, age 69,
+⇒ **≈7.11%**; single life male 65 with a 3% COLA ⇒ **≈5.28%** initial [S3].
+A low-reliability broker survey gives male 65 life-only **7.97%** with a 5–6% carrier
+spread [S9]; a carrier's weekly rate table could not be captured [S10]. **Consequence: no
+pricing or annuity-rate test against public data is possible.** `B(1)` is exogenous.
+Note that the 6.00% **[std]** level sits **above** what the COLA-adjusted anchors imply
+for this cell (≈4.5%; spec footnote 8): it is a round arithmetic anchor that makes the
+worked example exact, not a price, and must be re-set from a quote before any output is
+read as one.
+
+(ii) **No fixed SPIA issuer publishes a commutation discount formula.** One carrier gives
+only the cap [S1], a second only "an interest-rate adjustment will apply" [S2], a third
+only the 10-Year CMT as driver [S5]. The one explicit formula located is on a fourth's
+2008 *variable* contract: fixed-account commuted value = "the sum of payments less the
+interest that would have been earned from the effective date of the commuted value
+calculation to the date each payment would have been made" (simple interest), with 4% on
+variable accounts [S7]. The reference implementation therefore **assumes** a basis and
+flags it **[std]** and **[unverified]**; any implementation must carry the same flag.
+
+(iii) Premium tax is deducted before income is determined [S6] [S7] [S11], but no source
+quantifies a rate and state rates were not researched (research gap).
+
+### (c) Behavioral / experience assumptions (modeler's view)
+
+| Input | Recommended public basis | Basis tags |
+|---|---|---|
+| Base annuitant mortality | **2012 IAM Basic Table** (unloaded table underlying the 2012 IAM Period Table, developed from the 2002 experience table projected to 2012) with **Projection Scale G2**, applied generationally | [R3] [R2] [REG-R59] |
+| A/E adjustment to best estimate | × **1.084** **[std]**, from the 2020–2024 SOA/LIMRA payout study: amount-basis A/E versus 2012 IAM Basic projected with G2 is **108.4%** overall (107.5% F, 109.4% M) | [R9] [REG-R61]; adoption **[std]** (iv) |
+| Mortality improvement | Scale G2 only, applied generationally; no additional improvement in the base run **[std]** | [R3] [R4]; see (iv) |
+| Substandard / rated lives | `q_rated = min(1, θ·q_be)`, θ ≥ 1 (equivalently a rated-age offset); θ = 1 in base | existence [S8]; VM-V "rated age" [R1]; overlay **[std]** |
+| Lapse / surrender | **None** — no cash value, no surrender right | [S1] [S4] [S5] [R5]; VM-22 declares the lapse table inapplicable here [R2] |
+| Annuitization | Not applicable (already in payout); VM-22 prescribes 0% | [R2] |
+| Commutation utilization | 0% in the base run **[std]** | (v) |
+| Maintenance expense | $60 per contract p.a., paid monthly while any payment obligation remains, inflating 2.5% p.a. | **[std]** (vi) |
+
+(iv) The study measured **99.6%** A/E against 2012 IAM Basic *unprojected* and **108.4%**
+against 2012 IAM Basic *projected with Scale G2* over 2020–2024, on 3,109,309
+contract-years and 143,190 deaths from 23 parent company groups representing just over 80% of
+industry sales [R9] [REG-R61]. The reading: **G2 has over-projected improvement** — actual
+mortality is running about 8% heavier than the fully projected basis. A flat 1.084 on the
+projected basis reproduces the study average and is the least-assumption starting point, but
+it is **[std]**, because the study documents gradients the flat factor ignores: by attained
+age, all groups with ≥65% credibility except 65–74 had A/E above 100%, with **65–69 at 80%**
+and **70–74 at 92%**; by annual income band, A/E generally decreases as income rises, from
+**126%** below $2,500 of annual income to **91.5%** at $50,000 or more — the classic amount-based
+socio-economic gradient, directly relevant to any block segmented by policy size [R9]. A
+production basis must reflect both. VM-22 additionally *requires*, for a "longevity segment"
+(which a SPIA block is), that the industry and credibility-adjusted tables be brought forward
+for improvement to the valuation date and that future improvement be reflected if it
+increases the reserve [R2] [REG-R36].
+
+(v) No public data on SPIA commutation take-up was located; the base run holds utilization at
+zero so the payment engine is exercised in isolation. (vi) No insurer publishes expense
+assumptions; the "zero fees" statement [S1] refers to charges to the policyholder, not the
+insurer's cost. $60 p.a. is a round placeholder for in-payment administration; acquisition
+cost is out of scope (single premium, priced in).
+
+**Mortality tables are not embedded — and the two that matter here are now in different
+states.** The **2012 IAM Period Table and Projection Scale G2 have been retrieved**: the
+AP&P Manual is a free download, not the paid publication recorded at [REG-R33], and A-821
+prints both tables in full, both sexes, age nearest birthday, at its Appendices I–IV
+[REG-R153]. They are transcribed in `_research/appp-a820-a821-a822.md`, so the *valuation*
+basis (2012 IAR = 2012 IAM Period × Scale G2, generational) is sourceable end to end, and
+the rounding worked example is now cross-checked against the printed tables rather than
+standing alone: male age 30, `1000·q^2012 = 0.741`, `G2₃₀ = 0.010` [R3] [R4] [REG-R153]. The
+**2012 IAM Basic table — the unloaded table this model's best estimate runs on — is still
+not retrieved**: A-821 prints the *loaded* Period Table only, and the Basic table is defined
+in VM-M §2.C [R3]. Machine-readable versions of either are conventionally obtained from the
+SOA's mortality table repository [unverified — not a source in the research file]. **The
+model must load them; it cannot hard-code them**, and the two tables must not be
+interchanged — the loaded Period Table is a valuation object, the Basic table a
+best-estimate one.
+
+---
+
+## Cash flow components and recursions
+
+### Notation (defined once, used throughout)
+
+| Symbol | Meaning |
+|---|---|
+| t | month index from the annuity date, **0-based**: t = 0, 1, …, proj_len − 1; month t spans time t to t + 1; policy year y(t) = ⌊t/12⌋ + 1 |
+| m | payments per year (12/4/2/1); payment months T are the months t with `(t + 1) mod (12/m) = 0` on arrears — the instalment falls at the month's **end** — and `t mod (12/m) = 0` on advance, one full payment period earlier, at the month's **start** |
+| P, τ | single premium; premium tax rate. P_net = P(1 − τ) |
+| B(y) | unreduced annualized income in policy year y; `inst(t) = B(y(t))/m` for t ∈ T |
+| g | fixed compound COLA rate (0.03 **[std]**, ∈ {1%…4%} [S1] [S5]) |
+| δ | survivor percentage (2/3 **[std]**, ∈ {50%, 66⅔%, 75%, 100%}) |
+| trig | reduction trigger ∈ {either, primary} [S1] [S2] [S3] |
+| n, n_R, n_eff | elected certain months; derived installment-refund months; effective certain months by form — all **counts** of months, so a certain period of n covers months 0 … n − 1 |
+| x₁, x₂ | issue ages (ANB) of primary and joint annuitant |
+| l₁(t), l₂(t), l_last(t) | survival probabilities **at time t**, i.e. at the *start* of month t; lᵢ(0) = 1. Month t ends at time t + 1, so its end-of-month survival is lᵢ(t+1) |
+| dᵢ(t), d_last(t) | death densities **of month t**: dᵢ(t) = lᵢ(t) − lᵢ(t+1) |
+| p(t) | the payment point of month t, a time: p(t) = t + 1 on arrears; p(t) = t + 1 − 12/m on advance (= t at m = 12) |
+| L(t), C(t), Φ(t) | life-contingent payment factor; certain-floor indicator 1{t < n_eff}; payment factor max(C, L) |
+| G(t) | cumulative gross instalments scheduled **before time t**, i.e. the instalments of months 0 … t−1; G(0) = 0 |
+| CV(t), j(t), sc(y), θ | commuted value; commutation discount rate; surrender charge rate; withdrawal fraction |
+| c_e, π | maintenance expense p.a. (60 **[std]**) and expense inflation (0.025 **[std]**) |
+
+Dimensional check: `B` is currency per annum; `inst = B/m` currency per payment; `P`, `G`,
+`CV` and refund lump sums currency; `Φ`, `L`, `C`, `δ`, `θ`, `l`, `d` dimensionless; `n`,
+`n_eff`, `n_R` months; `g`, `π`, `j`, `sc` rates. Every cash flow below is currency/month.
+
+### COLA update (start of month 12(y−1), y ≥ 2) [S1] [S4]
+
+    B(y) = B(y−1) × (1 + g)
+
+Escalation applies to the **unreduced** income level and continues after a survivor
+reduction, because the contract reduces payments to δ "of the **current** income payment"
+[S2]. One carrier instead starts the first increase one year after the first income payment [S5] —
+one payment period later than the anniversary-of-annuity-date rule adopted here; the
+difference is one instalment's escalation and is a **[std]** convention choice.
+
+### The payment factor — one formula, five forms, two triggers
+
+**Life-contingent factor `L(t)`** (survival measured at the payment point `p = p(t)`:
+time `t + 1`, the end of month t, on arrears; on advance one full payment period earlier,
+time `t + 1 − 12/m`, i.e. time `t` when m = 12 **[std]**):
+
+    single life:            L(t) = l₁(p)
+    joint, trig = either:   L(t) = l₁(p)·l₂(p) + δ · [ l₁(p) + l₂(p) − 2·l₁(p)·l₂(p) ]
+    joint, trig = primary:  L(t) = l₁(p) + δ · [ 1 − l₁(p) ] · l₂(p)
+    period certain only:    L(t) ≡ 0
+
+The `either` form pays the full instalment while **both** are alive and δ × instalment
+while **exactly one** is alive [S2] [S3] — the second bracket is exactly
+`P(at least one alive) − P(both alive)`. The `primary` form pays the full instalment while
+the **primary** is alive irrespective of the joint annuitant's status, and δ × instalment
+only when the primary is dead and the joint annuitant alive [S2] [S3]; this is also the
+mandatory structure for qualified contracts with a non-spouse joint annuitant, where "if
+the secondary annuitant dies first, 100% of payments continue while the primary lives" [S5].
+
+**Certain floor `C(t) = 1{t < n_eff}`** — the certain period covers the `n_eff` months
+`t = 0 … n_eff − 1` — with
+
+    n_eff = n     for life_certain and certain_only, single or joint  [S1] [S2] [S4] [S5]
+    n_eff = n_R   for installment_refund                              [S1] [S5]
+    n_eff = 0     for life_only and cash_refund                       [S1] [S2]
+
+**Master payment factor and annuity outgo** (t ∈ T):
+
+    Φ(t) = max( C(t), L(t) )
+    E[ANN(t)] = inst(t) × Φ(t) × ( 1 − θ_cum(t)·C(t) )
+
+The `max` makes the certain period an **annuity-certain floor** rather than an additional
+stream: during the certain period the full instalment is paid regardless of survival, and
+`max` prevents paying `1 + L` [S1] [S2] [S5]. Two consequences:
+
+- Because the floor pays the **full, unreduced** instalment, the construction automatically
+  reproduces the published rule that a survivor reduction "will not be reduced until the end of
+  that period" when the first death falls inside a certain period [S5] — no separate flag
+  is needed (spec footnote 11).
+- The `(1 − θ_cum·C)` term applies a prior commutation to certain-period instalments only;
+  life-contingent payments after the certain period are untouched [S1] [S2] [S5].
+
+**Derived installment-refund period.** Payments continue until cumulative payments equal
+the premium [S1] [S4] [S5] [S6]:
+
+    n_R = min{ t + 1 : t ∈ T,  G(t+1) ≥ P }   (a count of months)
+    final instalment, in month n_R − 1, is trimmed to  P − G(n_R − 12/m)   **[std]**
+
+Under a level path (the relevant case — the anchor carrier does not offer the COLA with Life with
+Installment Refund [S1]) this closes to `n_R = (12/m)·⌈ m·P / B(1) ⌉` months, which is the
+published rule "guaranteed payment period = premium paid ÷ annualized income benefit
+amount" [S5] rounded up to a payment date. Anchor check:
+`P/B(1) = 100,000/6,000 = 16.667 years = 200 months`.
+
+**Cash refund lump sum** (at the death that terminates the income stream):
+
+    E[CR(t)] = d_term(t) × max( 0, P − G(t) )                          [S1] [S3] [S5]
+    d_term = d₁       single-life contract
+    d_term = d_last   joint contract (offered only with δ = 100% [S5])
+
+Measuring the balance at the time point `t` — everything paid before month `t` opened —
+implements "instalments already paid" for a mid-month death under arrears **[std]**; on
+advance timing an instalment paid at the *start* of the death month **has** been paid, so
+use `G(t+1)` in advance payment months or the lump sum is overstated by one instalment.
+
+**Maintenance expense** (`l_alive = l₁` single-life, `l_last` joint), the life-contingent
+leg measured at the **end** of the month:
+
+    IF(t)     = max( C(t), l_alive(t+1) )                              **[std]**
+    E[EXP(t)] = (c_e / 12) × (1 + π)^(y(t)−1) × IF(t)                  **[std]**
+
+**Total gross liability cash flow:**
+
+    CF(t) = E[ANN(t)] + E[CR(t)] + E[COMM(t)] + E[EXP(t)]
+
+There is no premium income in the projection (the single premium at time 0 is a pricing
+input) and no surrender outgo [S1] [S4] [S5].
+
+### Mortality construction
+
+    q_base(x, 2012+k) = q_x^{2012 IAM Basic} × (1 − G2_x)^k               [R3] [R2]
+    q_be(x, cal)      = min( 1, AE × q_base ),  AE = 1.084                **[std]** from [R9]
+    q_rated(x, cal)   = min( 1, θ × q_be ),     θ = 1 in base             **[std]**
+    q_m(t)            = 1 − (1 − q_rated)^(1/12)                          **[std]**
+    lᵢ(t+1)           = lᵢ(t) × (1 − q_m^{(i)}(t)),  i = 1, 2
+
+the survival at the end of month `t` taking that month's own monthly rate; `lᵢ(0) = 1`.
+
+`k` is the number of calendar years from 2012 to the projection year, so the basis is
+**generational**, not period: each attained age in each future calendar year uses its own
+improved rate. The A/E factor is applied to the *projected* basis, matching the study's
+measurement convention [R9]. The **valuation** basis is a different table with a different
+rounding rule and must not be conflated with the best estimate (see Valuation pointers).
+
+### Commutation module (optional; certain-bearing forms only [S1])
+
+Eligibility per the composite: `commutation_enabled`, `n_eff > 0`, policy year ≥ 2, not
+Oregon, one withdrawal per contract year [S1] — the first month of policy year y is
+`t = 12(y−1)`, so the earliest eligible month is `t = 12`.
+
+    CV(t) = Σ_{ s ∈ T,  t < s < n_eff }  inst(s) · (1 − θ_cum(t)) · v(t, s)
+
+    compound (default **[std]**):  v(t, s) = (1 + j(t))^(−(s − t)/12)
+    simple   (per [S7]):           v(t, s) = max( 0, 1 − j(t)·(s − t)/12 )
+    j(t) = j₀ + [ CMT10(t) − CMT10(0) ],  j₀ = 4.00%    **[std]** [unverified]
+
+Requested gross withdrawal `W`, with `5,000 ≤ W ≤ CV(t)` and each remaining guaranteed
+payment staying at or above $100 [S1]:
+
+    surrender charge = sc(y) × W                                        [S1]
+    E[COMM(t)]       = W × (1 − sc(y))            (paid to the owner)
+    θ_cum(t⁺)        = θ_cum(t) + (1 − θ_cum(t)) × W / CV(t)            [S5 pro-rata rule]
+
+The pro-rata reduction implements one carrier's published rule that future income payments
+through the end of the guaranteed period are reduced "by the withdrawal percentage elected",
+with full payments resuming for life at the end of that period if the annuitant is alive
+[S5]; another carrier states the same resumption rule for every form except pure Period
+Certain [S2]. On a `certain_only` contract there is nothing to resume, so a 100%
+withdrawal ends the contract.
+
+### Monthly processing order
+
+For each month `t = 0, 1, …`:
+
+1. If `t = 12(y−1)`, y ≥ 2: apply `B(y) = B(y−1)(1+g)` [S1].
+2. Decrement mortality over the month: carry `l₁`, `l₂` from time `t` to time `t + 1` and
+   set the month's densities `d₁(t)`, `d₂(t)`, `d_last(t)` as the differences between the
+   two.
+3. If `t ∈ T`: set `inst(t) = B(y(t))/m`; compute `C(t)`, `L(t)`, `Φ(t)`; record
+   `E[ANN(t)]`; update `G(t+1) = G(t) + inst(t)` (deterministic as-if-alive schedule).
+4. Refund: if the form carries a cash refund, accrue
+   `E[CR(t)] = d_term(t) × max(0, P − G(t))`.
+5. Commutation (if enabled and eligible this contract year): evaluate `CV(t)`, apply `W`,
+   record `E[COMM(t)]`, update `θ_cum`.
+6. Accrue `E[EXP(t)]`.
+7. Stop when `IF(t) < 10⁻⁶`, or when every covered life has passed the limiting age
+   (`(t+1)/12 + x₁ > ω` and, if joint, `(t+1)/12 + x₂ > ω`), ω = 120 **[std]** — stopping
+   on the primary's age alone would truncate a younger joint annuitant's tail. The rule
+   admits `12(ω − min xᵢ)` months, `t = 0 … 12(ω − min xᵢ) − 1`.
+
+---
+
+## Policyholder behavior modeling
+
+**There is almost none, and that is a cited product property rather than an omission.** The
+contract is irrevocable, the income option and frequency cannot be changed after issue,
+there is no account value and no surrender right [S1] [S2] [S3] [S4] [S5]. The model therefore
+carries **no lapse decrement and no dynamic lapse formula** — the position VM-22 prescribes
+for this reserving category [R2] [REG-R36].
+
+The one live option is **commutation of the certain portion**, and no public utilization data
+exists. Reference constructions, both **[std]**: a **deterministic** per-contract-year
+utilization vector `u(y)`, zero in the base (shape anchors only — the feature requires the
+owner to be 59½ or older [S2] [S5], is capped at the PV of remaining certain payments [S1] and
+is barred in Oregon [S1] [S2]); or a **rate-driven dynamic** take-up, since commutation is
+worth more when rates have fallen since issue (the interest-rate adjustment raises the
+payout):
+
+    u(y, t) = min( u_max, u_base(y) × max(0, 1 + κ·[ CMT10(0) − CMT10(t) ]) )
+
+with `u_max = 0.10`, `κ = 20` **[std]** — pure shape assumptions calibrated to nothing, whose
+only justification is directional: one carrier names the 10-year CMT change as the driver of the
+withdrawal amount [S5] and another confirms an interest-rate adjustment applies [S2].
+
+**Both constructions are best-estimate objects and are barred from a CARVM run.** Commutation
+is an *elective benefit* under AG 33, which directs that elective-benefit incidence rates not
+rest on tables reflecting past company or industry experience or other expectations
+— the guideline substitutes trial sets **maximised over**, theoretically all rates 0% to 100%,
+with 0% or 100% the typical optimum [REG-R151 *Definitions* 2](#uslib-reg-r151). A `u(y)` or `u(y, t)` vector
+fed into a reserve calculation is therefore not a conservative approximation of CARVM; it is a
+different quantity. (Note also that AG 33 reach
+[… truncated]
+
+=== FORMULA CODE ===
+--- code: space Data (with cell docstrings and comments) ---
+# modelx: pseudo-python
+# This file is part of a modelx model.
+# It can be imported as a Python module, but functions defined herein
+# are model formulas and may not be executable as standard Python.
+
+
+from modelx.serialize.jsonvalues import *
+
+_formula = None
+
+_bases = []
+
+_allow_none = None
+
+_spaces = []
+
+# ---------------------------------------------------------------------------
+# Cells
+
+def input_dir():
+    """The directory holding the input CSVs: the model folder's parent.
+
+    Inputs are *external* files, not data stored inside the model, so the model
+    folder is pure formulas.  The path is resolved at run time from where the model
+    was read, following ``annuallife.TradLife_A``.
+    """
+    return _model.path.parent                                        # noqa: F821
+
+
+def model_point_table():
+    """The model point table, read from *model_point_table.csv*."""
+    return pd.read_csv(input_dir() / model_point_file, index_col="point_id")  # noqa: F821
+
+
+def mort_table():
+    """The base annuitant mortality table by age and sex, read from *mort_table.csv*."""
+    return pd.read_csv(                                              # noqa: F821
+        input_dir() / mort_table_file, index_col=["age", "sex"])     # noqa: F821
+
+
+def improvement_scale():
+    """The generational improvement scale by age and sex, from *improvement_scale.csv*."""
+    return pd.read_csv(                                              # noqa: F821
+        input_dir() / improvement_scale_file, index_col=["age", "sex"])  # noqa: F821
+
+
+def surr_charge_table():
+    """The commutation surrender-charge scale by contract year, from *surr_charge_table.csv*."""
+    return pd.read_csv(                                              # noqa: F821
+        input_dir() / surr_charge_file, index_col="policy_year")     # noqa: F821
+
+
+# ---------------------------------------------------------------------------
+# References
+
+model_point_file = "model_point_table.csv"
+
+mort_table_file = "mort_table.csv"
+
+improvement_scale_file = "improvement_scale.csv"
+
+surr_charge_file = "surr_charge_table.csv"
+
+pd = ("Module", "pandas")
+
+--- code: space Projection (with cell docstrings and comments) ---
+# modelx: pseudo-python
+# This file is part of a modelx model.
+# It can be imported as a Python module, but functions defined herein
+# are model formulas and may not be executable as standard Python.
+
+
+from modelx.serialize.jsonvalues import *
+
+_formula = lambda point_id: None
+
+_bases = []
+
+_allow_none = None
+
+_spaces = []
+
+# ---------------------------------------------------------------------------
+# Cells
+
+def model_point():
+    """The selected model point as a Series."""
+    return data.model_point_table().loc[point_id]                    # noqa: F821
+
+
+def premium_pp():
+    """P: the single premium of the selected model point.
+
+    A pricing input at time 0, not a projected cash flow: the projection carries no
+    premium income.  It enters the projection only through the refund forms, where the
+    guarantee is measured against it.
+    """
+    return float(model_point()["premium"])
+
+
+def premium_tax_rate():
+    """tau: the state premium tax rate deducted before income is determined **[std]**.
+
+    Zero in the base run; no source quantifies a rate [S6][S7][S11].
+    """
+    return float(model_point()["premium_tax_rate"])
+
+
+def premium_net_pp():
+    """P_net = P(1 - tau), the amount annuitized [S6][S7][S11].
+
+    Reported for completeness.  Because ``B(1)`` is exogenous - no insurer publishes
+    payout factors, so the model does not derive income from premium - nothing in the
+    projection consumes it.
+    """
+    return premium_pp() * (1.0 - premium_tax_rate())
+
+
+def pols_if_init():
+    """Initial number of contracts in force; 1.0 on a single-contract model point."""
+    return float(model_point()["pols_if_init"])
+
+
+def form():
+    """The payout form: one of the five forms of [S1][S2][S4][S5].
+
+    life_only, life_certain, cash_refund, installment_refund, certain_only.
+    """
+    v = model_point()["form"]
+    if v not in ("life_only", "life_certain", "cash_refund",
+                 "installment_refund", "certain_only"):
+        raise ValueError("invalid form")
+    return v
+
+
+def is_joint():
+    """True when the contract covers two annuitants."""
+    return bool(model_point()["joint"])
+
+
+def age_at_entry(life):
+    """x_i: issue age (ANB) of the primary (life = 1) or joint (life = 2) annuitant.
+
+    Age nearest birthday **[std]**: one carrier defines contract age as ANB [S1] and the
+    2012 IAM/IAR family is tabulated ANB [R2][R9].
+    """
+    if life == 1:
+        return int(model_point()["primary_age"])
+    if life == 2:
+        return int(model_point()["joint_age"])
+    raise ValueError("invalid life")
+
+
+def sex(life):
+    """Sex (M / F) of the primary (life = 1) or joint (life = 2) annuitant."""
+    if life == 1:
+        return model_point()["primary_sex"]
+    if life == 2:
+        return model_point()["joint_sex"]
+    raise ValueError("invalid life")
+
+
+def survivor_pct():
+    """delta: the survivor percentage, in {0.50, 2/3, 0.75, 1.00} [S1][S2][S5][S6][S7]."""
+    return float(model_point()["survivor_pct"])
+
+
+def reduction_trigger():
+    """trig: whether the reduction is triggered by *either* death or the *primary*'s.
+
+    A switch, not a parameter: the two conventions coincide on the primary's death and
+    differ only on the secondary's [S1][S2][S3][S7].
+    """
+    v = model_point()["reduction_trigger"]
+    if v not in ("either", "primary"):
+        raise ValueError("invalid reduction_trigger")
+    return v
+
+
+def certain_mths():
+    """n: the elected certain period in months, 0 or 60-360 [S1][S2][S4][S5]."""
+    return int(model_point()["certain_months"])
+
+
+def payment_freq():
+    """m: payments per year, in {12, 4, 2, 1} [S1][S2]."""
+    v = int(model_point()["frequency"])
+    if v not in (12, 4, 2, 1):
+        raise ValueError("invalid frequency")
+    return v
+
+
+def payment_timing():
+    """Whether instalments fall in *arrears* (the **[std]** default) or in *advance*.
+
+    No product document states the convention; VM-V's prescribed weight-table cash flow
+    model assumes payments at the end of each period, so arrears is the default [R1].
+    """
+    v = model_point()["timing"]
+    if v not in ("arrears", "advance"):
+        raise ValueError("invalid timing")
+    return v
+
+
+def cola_rate():
+    """g: the fixed compound COLA rate, in {0, .01, .02, .03, .04} [S1][S5]."""
+    return float(model_point()["cola_rate"])
+
+
+def commutation_enabled():
+    """Whether the contract carries the certain-portion commutation right [S1]."""
+    return bool(model_point()["commutation_enabled"])
+
+
+def issue_state_excludes_withdrawal():
+    """True where the issue state bars the withdrawal feature (Oregon) [S1][S2]."""
+    return bool(model_point()["issue_state_excludes_withdrawal"])
+
+
+def qualified():
+    """True for qualified money.  Informational: the RMD overlay is not implemented."""
+    return bool(model_point()["qualified"])
+
+
+def rating_factor():
+    """theta: the substandard mortality multiplier **[std]**; 1.0 in the base run.
+
+    ``q_rated = min(1, theta * q_be)``, the reference model's carrier for anti-selection
+    at outset and for rated ages [S8][R1][REG-R41].
+    """
+    return float(model_point()["rating_factor"])
+
+
+def annuity_year():
+    """The calendar year of the annuity date **[std]**; the generational anchor.
+
+    The improvement exponent is ``calendar_year(t) - mort_table_year``, so this is what
+    makes the mortality basis generational rather than period.
+    """
+    return int(model_point()["annuity_year"])
+
+
+def mort_basis():
+    """Whether the run is probability-weighted (*table*) or deterministic (*scenario*).
+
+    *table* runs the notes' generational recursion off the shipped tables; *scenario*
+    **[std]** replaces it with the step function ``1{k <= death_mth(life)}`` - alive at
+    every time point up to the start of the month of death, dead from its end - so the
+    notes' worked example, which is a scenario and not an expectation, reproduces
+    exactly.  See the Space docstring.
+    """
+    v = model_point()["mort_basis"]
+    if v not in ("table", "scenario"):
+        raise ValueError("invalid mort_basis")
+    return v
+
+
+def death_mth(life):
+    """The scenario month of death of ``life``; -1 if the life survives throughout.
+
+    Read only when ``mort_basis() == "scenario"``.  A blank cell in the model point table
+    means the life never dies in the scenario and is returned as -1, because ``t`` is
+    0-based and month 0 is a projectable month of death like any other.  A death "during
+    month t" is decremented at the end of that month, i.e. at time ``t + 1``, so
+    ``lives_if(k, life)`` is 1 for ``k <= t`` and 0 from ``k = t + 1``.  The model point
+    table's ``death_mth_1`` / ``death_mth_2`` are month indices on this 0-based grid: the
+    notes' "dies during month 14" is ``death_mth = 13``.
+    """
+    v = model_point()["death_mth_1" if life == 1 else "death_mth_2"]
+    return -1 if pd.isna(v) else int(v)                              # noqa: F821
+
+
+def duration_mth(t):
+    """Months elapsed from the annuity date at the start of month t; equal to t.
+
+    ``t`` is 0-based, as in ``CashValue_SE``, so the identity is trivial - the cells
+    exists so the monthly models share one vocabulary.
+    """
+    return t
+
+
+def duration(t):
+    """Completed policy years at the start of month t: ``t // 12``; 0 for t = 0..11."""
+    return t // 12
+
+
+def policy_year(t):
+    """y(t) = t//12 + 1: the policy year containing month t; 1 for t = 0..11.
+
+    The policy year is the contract's own 1-based label and is *derived* from ``t``,
+    never used to index the frame.
+    """
+    return duration(t) + 1
+
+
+def calendar_year(t):
+    """The calendar year of the policy year containing month t."""
+    return annuity_year() + duration(t)
+
+
+def age(t, life):
+    """The attained age (ANB) of ``life`` in the policy year containing month t."""
+    return age_at_entry(life) + duration(t)
+
+
+def horizon_mths():
+    """Number of months before some covered life passes the limiting age.
+
+    ``12*(omega_age - min x_i)``: the notes stop once ``(t + 1)/12 + x_i > omega`` for
+    every covered life, and stopping on the primary's age alone would truncate a younger joint
+    annuitant's tail.  Counted from ``t = 0``, so the last month it admits is
+    ``horizon_mths() - 1``, in which the youngest life is still ``omega_age - 1`` - see
+    :func:`proj_len`.
+    """
+    ages = [age_at_entry(1)]
+    if is_joint():
+        ages.append(age_at_entry(2))
+    return 12 * (omega_age - min(ages))                              # noqa: F821
+
+
+def proj_len():
+    """The **number** of projected months: the mortality horizon, or the certain period if longer.
+
+    The exclusive end of the frame, counted from ``t = 0``: :func:`result_cf` runs over
+    ``range(proj_len())``, so the last projected month is ``proj_len() - 1``.
+
+    :func:`horizon_mths` implements the notes' age stop rule literally - stop once
+    ``(t + 1)/12 + x_i > omega`` for every covered life - which admits ``12*(omega_age -
+    min x_i)`` months, ``t = 0 ... 12*(omega_age - min x_i) - 1``.  Under the ANB age
+    convention, where :func:`age` advances on each
+    policy anniversary, the youngest life's attained age in the last of them is
+    ``omega_age - 1``: the projection stops **one month before** any life attains
+    ``omega_age``, and the ``q = 1`` row of the shipped tables is never reached inside it.
+
+    The notes' other stop test, ``IF(t) < 1e-6``, is therefore **not** subsumed - on model
+    point 8 the projection ends at ``pols_if(695) = 3.41e-06``, above that threshold, and
+    a test pins the figure.  The age rule is the one implemented, because it keeps
+    ``proj_len()`` independent of the projection it bounds; what it truncates is a tail of
+    3.41e-06 of a contract, and one further month would take it to zero.
+    """
+    return max(horizon_mths(), certain_mths_eff())
+
+
+def is_payment_mth(t):
+    """Whether month t is a payment date.
+
+    Arrears: the k-th instalment falls at the end of month ``12k/m - 1``, so t = 2, 5, 8,
+    ... at m = 4.  Advance: it falls one full payment period earlier, at the start of
+    month ``12(k-1)/m``, so t = 0, 3, 6, ...  At m = 12 every month is a payment month on
+    either convention.
+    """
+    if t < 0:
+        return False
+    step = 12 // payment_freq()
+    if payment_timing() == "arrears":
+        return (t + 1) % step == 0
+    return t % step == 0
+
+
+def payment_surv_mth(t):
+    """The **time point** at which survival is measured for the instalment falling in month t.
+
+    Arrears: time ``t + 1``, the end of month t.  Advance: time ``t``, the start of month
+    t, because an advance instalment falls at the start of the month whatever the
+    frequency; that is 0 for the first instalment, where ``lives_if`` is 1.  Using
+    end-of-period survival for advance payments understates the liability by about one
+    period's mortality per payment.
+
+    The notes put the advance point at ``t + 1 - 12/m``, "one full payment period
+    earlier" than the arrears point ``t + 1``.  That measures from the **arrears** month
+    of the same instalment, which falls one
+    payment period *after* the advance month; :func:`is_payment_mth` indexes an advance
+    instalment by the month it falls in, so the two readings coincide only at m = 12.
+    At m = 4 the second instalment falls at the start of month 3 and requires survival to
+    time 3 - not to time ``t + 1 - 12/m`` = 1, two months earlier, which would pay it to
+    a life the projection has already recorded as dead.
+    """
+    if payment_timing() == "arrears":
+        return t + 1
+    return t
+
+
+def annual_income(y):
+    """B(y): the unreduced annualized income in policy year y.
+
+    ``B(y) = B(y-1)(1 + g)`` on each anniversary of the annuity date [S1][S4], compound
+    and irrevocable.  Escalation applies to the **unreduced** level and continues after a
+    survivor reduction, because the contract reduces payments to delta of the *current*
+    income payment [S2].  One carrier instead starts the first increase one year after the
+    first income payment [S5]; that one-period difference is a **[std]** convention choice
+    not taken here.  ``B(1)`` is exogenous - no insurer publishes payout factors, so the
+    model does not derive it from the premium.
+    """
+    if y <= 1:
+        return float(model_point()["annual_income"])
+    return annual_income(y - 1) * (1.0 + cola_rate())
+
+
+def annuity_pp_sched(t):
+    """The scheduled unreduced instalment per contract in month t, before any trim.
+
+    ``inst(t) = B(y(t))/m`` on payment dates and 0 elsewhere.
+    """
+    if not is_payment_mth(t):
+        return 0.0
+    return annual_income(policy_year(t)) / payment_freq()
+
+
+def cum_annuity_pp(k):
+    """G(k): cumulative scheduled instalments per contract paid **by time k**.
+
+    Indexed by a **time point**, not by a month: ``k = 0`` is the annuity date and
+    ``G(0) = 0``; ``G(k)`` sums the instalments of months ``0 ... k - 1``, so the
+    instalment of month t - whether it falls at the month's start or at its end - enters
+    ``G(t + 1)``.  That index does not move with the frame, which is
+    why the notes' ``G(13) = 12 x 500.00 + 515.00`` reads unchanged here.
+
+    A **deterministic** as-if-alive schedule: instalments payable while any covered life
+    is alive follow the deterministic escalation path, so the refund balance needs no
+    path simulation.  On a joint contract with a survivor reduction the cash refund is
+    offered only at delta = 100% [S5], so the unreduced schedule is the paid schedule.
+    """
+    if k <= 0:
+        return 0.0
+    return cum_annuity_pp(k - 1) + annuity_pp_sched(k - 1)
+
+
+def certain_mths_refund():
+    """n_R: the certain period derived by an installment refund [S1][S4][S5][S6].
+
+    ``n_R = min{k : G(k) >= P}`` over the payment points - payments continue until
+    cumulative payments equal the premium.  A **count of months**, like ``n``, not a month
+    index: the last certain month is ``n_R - 1``.  The search therefore runs on the time
+    axis of :func:`cum_annuity_pp`, where ``G(k)`` is the amount paid by time k.
+
+    Under a level path this closes to ``(12/m) * ceil(m*P/B(1))``, which is
+    the published rule "guaranteed payment period = premium paid / annualized income
+    benefit amount" rounded up to a payment date [S5]; the anchor check is
+    ``P/B(1) = 100,000/6,000 = 16.667 years = 200 months``.  Searched rather than closed
+    so a COLA path (which the anchor carrier does not offer with this form [S1]) still
+    resolves.
+    Capped at :func:`horizon_mths` if the premium is never recovered.
+    """
+    step = 12 // payment_freq()
+    last = horizon_mths()
+    k = step if payment_timing() == "arrears" else 1
+    while k <= last:
+        if cum_annuity_pp(k) >= premium_pp():
+            return k
+        k += step
+    return last
+
+
+def certain_mths_eff():
+    """n_eff: the effective certain period in months, by form.
+
+    ``n`` for life_certain and certain_only [S1][S2][S4][S5]; ``n_R`` for
+    installment_refund [S1][S5]; 0 for life_only and cash_refund [S1][S2].
+    """
+    f = form()
+    if f in ("life_certain", "certain_only"):
+        return certain_mths()
+    if f == "installment_refund":
+        return certain_mths_refund()
+    return 0
+
+
+def annuity_pp(t):
+    """inst(t): the instalment per contract actually payable in month t.
+
+    Equal to :func:`annuity_pp_sched` except on installment_refund, where the notes trim
+    the final instalment to ``P - G(n_R - 12/m)`` **[std]** so cumulative payments land
+    exactly on the premium.  That final instalment falls in month ``n_R - 1``, ``n_R``
+    being a count of months, and ``G`` is indexed by time, so both indices read exactly as
+    the notes write them.  The trim is a no-op whenever ``P`` is an exact multiple of the
+    instalment, which is the shipped anchor's case.
+    """
+    if form() != "installment_refund":
+        return annuity_pp_sched(t)
+    n_r = certain_mths_refund()
+    if t != n_r - 1:
+        return annuity_pp_sched(t)
+    step = 12 // payment_freq()
+    return max(0.0, premium_pp() - cum_annuity_pp(n_r - step))
+
+
+def mort_rate_base(t, life):
+    """The base-table annual mortality rate for ``life`` in the policy year containing t.
+
+    The shipped table is an illustrative **[std]** annuitant table, *not* the 2012 IAM
+    Basic table the notes prescribe: licensed tables may not be embedded, and the Basic
+    table is in any case not printed in any source this library holds.  Rates at and
+    above the limiting age are 1.
+    """
+    x = age(t, life)
+    if x >= omega_age:                                               # noqa: F821
+        return 1.0
+    return float(data.mort_table().loc[(x, sex(life)), "mort_rate"])  # noqa: F821
+
+
+def improvement_rate(t, life):
+    """G2_x: the generational improvement rate for ``life`` in the year containing t.
+
+    The shipped scale is an illustrative **[std]** stand-in for Projection Scale G2.
+    Scaling this table is the notes' first-listed sensitivity - Scale G2 is fixed and
+    dated, and 2020-2024 experience says it has over-projected [R9].
+    """
+    x = age(t, life)
+    if x >= omega_age:                                               # noqa: F821
+        return 0.0
+    return float(                                                    # noqa: F821
+        data.improvement_scale().loc[(x, sex(life)), "improvement_rate"])
+
+
+def mort_rate(t, life):
+    """q_rated: the annual mortality rate applied to ``life`` in the year containing t.
+
+    The notes' construction, in order::
+
+        q_base(x, 2012+k) = q_x(table) * (1 - G2_x)^k
+        q_be              = min(1, AE * q_base),      AE = 1.084 **[std]**
+        q_rated           = min(1, theta * q_be),     theta = 1 in base
+
+    ``k = calendar_year(t) - mort_table_year``, so the basis is **generational**: each
+    attained age in each future calendar year uses its own improved rate.  The A/E factor
+    belongs on the *projected* basis, matching the study's measurement convention - on
+    the unprojected table the study's own answer is 99.6% [R9], and applying 1.084 there
+    misstates the mortality level by about 8%.  The code writes each cap with its float
+    bound second, ``min(q, 1.0)``, so that a missing input, a NaN, stays NaN, where
+    ``min(1.0, q)`` would read it as 1.
+    """
+    k = calendar_year(t) - mort_table_year                           # noqa: F821
+    q_base = mort_rate_base(t, life) * (1.0 - improvement_rate(t, life)) ** k
+    q_be = min(mort_ae_factor * q_base, 1.0)                         # noqa: F821
+    return min(rating_factor() * q_be, 1.0)
+
+
+def mort_rate_mth(t, life):
+    """q_m(t) = 1 - (1 - q_rated)^(1/12): the monthly mortality rate **[std]**."""
+    return 1.0 - (1.0 - mort_rate(t, life)) ** (1.0 / 12.0)
+
+
+def lives_if(k, life):
+    """l_i(k): the probability that ``life`` is alive **at time k**.
+
+    Indexed by a **time point**, not by a month: ``k = 0`` is the annuity date, where
+    ``l_i(0) = 1``, and month t opens at ``k = t`` and closes at ``k = t + 1``.  That
+    index does not move with the frame, so ``lives_if(14, 2) = 0`` for a life dying in
+    month 13 reads the same here as in the notes.
+
+    On the *table* basis ``l_i(k) = l_i(k-1)(1 - q_m(k-1))``: the rate of month ``k - 1``,
+    the month that has just closed, deaths being decremented at end of month.  On the
+    *scenario* basis **[std]** the survival path is the step function
+    ``1{k <= death_mth(life)}``, with ``death_mth = -1`` meaning the life survives the
+    whole projection - which is what the notes' worked example specifies.
+    Returns 0 for life = 2 on a single-life contract.
+    """
+    if life == 2 and not is_joint():
+        return 0.0
+    if k <= 0:
+        return 1.0
+    if mort_basis() == "scenario":
+        d = death_mth(life)
+        return 0.0 if (d >= 0 and k > d) else 1.0
+    return lives_if(k - 1, life) * (1.0 - mort_rate_mth(k - 1, life))
+
+
+def lives_death(t, life):
+    """d_i(t) = l_i(t) - l_i(t+1): the death density of ``life`` in month t.
+
+    Month t runs from time t to time t + 1, and :func:`lives_if` is indexed by time, so
+    the deaths *of month t* are the forward difference - which is how the notes write it
+    too.
+    """
+    return lives_if(t, life) - lives_if(t + 1, life)
+
+
+def lives_if_last(k):
+    """l_last(k): the probability that at least one covered life is alive at time k.
+
+    ``l_1 + l_2 - l_1*l_2`` on a joint contract, under **joint-life independence
+    [std]** - the SOA/LIMRA payout study is explicit that its data cannot inform the
+    assumption, since it gives no recognition to a living secondary annuitant [R9].
+    On a single-life contract this is ``l_1``, which is why no separate ``l_alive`` cells
+    is needed.  Indexed by time, like :func:`lives_if`.
+    """
+    l1 = lives_if(k, 1)
+    if not is_joint():
+        return l1
+    l2 = lives_if(k, 2)
+    return l1 + l2 - l1 * l2
+
+
+def lives_death_last(t):
+    """d_last(t) = l_last(t) - l_last(t+1): the last-death density in month t.
+
+    This is also the notes' ``d_term(t)``, the death that terminates the income stream:
+    ``d_1`` on a single-life contract and ``d_last`` on a joint one, which
+    :func:`lives_if_last` already collapses into one expression.
+    """
+    return lives_if_last(t) - lives_if_last(t + 1)
+
+
+def certain_floor(t):
+    """C(t) = 1{t < n_eff}: the annuity-certain floor indicator.
+
+    ``n_eff`` is a **count** of certain months, so the certain period covers months
+    ``0 ... n_eff - 1``: a 10-year certain period is ``t < 120``, and the floor is gone
+    at ``t = 120``.
+    """
+    return 1.0 if t < certain_mths_eff() else 0.0
+
+
+def payment_factor_life(t):
+    """L(t): the life-contingent payment factor for the instalment falling in month t.
+
+    Survival is measured at the time point :func:`payment_surv_mth` returns - ``t + 1`` on
+    arrears, ``t`` on advance - not at ``t``.  By form and trigger::
+
+        single life:           L = l_1
+        joint, trig = either:  L = l_1*l_2 + delta*(l_1 + l_2 - 2*l_1*l_2)
+        joint, trig = primary: L = l_1 + delta*(1 - l_1)*l_2
+        certain_only:          L = 0
+
+    The *either* form pays the full instalment while **both** are alive and delta while
+    **exactly one** is - the second bracket is P(at least one alive) - P(both alive)
+    [S2][S3].  The *primary* form pays in full while the primary lives whatever the joint
+    annuitant's status, and delta only when the primary is dead and the joint annuitant
+    alive [S2][S3][S5].  The two coincide on the primary's death and differ only on the
+    secondary's, which is why the trigger is a switch and not a footnote.
+    """
+    if form() == "certain_only":
+        return 0.0
+    s = payment_surv_mth(t)
+    l1 = lives_if(s, 1)
+    if not is_joint():
+        return l1
+    l2 = lives_if(s, 2)
+    d = survivor_pct()
+    trig = reduction_trigger()
+    if trig == "either":
+        return l1 * l2 + d * (l1 + l2 - 2.0 * l1 * l2)
+    return l1 + d * (1.0 - l1) * l2
+
+
+def payment_factor(t):
+    """Phi(t) = max(C(t), L(t)): the master payment factor.
+
+    The ``max`` makes the certain period an annuity-**certain floor** rather than an
+    additional stream: during the certain period the full unreduced instalment is paid
+    regardless of survival, and the ``max`` prevents paying ``1 + L``.  An additive
+    construction silently doubles the guarantee - the notes' first-listed pitfall.
+    Because the floor pays the *unreduced* instalment, it also reproduces one carrier's
+    rule that a survivor reduction inside a certain period is deferred to the end of that
+    period, with no extra flag [S5].
+    """
+    return max(certain_floor(t), payment_factor_life(t))
+
+
+def pols_if(t):
+    """IF(t): contracts with a payment obligation still open in month t.
+
+    ``pols_if_init * max(C(t), l_alive(t+1))`` **[std]** - the in-force measure the notes
+    use to carry the maintenance expense, which runs while *any* payment obligation
+    remains, whether that obligation is life-contingent or certain.  The life-contingent
+    leg is measured at the **end** of month t (time ``t + 1``), matching the notes' own
+    end-of-month decrement, so this is a closing measure of the period rather than an
+    opening count.  Unlike the library's usual opening ``pols_if``, therefore,
+    ``pols_if(0) != pols_if_init()`` here: :func:`pols_if_init` is the scaling constant
+    the notes' obligation indicator is multiplied by, not the frame's first row.
+
+    One divergence from the notes' literal formula, on ``certain_only`` only.  That form
+    has ``L(t) = 0``, so the last instalment falls in month ``n_eff - 1`` and nothing is
+    owed after it; but ``l_alive`` is a survival probability rather than a payment factor
+    and stays
+    positive for the annuitant's remaining lifetime, so the unqualified ``max`` would keep
+    accruing the maintenance expense on a contract that has ended - contradicting the
+    same table's "while any payment obligation remains".  The life-contingent leg is
+    therefore dropped on ``certain_only``, the one form with no life contingency in it,
+    and ``IF(t) = C(t)`` there.  Every other form is unaffected.  See model point 15.
+    """
+    alive = 0.0 if form() == "certain_only" else lives_if_last(t + 1)
+    return pols_if_init() * max(certain_floor(t), alive)
+
+
+def commute_util_rate(y):
+    """u(y): the deterministic commutation utilization in contract year y **[std]**.
+
+    Zero in the base run, so the payment engine is exercised in isolation: no public data
+    on SPIA commutation take-up exists.  The notes' rate-driven alternative
+    ``u(y, t) = min(u_max, u_base(y) * max(0, 1 + kappa*[CMT10(0) - CMT10(t)]))`` is not
+    implemented - it is a pure shape assumption calibrated to nothing.  Both
+    constructions are best-estimate objects and are **barred from a CARVM run**:
+    commutation is an elective benefit under AG 33, whose incidence rates must be
+    maximised over rather than assumed [REG-R151].
+    """
+    return 0.0 if y < 2 else commute_util_base                       # noqa: F821
+
+
+def commute_elig(t):
+    """Whether a commutation may be taken in month t [S1].
+
+    All of: the contract carries the right; the issue state is not Oregon; the form has a
+    certain period; the contract year is 2 or later; and this is the first month of that
+    contract year, which enforces "one withdrawal per contract year".
+
+    The certain period covers months ``0 ... n_eff - 1`` and the first month of contract
+    year y is ``t = 12(y - 1)``, so year 2 opens at ``t = 12``.
+    """
+    if not commutation_enabled():
+        return False
+    if issue_state_excludes_withdrawal():
+        return False
+    n_eff = certain_mths_eff()
+    if n_eff <= 0 or t >= n_eff:
+        return False
+    y = policy_year(t)
+    if y < 2:
+        return False
+    return t == 12 * (y - 1)
+
+
+def commute_disc_rate(t):
+    """j(t): the commutation discount rate **[std] [unverified]**.
+
+    ``j(t) = j0 + [CMT10(t) - CMT10(0)]`` with ``j0 = 4.00%``.  **No fixed SPIA issuer
+    publishes a commutation discount formula**: one carrier gives only the cap [S1], a
+    second only "an interest-rate adjustment will apply" [S2], a third only the 10-year
+    CMT as the driver [S5]; the 4% comes from a fourth's *variable* contract [S7].
+    ``cmt10_shift`` is a flat scalar here - a CMT path would be another input table - so
+    the rate is level.  Any run with commutation enabled inherits an unsupported
+    assumption; flag it in output.
+    """
+    return commute_disc_rate_base + cmt10_shift                      # noqa: F821
+
+
+def commuted_value(t):
+    """CV(t): the commuted value of the remaining certain instalments [S1].
+
+    ``CV(t) = sum over s in T, t < s < n_eff of inst(s) * (1 - theta_cum(t)) * v(t, s)``
+    - the instalments of the months still to come inside the certain period, which ends
+    with month ``n_eff - 1`` - with, per the ``commute_disc_convention`` Reference::
+
+        compound (default **[std]**):  v = (1 + j)^(-(s-t)/12)
+        simple   (per [S7]):           v = max(0, 1 - j*(s-t)/12)
+
+    Only the certain tail is discounted; the life-contingent payments after the certain
+    period are untouched by a commutation [S1][S2][S5].
+    """
+    n_eff = certain_mths_eff()
+    if t + 1 >= n_eff:
+        return 0.0
+    j = commute_disc_rate(t)
+    conv = commute_disc_convention                                   # noqa: F821
+    total = 0.0
+    for s in range(t + 1, n_eff):
+        inst = annuity_pp_sched(s)
+        if inst == 0.0:
+            continue
+        yrs = (s - t) / 12.0
+        if conv == "compound":
+            v = (1.0 + j) ** (-yrs)
+        elif conv == "simple":
+            v = max(0.0, 1.0 - j * yrs)
+        else:
+            raise ValueError("invalid commute_disc_convention")
+        total += inst * v
+    return total * (1.0 - commute_frac_cum(t))
+
+
+def commute_amount(t):
+    """W: the gross withdrawal taken in month t [S1]; zero in the base run.
+
+    ``W = u(y) * CV(t)``, then constrained by the published limits: at least $5,000, at
+    most ``CV(t)``, and leaving every remaining guaranteed payment at or above $100.  The
+    residual floor is applied as a **cap** on W rather than a rejection, so a large
+    requested utilization degrades to the largest admissible withdrawal; if that is below
+    the $5,000 minimum, nothing is withdrawn.
+    """
+    if not commute_elig(t):
+        return 0.0
+    cv = commuted_value(t)
+    if cv <= 0.0:
+        return 0.0
+    th = commute_frac_cum(t)
+    n_eff = certain_mths_eff()
+    insts = [annuity_pp_sched(s) for s in range(t + 1, n_eff)]
+    insts = [i for i in insts if i > 0.0]
+    if not insts:
+        return 0.0
+    th_max = 1.0 - commute_min_payment / min(insts)                  # noqa: F821
+    if th_max <= th:
+        return 0.0
+    w_max = cv * (th_max - th) / (1.0 - th)
+    w = min(commute_util_rate(policy_year(t)) * cv, cv, w_max)
+    return w if w >= commute_min_amount else 0.0                     # noqa: F821
+
+
+def commute_frac_cum(t):
+    """theta_cum(t): the cumulative commutation fraction applying in month t.
+
+    Measured *before* any withdrawal taken in month t, because the notes' processing
+    order records the instalment (step 3) before the commutation (step 5)::
+
+        theta_cum(t+) = theta_cum(t) + (1 - theta_cum(t)) * W / CV(t)
+
+    This is one carrier's pro-rata rule: future income payments through the end of the
+    guaranteed period are reduced by the withdrawal percentage elected, with full payments
+    resuming for life at the end of that period [S5][S2].  It applies to certain-period
+    instalments **only** - applying it to the life-contingent tail contradicts every
+    retrieved contract [S1][S2][S5], which is why :func:`annuity_payments` multiplies it
+    by ``C(t)``.
+
+    Zero in the first projected month, ``t = 0``: a withdrawal taken in month t first
+    reduces the instalment of month ``t + 1``.
+    """
+    if t <= 0:
+        return 0.0
+    prev = commute_frac_cum(t - 1)
+    cv = commuted_value(t - 1)
+    w = commute_amount(t - 1)
+    if cv <= 0.0 or w <= 0.0:
+        return prev
+    return prev + (1.0 - prev) * w / cv
+
+
+def surr_charge_rate(y):
+    """sc(y): the surrender charge on a commutation in contract year y [S1].
+
+    8% in year 2 grading to 1% in year 9 and 0% from year 10 - the only published SPIA
+    surrender-charge schedule found.  Contract years below and above the table's range
+    take its first and last rows; year 1 is barred from withdrawing at all, so its rate
+    is never reached through :func:`commute_amount`.
+    """
+    tbl = data.surr_charge_table()                                   # noqa: F821
+    lo, hi = int(tbl.index.min()), int(tbl.index.max())
+    return float(tbl.loc[min(max(int(y), lo), hi), "surr_charge_rate"])
+
+
+def surr_charge(t):
+    """The surrender charge retained by the insurer on a commutation in month t [S1]."""
+    return pols_if_init() * commute_amount(t) * surr_charge_rate(policy_year(t))
+
+
+def inflation_factor(t):
+    """The expense inflation factor in month t: ``(1 + pi)^(y(t) - 1)`` **[std]**."""
+    return (1.0 + inflation_rate) ** (policy_year(t) - 1)            # noqa: F821
+
+
+def annuity_pp_paid(t):
+    """The instalment per contract after any prior commutation, before survival weighting.
+
+    ``inst(t) * (1 - theta_cum(t)*C(t))``: a commutation reduces certain-period
+    instalments only.
+    """
+    return annuity_pp(t) * (1.0 - commute_frac_cum(t) * certain_floor(t))
+
+
+def annuity_payments(t):
+    """E[ANN(t)]: expected annuity outgo in month t.
+
+    ``inst(t) * Phi(t) * (1 - theta_cum(t)*C(t))``, scaled by ``pols_if_init``.  This is
+    the column the notes' worked-example table labels "CF": at t = 0 it is 500.00, the
+    instalment alone, with the maintenance expense carried separately in
+    :func:`liability_cf`.
+    """
+    return pols_if_init() * annuity_pp_paid(t) * payment_factor(t)
+
+
+def claim_pp(t, kind):
+    """The claim amount per contract in month t, by ``kind``.
+
+    ``"REFUND"`` - the cash refund lump sum ``max(0, P - G)``, zero on any form other
+    than cash_refund [S1][S3][S5].  Because :func:`cum_annuity_pp` is indexed by time, the
+    balance is measured at ``G(t)`` on arrears - everything paid before month t opened,
+    which is the notes' "instalments already paid" for a mid-month death; in an
+    **advance** payment month the instalment paid at the *start* of the death month has
+    been paid, so ``G(t + 1)`` is used or the lump sum is overstated by one instalment.
+    """
+    if kind != "REFUND":
+        raise ValueError("invalid kind")
+    if form() != "cash_refund":
+        return 0.0
+    paid_to = t + 1 if (payment_timing() == "advance" and is_payment_mth(t)) else t
+    return max(0.0, premium_pp() - cum_annuity_pp(paid_to))
+
+
+def claims(t, kind=None):
+    """Expected claim outgo in month t; ``kind=None`` totals every kind.
+
+    The only kind on this product is ``"REFUND"``.  It is weighted by
+    :func:`lives_death_last`, the notes' ``d_term`` - the death that terminates the income
+    stream, which is the primary's on a single-life contract and the last death on a
+    joint one (a cash refund on a joint contract is offered only at delta = 100% [S5]).
+    """
+    if kind is None:
+        return claims(t, "REFUND")
+    return pols_if_init() * lives_death_last(t) * claim_pp(t, kind)
+
+
+def commutations(t):
+    """E[COMM(t)]: the commutation payment made to the owner in month t [S1].
+
+    ``W * (1 - sc(y))`` - the withdrawal net of its surrender charge.  Zero in the base
+    run, where utilization is zero.
+    """
+    return pols_if_init() * commute_amount(t) * (1.0 - surr_charge_rate(policy_year(t)))
+
+
+def expenses(t):
+    """E[EXP(t)]: maintenance expense in month t **[std]**.
+
+    ``(c_e / 12) * (1 + pi)^(y(t)-1) * IF(t)``: $60 per contract p.a. inflating at 2.5%,
+    paid monthly while any payment obligation remains.  No insurer publishes expense
+    assumptions; the "zero fees" statement [S1] refers to charges to the policyholder, not
+    to the insurer's cost.  Acquisition cost is out of scope - the premium is single and
+    the cost is priced in.
+    """
+    return expense_maint / 12.0 * inflation_factor(t) * pols_if(t)   # noqa: F821
+
+
+def liability_cf(t):
+    """CF(t): total gross liability outgo in month t, the notes' cash flow definition.
+
+    ``E[ANN] + E[CR] + E[COMM] + E[EXP]``.  **Outgo positive**, the notes' own sign, and
+    the sum of the cash flow columns of :func:`result_cf`.  There is no premium income
+    in the projection - the single premium at time 0 is a pricing input - and no surrender
+    outgo, because the contract has no cash value at any time [S1][S4][S5].  Note that
+    the worked-example table's "CF" column is :func:`annuity_payments`, not this.
+
+    Both signs are published, here and in :func:`net_cf`, so that the notes' stream
+    survives verbatim under the name the notes give it while the library-wide
+    income-positive convention is available under the name every other model uses.
+    """
+    return annuity_payments(t) + claims(t) + commutations(t) + expenses(t)
+
+
+def net_cf(t):
+    """Net cash flow to the insurer in month t: income less outgo, so ``-liability_cf``.
+
+    **Income positive**, the sign convention of ``Term_US_S.net_cf``, kept even though
+    this product has no projected income so that every model's ``net_cf`` can be compared
+    or summed across the library.  :func:`liability_cf` carries the opposite, outgo-positive
+    sign of the technical notes; both are published as columns of :func:`result_cf` rather
+    than one being made to stand for the other.
+    """
+    return -liability_cf(t)
+
+
+def check_lives_roll_fwd_resid(k):
+    """Residual between :func:`lives_if` and an independently rebuilt survival path.
+
+    Indexed by a **time point**, like :func:`lives_if` itself: ``k = 0`` is the annuity
+    date and the residual is checked over ``k = 0 ... proj_len()``, the opening and
+    closing time of every projected month.
+
+    Deliberately **not** the telescoping identity ``l_i(k) - d_i(k) - l_i(k+1)``:
+    :func:`lives_death` is *defined* as that difference, so the identity is identically
+    zero whatever :func:`lives_if` returns and constrains nothing.  Each life's survival
+    is rebuilt here from the assumptions instead, with no reference to the recursion -
+    on the *table* basis as the running product ``prod_{s=0..k-1} (1 - q_m(s, i))`` over
+    the months that have closed, which a misindexed or mis-based recursion breaks - and
+    the residual is the sum of the per-life differences.
+
+    On the *scenario* basis ``lives_if`` is closed form, so there is no recursion to
+    close and that leg only restates the step function; the substantive check is the
+    table one.  On a joint contract the last-survivor identity
+    ``l_last(t) - [l_1 + l_2 - l_1*l_2]`` is added.  That term *is* zero by construction,
+    like :func:`check_payment_factor_resid`, and exists to catch a future redefinition of
+    :func:`lives_if_last` that broke the independence construction.
+    """
+    res = 0.0
+    scenario = mort_basis() == "scenario"
+    for i in (1, 2):
+        if i == 2 and not is_joint():
+            continue
+        if scenario:
+            d = death_mth(i)
+            built = 0.0 if (d >= 0 and k > d) else 1.0
+        else:
+            built = 1.0
+            for s in range(k):
+                built *= 1.0 - mort_rate_mth(s, i)
+        res += built - lives_if(k, i)
+    if is_joint():
+        l1, l2 = lives_if(k, 1), lives_if(k, 2)
+        res += lives_if_last(k) - (l1 + l2 - l1 * l2)
+    return res
+
+
+def check_lives_roll_fwd():
+    """Whether the survival recursion closes at **every** projected month.
+
+    Takes no argument and returns a ``bool``, the library-wide shape of a ``check_*``
+    cells, so one test can call the same check across every model.  It is
+    ``all(abs(check_lives_roll_fwd_resid(k)) < 1e-10)`` over the time points
+    ``k = 0 ... proj_len()`` - the opening time of the first projected month through the
+    closing time of the last;
+    the signed residual of a failing month is the more useful object when it does fail,
+    and stays available as :func:`check_lives_roll_fwd_resid`.
+
+    The tolerance is absolute, not relative: the residual is a difference of survival
+    probabilities that is zero when the model is right, and ``math.isclose(x, 0.0)``
+    is False for every nonzero ``x`` at the default relative tolerance.
+    """
+    return all(abs(check_lives_roll_fwd_resid(k)) < 1e-10
+               for k in range(proj_len() + 1))
+
+
+def check_payment_factor_resid(t):
+    """``Phi(t) - max(C(t), L(t))``: the certain-period double-count guard.
+
+    Zero by construction.  It is asserted anyway because an additive floor - ``C + L``
+    instead of ``max(C, L)`` - is the notes' first-listed pitfall and would show up here
+    as ``min(C, L)``.
+    """
+    return payment_factor(t) - max(certain_floor(t), payment_factor_life(t))
+
+
+def check_payment_factor():
+    """Whether the master payment factor is the certain floor at **every** projected month.
+
+    No argument, returns a ``bool``, implemented as
+    ``all(abs(check_payment_factor_resid(t)) < 1e-10)`` over ``t = 0 ... proj_len() - 1``.
+    See :func:`check_payment_factor_resid` for what the residual catches and why a
+    quantity that is zero by construction is checked at all.
+    """
+    return all(abs(check_payment_factor_resid(t)) < 1e-10
+               for t in range(proj_len()))
+
+
+def result_cf():
+    """Result table of cashflows, indexed by month t = 0 ... proj_len() - 1."""
+    ts = list(range(proj_len()))
+    return pd.DataFrame(                                             # noqa: F821
+        {
+            "pols_if": [pols_if(t) for t in ts],
+            "annuity_payments": [annuity_payments(t) for t in ts],
+            "claims": [claims(t) for t in ts],
+            "commutations": [commutations(t) for t in ts],
+            "expenses": [expenses(t) for t in ts],
+            "liability_cf": [liability_cf(t) for t in ts],
+            "net_cf": [net_cf(t) for t in ts],
+        },
+        index=pd.Index(ts, name="t"),                                # noqa: F821
+    )
+
+
+def result_pols():
+    """Result table of survival probabilities and payment factors, by month t.
+
+    One row per projected month, ``t = 0 ... proj_len() - 1``.  The survival columns are
+    the **end-of-month** values, i.e. :func:`lives_if` read at time ``t + 1``, so each row
+    reports the state the month closes in - which is the state the arrears instalment of
+    that month is paid on, and the one the maintenance expense is carried on.
+    """
+    ts = list(range(proj_len()))
+    return pd.DataFrame(                                             # noqa: F821
+        {
+            "lives_if_1": [lives_if(t + 1, 1) for t in ts],
+            "lives_if_2": [lives_if(t + 1, 2) for t in ts],
+            "lives_if_last": [lives_if_last(t + 1) for t in ts],
+            "lives_death_last": [lives_death_last(t) for t in ts],
+            "certain_floor": [certain_floor(t) for t in ts],
+            "payment_factor_life": [payment_factor_life(t) for t in ts],
+            "payment_factor": [payment_factor(t) for t in ts],
+            "pols_if": [pols_if(t) for t in ts],
+        },
+        index=pd.Index(ts, name="t"),                                # noqa: F821
+    )
+
+
+# ---------------------------------------------------------------------------
+# References
+
+data = ("Interface", ("..", "Data"), "auto")
+
+point_id = 1
+
+omega_age = 120
+
+mort_table_year = 2012
+
+mort_ae_factor = 1.084
+
+expense_maint = 60.0
+
+inflation_rate = 0.025
+
+commute_util_base = 0.0
+
+commute_disc_rate_base = 0.04
+
+cmt10_shift = 0.0
+
+commute_disc_convention = "compound"
+
+commute_min_amount = 5000.0
+
+commute_min_payment = 100.0
+
+pd = ("Module", "pandas")
+
+--- code: model SPIA_US_S (with cell docstrings and comments) ---
+# modelx: pseudo-python
+# This file is part of a modelx model.
+# It can be imported as a Python module, but functions defined herein
+# are model formulas and may not be executable as standard Python.
+
+
+from modelx.serialize.jsonvalues import *
+
+_name = "SPIA_US_S"
+
+_allow_none = False
+
+_spaces = [
+    "Data",
+    "Projection"
+]

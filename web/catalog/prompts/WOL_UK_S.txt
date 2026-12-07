@@ -1,0 +1,2654 @@
+# Prompt sent to generate the lifelib Explorer description of WOL_UK_S
+# model: anthropic/claude-opus-5.5 via OpenRouter (https://openrouter.ai/api/v1/chat/completions)
+# temperature: 0.2, max_tokens: 1400
+# sent: 2026-12-07T16:43:35; written by tools/model_docs.py
+
+======== SYSTEM ========
+You write short, accurate catalogue descriptions of actuarial models from lifelib, an open-source library of Python life-insurance models. You use ONLY the documentation and formula code you are given: if they don't say something, leave it out. Never invent numbers, regulations, formulas, features or limitations. Keep the sources' terminology. Output GitHub-flavoured Markdown only.
+
+======== USER ========
+Write the catalogue entry for the lifelib model `WOL_UK_S` (Whole of Life (WOL)).
+Library: uklib (Reference Liability Models). Market: UK.
+
+Readers are actuaries deciding which model to explore. Aim for 150-260 words. Use these `###` sections, in this order, and leave a section out only if the sources say nothing for it:
+
+### What it models
+### How it projects
+(time step and horizon, new business or in-force, one model point at a time or vectorised over all points, deterministic or stochastic)
+### Key inputs and assumptions
+### Outputs
+### Worth knowing
+(simplifications, limitations, how it relates to other lifelib models)
+
+Short bullet points are fine. Put cell, space and file names in `backticks`, and only if they appear in the sources. No title, no preamble, no closing remarks, no links.
+
+Facts measured by running the model in the explorer (reliable, use if relevant):
+- 7 sample model points, 13 fields each
+- 600 projection steps in result_cf
+- present-value results: no (cash flows only)
+- one model point per projection
+
+The documentation says what the model is meant to do; the formula code (modelx cells, with their docstrings and comments) is what it actually computes. Describe from the documentation and use the code to confirm and make specifics concrete (time step, horizon, which cells produce the results). If the two disagree, describe what the code does and say so in "Worth knowing".
+
+=== DOCUMENTATION (lifelib docs for this model) ===
+--- WOL_UK_S model docstring ---
+Reference liability cash flow model for UK whole of life assurance.
+
+:mod:`~.WOL_UK_S` is the executable counterpart of
+``products/whole_of_life/technical-notes.md`` in the lifelib-products library. It
+projects gross best-estimate liability cash flows for single-policy model points of the
+two cells those notes specify, which share one engine:
+
+**RefWOL-UW** — underwritten guaranteed whole of life. Full underwriting, guaranteed
+level premiums payable for life, the sum assured paid once on death or earlier terminal
+illness, suicide inside twelve months refunding premiums instead.
+
+**RefWOL-O50** — over-50s guaranteed acceptance. No underwriting at all, a fixed cash
+sum, a **twelve-month moratorium** during which non-accidental death returns the
+premiums paid rather than the cash sum, premiums ceasing at the anniversary on or after
+the 90th birthday while cover continues, and a **crossover** past which cumulative
+premiums exceed the cash sum.
+
+**Neither cell has an account value, a unit fund or a surrender value.** Both are pure
+decrement protection models: premiums in, death benefits and expenses out, weighted by
+survivorship. That is the deliberate contrast with :mod:`.WholeLife_US_S`, the U.S.
+whole life model in the same library, which is built around a guaranteed cash value
+schedule, three-factor dividends, paid-up additions and policy loans. None of that
+machinery exists here, and a lapse on either UK cell pays exactly nothing.
+
+The arithmetic consequence is the product's defining economics: **every lapse
+extinguishes a liability for nothing**. The FCA records that without the
+continuing-payer cross-subsidy insurers would need to rely on lapses to remain
+profitable, so the best estimate falls as assumed lapses rise — which makes lapse the
+assumption to govern hardest, and makes one plan's *pro-rata paid-up value* variant [S9], which
+converts late lapses into paid-up liabilities instead of forfeitures, a different
+product rather than a small adjustment.
+
+**Spaces.** The model contains two:
+
+:mod:`~.WOL_UK_S.Data`
+    Reads the three input CSVs and holds their filename References. It takes no
+    parameters, so each file is read **once per model**.
+
+:mod:`~.WOL_UK_S.Projection`
+    The by-policy projection, parameterized by ``point_id``: ``Projection[1]`` is an
+    ItemSpace projecting model point 1. It reaches the input tables through its
+    ``data`` Reference, which resolves to the single :mod:`~.WOL_UK_S.Data` Space.
+
+The split matters for more than tidiness. Because ``Projection`` is parameterized,
+every ``Projection[N]`` is a separate ItemSpace with its own cells cache; readers
+placed there would re-read every file for every policy. In ``Data`` they are evaluated
+once, however many policies are projected.
+
+Input data is **external**: CSVs in the model folder's parent directory, read at run
+time rather than stored inside the model. The model folder itself holds no data, so
+the model and its inputs must travel together.
+
+**Projection basis.** Monthly steps. Policy month ``t`` is 0-based and runs
+``0, 1, ..., proj_len() - 1``, where ``proj_len() = 12 x (omega_age - entry_age)`` is
+the number of projected months: ``t = 0`` is the issue month, ``pols_if(0)`` is
+``pols_if_init()``, and the policy year is the contractual label ``t // 12 + 1``. Whole
+of life has no maturity, so the projection is truncated at a limiting age rather than
+ending at a contractual date. Premiums and expenses fall at the beginning of the month;
+deaths at the end, against the beginning-of-month in-force; lapses at the end after
+deaths. Escalation steps at policy anniversaries (``t = 12, 24, ...``). Age is **age last
+birthday**, unlike every other model in this library — the underwritten cell's specimen
+defines entry age that way.
+
+**What is sourced and what is not.** The contractual mechanics are sourced: the
+moratorium and its return-of-premiums benefit, accidental death paying the full cash sum
+from day one, premium cessation at 90 with cover continuing, the absence of any
+surrender value, the suicide clause, the escalation ratios and the pro-rata paid-up value
+formula. Every rate is a standardization. The CMI's current tables are restricted to
+Authorised Users, so the two mortality bases shipped here are **[std]** proxies shaped
+like the tables the notes name, and no insurer publishes premium rate tables, so the
+premium is a model point input. **This model is a mechanics demonstration, not a pricing
+or reserving result.** Replace the basis with licensed tables and company experience
+first.
+
+**Verification.** ``tests/test_whole_of_life_uk.py`` asserts the notes' eleven-row
+worked example to the penny and the in-force column to five decimals, including the
+moratorium discontinuity between ``t = 11`` and ``t = 12`` and the crossover at
+``t = 166``, the 167th monthly premium.
+
+Example:
+
+    >>> import modelx as mx
+    >>> model = mx.read_model("products/whole_of_life/WOL_UK_S")
+    >>> model.Projection[1].result_cf()
+
+--- docs page libraries/uklib/products/whole_of_life/WOL_UK_S/WOL_UK_S.rst ---
+The **WOL_UK_S** Model
+======================
+
+Reference liability cash flow model for UK whole of life assurance.
+
+:mod:`~.WOL_UK_S` is the executable counterpart of
+``products/whole_of_life/technical-notes.md`` in the lifelib-products library. It
+projects gross best-estimate liability cash flows for single-policy model points of the
+two cells those notes specify, which share one engine:
+
+**RefWOL-UW** — underwritten guaranteed whole of life. Full underwriting, guaranteed
+level premiums payable for life, the sum assured paid once on death or earlier terminal
+illness, suicide inside twelve months refunding premiums instead.
+
+**RefWOL-O50** — over-50s guaranteed acceptance. No underwriting at all, a fixed cash
+sum, a **twelve-month moratorium** during which non-accidental death returns the
+premiums paid rather than the cash sum, premiums ceasing at the anniversary on or after
+the 90th birthday while cover continues, and a **crossover** past which cumulative
+premiums exceed the cash sum.
+
+**Neither cell has an account value, a unit fund or a surrender value.** Both are pure
+decrement protection models: premiums in, death benefits and expenses out, weighted by
+survivorship. That is the deliberate contrast with :mod:`.WholeLife_US_S`, the U.S.
+whole life model in the same library, which is built around a guaranteed cash value
+schedule, three-factor dividends, paid-up additions and policy loans. None of that
+machinery exists here, and a lapse on either UK cell pays exactly nothing.
+
+The arithmetic consequence is the product's defining economics: **every lapse
+extinguishes a liability for nothing**. The FCA records that without the
+continuing-payer cross-subsidy insurers would need to rely on lapses to remain
+profitable, so the best estimate falls as assumed lapses rise — which makes lapse the
+assumption to govern hardest, and makes one plan's *pro-rata paid-up value* variant [S9], which
+converts late lapses into paid-up liabilities instead of forfeitures, a different
+product rather than a small adjustment.
+
+**Spaces.** The model contains two:
+
+:mod:`~.WOL_UK_S.Data`
+    Reads the three input CSVs and holds their filename References. It takes no
+    parameters, so each file is read **once per model**.
+
+:mod:`~.WOL_UK_S.Projection`
+    The by-policy projection, parameterized by ``point_id``: ``Projection[1]`` is an
+    ItemSpace projecting model point 1. It reaches the input tables through its
+    ``data`` Reference, which resolves to the single :mod:`~.WOL_UK_S.Data` Space.
+
+The split matters for more than tidiness. Because ``Projection`` is parameterized,
+every ``Projection[N]`` is a separate ItemSpace with its own cells cache; readers
+placed there would re-read every file for every policy. In ``Data`` they are evaluated
+once, however many policies are projected.
+
+Input data is **external**: CSVs in the model folder's parent directory, read at run
+time rather than stored inside the model. The model folder itself holds no data, so
+the model and its inputs must travel together.
+
+**Projection basis.** Monthly steps. Policy month ``t`` is 0-based and runs
+``0, 1, ..., proj_len() - 1``, where ``proj_len() = 12 x (omega_age - entry_age)`` is
+the number of projected months: ``t = 0`` is the issue month, ``pols_if(0)`` is
+``pols_if_init()``, and the policy year is the contractual label ``t // 12 + 1``. Whole
+of life has no maturity, so the projection is truncated at a limiting age rather than
+ending at a contractual date. Premiums and expenses fall at the beginning of the month;
+deaths at the end, against the beginning-of-month in-force; lapses at the end after
+deaths. Escalation steps at policy anniversaries (``t = 12, 24, ...``). Age is **age last
+birthday**, unlike every other model in this library — the underwritten cell's specimen
+defines entry age that way.
+
+**What is sourced and what is not.** The contractual mechanics are sourced: the
+moratorium and its return-of-premiums benefit, accidental death paying the full cash sum
+from day one, premium cessation at 90 with cover continuing, the absence of any
+surrender value, the suicide clause, the escalation ratios and the pro-rata paid-up value
+formula. Every rate is a standardization. The CMI's current tables are restricted to
+Authorised Users, so the two mortality bases shipped here are **[std]** proxies shaped
+like the tables the notes name, and no insurer publishes premium rate tables, so the
+premium is a model point input. **This model is a mechanics demonstration, not a pricing
+or reserving result.** Replace the basis with licensed tables and company experience
+first.
+
+**Verification.** ``tests/test_whole_of_life_uk.py`` asserts the notes' eleven-row
+worked example to the penny and the in-force column to five decimals, including the
+moratorium discontinuity between ``t = 11`` and ``t = 12`` and the crossover at
+``t = 166``, the 167th monthly premium.
+
+Example:
+
+    >>> import modelx as mx
+    >>> model = mx.read_model("products/whole_of_life/WOL_UK_S")
+    >>> model.Projection[1].result_cf()
+
+.. toctree::
+   :hidden:
+   :maxdepth: 1
+
+   Data
+   Projection
+
+
+--- space Data docstring ---
+Input data shared by every by-policy projection.
+
+The three input CSVs are read here, **once per model**, and referenced from
+:mod:`~.WOL_UK_S.Projection` as ``data``. :mod:`~.WOL_UK_S.Projection` is parameterized by
+``point_id``, so each ``Projection[N]`` is a separate ItemSpace with its own cells
+cache; if the readers lived there, every model point would re-read every file. Holding
+them in an unparameterized Space reads each file once no matter how many policies are
+projected.
+
+Inputs are **external files**: plain CSVs in the model folder's parent directory,
+``products/whole_of_life/``, rather than data stored inside the model. The model folder
+therefore holds nothing but formulas — no ``_data/``, no IOSpec, no embedded values —
+so a diff of the model shows logic changes only. This follows ``annuallife.TradLife_A``;
+contrast ``basiclife.BasicTerm_S``, which keeps its inputs *inside* the model through
+modelx's IOSpec machinery.
+
+The consequence worth knowing: **the model is not portable on its own.** Copying the
+``WOL_UK_S`` folder without its parent's CSVs produces a model that reads and then fails
+on first evaluation.
+
+:func:`input_dir` resolves the directory from ``_model.path.parent`` at run time, so
+the model works wherever the repository is checked out. Each table has a filename
+Reference and a reader Cells:
+
+======================  ==========================  ==============================
+Reference               Cells                       File
+======================  ==========================  ==============================
+model_point_file        model_point_table()         model_point_table.csv
+mort_table_file         mort_table()                mort_table.csv
+lapse_table_file        lapse_table()               lapse_table.csv
+======================  ==========================  ==============================
+
+Both the mortality and the lapse table are keyed by the **cell** as well as by the usual
+rating factors, because the two cells of this product do not share a basis and must not
+be given each other's. The underwritten cell restores select experience through full
+underwriting and takes an assured-lives shape; the guaranteed-acceptance cell cannot be
+better than the population and self-selects worse, so it takes a population shape with an
+anti-selection loading. The FCA's price differential between the two designs — £71.73
+against £8.10 per £1,000 of cover — is the scale of the error a basis mix-up produces.
+
+--- space Projection docstring ---
+The by-policy projection of the :mod:`~.WOL_UK_S` model.
+
+The Space is parameterized by ``point_id``, so ``Projection[1]`` is an ItemSpace
+projecting model point 1::
+
+    >>> Projection[1].result_cf()          # the O50 worked-example anchor cell
+    >>> Projection.point_id = 5            # the underwritten cell
+
+``t`` counts **policy months**, 0-based: ``t = 0`` is the first policy month (the issue
+month), policy month ``t`` runs from time ``t`` to time ``t + 1``, and the frame is
+``t = 0, 1, ..., proj_len() - 1``. The policy year is the contractual, 1-based label
+``policy_year(t) = t // 12 + 1``. The notes index the in-force probability ``l(t)`` at
+the **start** of month ``t`` with ``l(0) = 1``, and so does :func:`pols_if`: ``pols_if(t)``
+is the notes' ``l(t)`` — the column their worked-example table prints, and the weight on
+every cash flow of the same ``result_cf()`` row.
+
+.. rubric:: Input data
+
+Inputs are **external files**: plain CSVs living in the model folder's parent
+directory, ``products/whole_of_life/``, read at run time rather than stored inside the
+model. The model folder therefore holds nothing but formulas — no ``_data/``, no
+IOSpec, no embedded values — so a diff of the model shows logic changes only, and an
+input can be edited or swapped without rewriting the model. This follows
+``annuallife.TradLife_A``; contrast ``basiclife.BasicTerm_S``, which keeps its inputs
+*inside* the model through modelx's IOSpec machinery.
+
+The consequence worth knowing: **the model is not portable on its own.** Copying the
+``WOL_UK_S`` folder without its parent's CSVs produces a model that reads and then fails
+on first evaluation.
+
+Each table has a filename Reference and a reader Cells, both on :mod:`~.WOL_UK_S.Data`,
+reached here through the ``data`` Reference:
+
+======================  ==============================  ==========================
+Reference               Cells                           File
+======================  ==============================  ==========================
+model_point_file        data.model_point_table()        model_point_table.csv
+mort_table_file         data.mort_table()               mort_table.csv
+lapse_table_file        data.lapse_table()              lapse_table.csv
+======================  ==============================  ==========================
+
+.. rubric:: Naming
+
+Cells names follow lifelib's ``basiclife.BasicTerm_S`` and ``savings.CashValue_SE``
+wherever those models have an analogue — ``pols_*`` for policy counts, plural nouns for
+cash flows, ``*_rate`` for annual rates and ``*_rate_mth`` for monthly ones, ``*_pp``
+for per-policy amounts, ``claims(t, kind)`` and ``benefit_pp(t, kind)`` with an
+uppercase ``kind`` string. The technical notes use compact actuarial symbols instead.
+The mapping is:
+
+=========================  ==============================  ==========================
+Notes symbol               Cells                           Meaning
+=========================  ==============================  ==========================
+cell                       cell()                          O50 or UW
+entry_age                  age_at_entry()                  Entry age (ALB)
+a(t)                       age(t)                          Attained age (ALB) in month t
+y                          policy_year(t)                  Policy year containing month t, t // 12 + 1
+(none)                     duration(t)                     Completed policy years, t // 12
+(none)                     duration_mth(t)                 Months elapsed at start of month t, t
+omega                      omega_age                       Limiting age, 120
+(none)                     proj_len()                      Months projected; frame 0 .. proj_len() - 1
+SA                         sum_assured()                   Sum assured at outset
+SA(t)                      cover_pp(t)                     Sum assured in force in month t
+P                          premium_mth()                   Monthly premium at outset
+P(t)                       premium_pp(t)                   Monthly premium due in month t
+T_cess                     cessation_mths()                Premium-paying months, t < T_cess
+CumPrem(t)                 prem_cum_pp(t)                  Cumulative premiums paid, end of month t
+(escalation)               esc_cover_step()                Annual cover increase
+(escalation)               esc_prem_step()                 Annual premium increase
+(moratorium)               moratorium_mths()               O50 moratorium, 12 months
+in_moratorium(t)           in_moratorium(t)                Indicator t < moratorium
+DB_na(t)                   benefit_pp(t, "NON_ACC")        Non-accidental death benefit
+DB_ac(t)                   benefit_pp(t, "ACC")            Accidental death benefit
+(blended)                  benefit_pp(t, "DEATH")          Expected benefit per death
+PU                         benefit_pp(t, "PAID_UP")        Paid-up payout on conversion
+k_adb                      adb_multiplier()                Accidental multiplier, 1 or 2
+delta_acc                  acc_share                       Accidental share of deaths, 3%
+delta_su                   suicide_share                   Suicide share of year-1 deaths
+N_paid(t)                  payments_made(t)                Monthly payments made by end of month t
+N_expected                 payments_expected()             Payments expected to cessation
+paid_up                    pu_eligible(t)                  Pro-rata paid-up qualifies
+t*                         crossover_mth()                 Month CumPrem passes SA; -1 if never
+(basis)                    mort_basis()                    population or assured
+(loading)                  mort_loading()                  Anti-selection loading
+q(y)                       mort_rate(t)                    Annual mortality rate applied
+q_m(y)                     mort_rate_mth(t)                Monthly mortality rate
+(improvement)              mort_improve_factor(t)          Improvement factor, 1 in base
+w(y)                       lapse_rate(t)                   Annual lapse rate in month t
+(table)                    lapse_rate_base(t)              Table lapse rate before beta
+beta                       lapse_crossover_beta            Crossover lapse stress dial
+w_m(y)                     lapse_rate_mth(t)               Monthly lapse rate
+l(t)                       pols_if(t)                      Full-cover in force, start of month t
+(none)                     pols_pu(t)                      Paid-up policies in force
+(none)                     pu_benefit(t)                   Paid-up cover in force
+(none)                     pols_all(t)                     pols_if + pols_pu
+(none)                     pols_death(t)                   Deaths on full cover
+(none)                     pols_death_pu(t)                Deaths on paid-up cover
+(none)                     pols_exit(t)                    Would-be lapses
+(none)                     pols_convert(t)                 Would-be lapses made paid-up
+(none)                     pols_lapse(t)                   Lapses that actually terminate
+(none)                     pols_maturity(t)                Survivors at the limiting age
+E[premium](t)              premiums(t)                     Premium income
+E[death outgo](t)          claims(t, kind)                 Death outgo by kind
+E[expenses](t)             expenses(t)                     Acquisition + maintenance
+(commission)               commissions(t)                  Initial commission
+(none)                     inflation_factor(t)             Expense inflation factor
+CF(t)                      net_cf(t)                       Net cash flow, income positive
+=========================  ==============================  ==========================
+
+Three names needed care.
+
+The notes' ``l(t)`` is a single in-force probability, but the pro-rata paid-up variant
+splits the population in two: policies still on **full cover**, and policies made
+**paid-up** at a reduced payout. :func:`pols_if` is the first strand — the notes' ``l``,
+and what the worked example prints — :func:`pols_pu` the second, and :func:`pols_all`
+their sum, which is what the maintenance expense is carried on. On every model point but
+one the second strand is empty and the three coincide.
+
+``SA`` is a constant in the notes and a function of ``t`` here, because the escalating
+variants move it. :func:`sum_assured` is the outset value the model point carries and
+:func:`cover_pp` the amount in force in month ``t``.
+
+``pols_maturity`` is borrowed from the term models and means something different here.
+Whole of life has no maturity: the cells is the population still alive when the
+projection is truncated at the limiting age, so it is a **truncation artefact** rather
+than a benefit, and it pays nothing. It exists so the roll-forward closes in the last
+month; a test asserts it is negligible, which is the real statement — if it were not,
+the limiting age would be too low.
+
+.. rubric:: Two cells, two bases, and why they must not be swapped
+
+``cell = "UW"`` is underwritten guaranteed whole of life: full underwriting, level
+premiums for life, the sum assured paid once on death or earlier terminal illness.
+``cell = "O50"`` is over-50s guaranteed acceptance: no underwriting at all, a fixed cash
+sum, a twelve-month moratorium, and premiums ceasing at the anniversary on or after the
+90th birthday while cover continues.
+
+They share this engine and **not** their mortality basis. Full underwriting restores
+select experience, so the UW cell takes an assured-lives shape. Guaranteed acceptance
+removes underwriting, so the O50 pool cannot be better than the population and
+self-selects worse; it takes a population shape with an anti-selection loading of 120%
+**[std]**. The CMI analyses non-underwritten whole of life separately from underwritten
+business for exactly this reason. Feeding either cell the other's basis produces
+plausible-looking but wrong margins, and the FCA's price differential between the two
+designs — £71.73 against £8.10 per £1,000 of cover — is the scale of that error. The
+basis is therefore derived from :func:`cell` rather than being a free parameter.
+
+.. rubric:: The moratorium is a discontinuity, not a curve
+
+During the O50 cell's first twelve months a **non-accidental** death returns the
+premiums paid — not the cash sum, not an annualized premium — while an **accidental**
+death pays the full cash sum from day one. From ``t = 12`` (the thirteenth policy month)
+the full cash sum becomes payable for any death, and expected death outgo jumps about
+elevenfold on the anchor cell between ``t = 11`` and ``t = 12``. That step is the
+signature of the product and must not be smoothed: an annual-grid implementation has to
+split policy year 1 explicitly, and the notes list smoothing it as a pitfall.
+
+Note where the year-one outgo actually comes from. At ``t = 0`` the blended benefit is
+``0.97 x £30 + 0.03 x £5,000 = £179.10``: five sixths of it is the small accidental
+tail paying the full cash sum, not the premium refund. An implementation that dropped
+the accidental split would understate year-one claims by about that much.
+
+The accidental-multiplier variant doubles the accidental benefit, but **only on and after
+the first anniversary** [S7] — inside the moratorium the accidental benefit is already
+the full cash sum, and doubling it there, or applying the multiplier to all deaths,
+overstates outgo. :func:`adb_multiplier` is applied in one place, in
+``benefit_pp(t, "ACC")``, past the moratorium only.
+
+.. rubric:: Lapse pays nothing, which is the whole economics
+
+There is no surrender value at any duration on either cell, so a lapse produces no cash
+flow at all: its entire effect is through :func:`pols_if`. Every lapse therefore
+extinguishes a liability for nothing, the best estimate falls monotonically as assumed
+lapses rise, and the FCA records that without the continuing-payer cross-subsidy
+insurers would need to rely on lapses to remain profitable. Two consequences are wired
+into the model rather than left as prose:
+
+- **No lapse after premiums cease.** There are no premiums to stop paying once the O50
+  cell reaches cessation, so :func:`lapse_rate` is zero from there. Applying a lapse
+  decrement past cessation silently destroys liability, and the notes list it as a
+  pitfall.
+- **The pro-rata paid-up variant is a different product.** Once half the expected payments
+  have been made, a would-be lapse converts to a **paid-up** policy at
+  ``SA x N_paid / N_expected`` instead of forfeiting everything. That converts lapse
+  profit into a retained pro-rata liability and collapses most of the lapse sensitivity,
+  which is why it is a variant rather than an adjustment. It is carried as a second
+  population strand: :func:`pols_pu` counts the policies and :func:`pu_benefit` carries
+  their aggregate cover, which is enough because paid-up policies neither lapse nor
+  escalate — so the two roll forward on the same survival factor and no per-conversion
+  cohort dimension is needed.
+
+.. rubric:: The crossover
+
+On the O50 cell cumulative premiums eventually exceed the cash sum. :func:`crossover_mth`
+finds the month: on the anchor cell ``t = floor(5000/30) = 166``, the month in which the
+167th monthly premium is paid — thirteen years and eleven months of premiums, which is
+the FCA's stylised example exactly. It is searched rather
+than closed-form so that an escalating variant still resolves, and it is reported rather
+than acted on — the notes' crossover-aware lapse module, which raises lapse past the
+tipping point, is a pure stress dial and is off in the base run
+(``lapse_crossover_beta`` is 0). Total premiums are capped at ``P x T_cess``, so a
+crossover exists only where the cash sum is below that cap.
+
+.. rubric:: Sign convention
+
+The notes' cash flow table is income positive, which is the library-wide sign of
+:func:`net_cf`, so there is no outgo-positive ``liability_cf`` companion. The notes'
+worked-example table prints premium income and death outgo as separate positive columns
+and omits expenses entirely "for clarity"; :func:`result_cf` carries all of them, so
+``net_cf`` will not equal any column of that table.
+
+--- product docs product-spec.md ---
+# Product Specification
+
+**Status:** Draft, 2026-08-03 (all cited sources accessed 2026-08-03; see `sources.md`).
+
+**Scope note.** This is a *standardized composite specification* assembled for reference
+liability cash flow modeling. It does not describe any single insurer's product. Facts carrying
+a source tag — [S#] (primary product documents) and [R#] (regulatory/actuarial references),
+both numbered per `_research/whole-of-life.md`, and [REG-R#] (the cross-product reference
+library `references/regulatory-and-actuarial-references.md`, whose own R-numbering is
+distinct; research provenance in `_research/regulatory-actuarial.md`) — were extracted from
+the cited document and resolve against `sources.md`. Values marked **[std]** are
+standardizations introduced for the reference implementation; each [std] table row carries a
+footnote giving the rationale and the observed range across insurers. Facts the research file
+could not verify are flagged [unverified].
+
+Two product cells are specified, mirroring the two-cell structure of the US whole-life folder:
+
+- **RefWOL-UW** — underwritten guaranteed whole of life (the research file's "Cell B";
+  one adviser-distributed whole of life plan [S10] is the representative chassis).
+- **RefWOL-O50** — over-50s guaranteed acceptance whole of life (the research file's "Cell A";
+  two direct over-50s plans [S1] [S4] [S5] are the representative chassis).
+
+A legacy unit-linked reviewable whole of life design [S15] is documented as a closed-book
+variation only (see Variations).
+
+---
+
+## Product overview and market role
+
+Whole of life assurance is a contract of insurance on human life with no fixed end date; it is
+Class I ("Life and annuity") long-term insurance business under RAO Schedule 1 Part II, while
+unit-linked variants fall in Class III ("Linked long term") [R5]. Both cells here are pure
+protection products within the scope of the FCA's MS24/1 Pure Protection Market Study
+(terms of reference announced August 2024; interim report January 2026; final report expected
+Q3 2026) [R1] [R2].
+
+**The underwritten cell** is adviser-distributed, fully medically underwritten cover with
+premiums and sum assured guaranteed for life, sold for family protection, legacy and
+inheritance-tax planning (typically written in trust) [S10] [S11] [S16]. Verified current
+sellers include one with a standalone whole of life plan [S10] [S11] [S12], one offering life
+cover with no end date inside a menu plan [S13] [S14], and one further insurer currently
+marketing whole of life cover [S16]. The FCA treats underwritten whole of life as a live
+category with a distinct target market and notes one insurer restricts new underwritten
+policies at age 77 [R2].
+
+**The over-50s cell** is direct-distributed guaranteed-acceptance cover: no medical questions,
+fixed cash sum, level premiums that cease at an age cap while cover continues, a first-year
+return-of-premium moratorium for non-accidental death, and no cash-in value at any time
+[S1] [S4] [S7] [S9]. It is the UK analog of the US final-expense sub-market. The FCA's MS24/1
+Annex 2 devotes a chapter to this cohort: guaranteed-acceptance over-50s customers pay on
+average £71.73 in premiums per £1,000 sum assured versus £8.10 for underwritten whole of life,
+reflecting anti-selection, older entry ages and shorter durations [R2].
+
+**Contrast with US cash-value whole life.** Unlike the US participating whole life chassis
+(guaranteed cash value schedule endowing at age 100, dividends, policy loans), both modern UK
+cells are protection-only: there is **no cash-in value at any time** in any of the five
+modern products fetched (six documents) [S1] [S4] [S5] [S7] [S9] [S10], no policyholder
+dividend mechanism, and no policy loan facility. The liability is a pure-decrement death
+benefit stream. Positive surrender value appears only in the legacy unit-linked reviewable
+design, where it equals the value of investment units [S15].
+
+---
+
+## Representative specification
+
+### Primary design: underwritten guaranteed whole of life ("RefWOL-UW")
+
+#### Table 1 — Chassis, eligibility, underwriting
+
+| Parameter | Representative value | Basis |
+|---|---|---|
+| Product type | Individual non-profit whole of life; guaranteed level premiums; guaranteed sum assured; no cash-in value at any time | [S10] |
+| Lives assured | Single life (joint life first event / second event exist; out of scope) | [S10]; scope **[std]** (a) |
+| Entry ages | 18–83 (age x = before (x+1)th birthday, i.e. age last birthday) | [S10] [S11] |
+| Cover end age | None — whole of life, no maximum cover age | [S10] [S12] |
+| Residency / underwriting | UK resident, registered with a UK doctor for 6 months before applying; full medical underwriting (health, occupation, lifestyle, family history) | [S10] [S11] [R2] |
+| Rate factors | Age, health, occupation, nicotine use, amount/type of cover, optional benefits | [S11] |
+| Smoker definition | Non-smoker: no tobacco/nicotine products for > 5 years; previous smoker: 12 months–5 years; smoker: < 12 months | [S10] |
+| Sum assured limits | No stated maximum for level cover (escalation stops if sum assured would exceed £40m); £5m cap when increasing cover is selected at a second underwritten writer | [S10] [S13] |
+| Minimum premium | £8/month or £80/year (as at 1 Jan 2025) | [S10] [S12] |
+| Anchor model point | Male, entry age 40, non-smoker, £150,000 sum assured, level cover, monthly premium £101.25 | ages/limits within [S10]; cell and premium **[std]** (b) |
+
+Footnotes:
+- (a) **[std]** single life: the chassis carrier offers single, joint life first event (entry
+  18–69) and joint life second event (18–83) [S10]; the other writer adds a payout-as-income
+  option [S13]. The reference model is single-life; joint-life decrement structures are out
+  of scope.
+- (b) **[std]** anchor premium: underwritten whole of life premium rate tables are not public
+  (research file gap: only example quotes and FCA averages exist). The anchor premium is
+  derived from the FCA price-comparison metric of £8.10 in premiums per £1,000 sum assured
+  for underwritten whole of life [R2], read as an annual rate per £1,000 (the same metric for
+  over-50s plans, £71.73, reproduces the FCA's own stylised example — £30/month for £5,000 =
+  £72.00 p.a. per £1,000 — so the annual reading is consistent; the reading itself is a
+  drafting inference). £150,000 x 8.10/1,000 / 12 = £101.25/month. Not attributable to any
+  insurer.
+
+#### Table 2 — Benefit and exclusions
+
+| Parameter | Representative value | Basis |
+|---|---|---|
+| Death benefit | Sum assured paid once, on death, then policy ends | [S10] |
+| Terminal illness benefit | Sum assured accelerated on diagnosis of terminal illness: definite diagnosis, no known cure or beyond cure, death expected within 12 months, confirmed by the attending consultant; pays once then policy ends | [S10] [S12]; the other writer also includes terminal illness [S13] |
+| Exclusions | Suicide or intentional self-inflicted injury within 12 months of start (or of a requested/milestone increase) → refund of premiums for that cover; no other stated exclusion on the core benefit | [S10] [S11] |
+| Premium guarantee | Premiums guaranteed for life; change only on customer-initiated cover changes, increasing-cover escalation, or disclosure corrections | [S10] [S11] |
+| Non-payment | Cover ends if premiums unpaid 2 months after due date; no reinstatement (new application required) | [S10] |
+| Surrender | No cash-in value at any time; lapse forfeits all value | [S10] |
+| Cooling-off | 30 days with premium refund | [S11] [S14] |
+
+#### Table 3 — Options (elected at outset)
+
+| Parameter | Representative value | Basis |
+|---|---|---|
+| Increasing cover (escalation) | Sum assured +3%, +5% or +RPI (capped 10%) each policy year; premium rises 2% for each 1% of cover increase; declining 3 increases removes the option permanently; increases stop if sum assured would exceed £40m | [S10] [S11] |
+| Escalation modeled | Level cover in the base cell; 5% escalation variant (premium +10%/year) as the modeled alternative | choice **[std]** (c) |
+| Milestone benefit (guaranteed insurability) | Sum assured increase without further underwriting within 90 days of life events (mortgage increase/house move, marriage/civil partnership, divorce/dissolution/separation, birth/adoption, ≥10% salary rise on promotion/job change, increase in IHT liability); cap = lower of original sum assured or £200,000 across all policies with that insurer; to age 54 (69 for IHT events); premium for the increase on original underwriting at current age | [S10] [S12] |
+| Waiver-of-premium rider | Optional at extra cost, outset only; 6-month deferred period; own-occupation definition; entry 18–54; terminates at 70; monthly premiums required | [S10] [S11] |
+| Cover reduction | Any time, floor at minimum premium | [S10] |
+| Smoker-status review | Premium review possible after ≥ 12 months nicotine-free | [S10] |
+
+Footnotes:
+- (c) **[std]** escalation choice: observed escalation menus are 3%/5%/RPI-capped-10% with a
+  2-for-1 premium step at the chassis carrier [S10] and fixed 2%–5% or
+  RPI-applied-between-2%-and-10% at the other underwritten writer [S13]. 5% is picked as the
+  modeled variant because it exercises the premium-escalates-faster-than-benefit feature
+  (premium +10%/year vs benefit +5%/year) that dominates escalating-cover cash flow shape.
+
+### Secondary design: over-50s guaranteed acceptance whole of life ("RefWOL-O50")
+
+#### Table 4 — Chassis, eligibility, rating
+
+| Parameter | Representative value | Basis |
+|---|---|---|
+| Product type | Individual whole of life paying a fixed cash sum on death after year 1; guaranteed acceptance, no medical questions; no cash-in value at any time | [S1] [S4] [S7] [S9] |
+| Lives assured | Single life only | [S2] [S8] |
+| Entry ages | 50–80 | [S4] [S8] [S9]; band choice **[std]** (d) |
+| Residency | UK resident (one plan: ≥183 days in UK in the last tax year [S4]; another excludes Channel Islands / Isle of Man [S1]) | [S1] [S4] |
+| Rate factors | Age at outset and smoker status only (plus chosen cash sum / premium) | [S1] [S4]; market-wide smoker differential [R2] |
+| Smoker definition | Non-smoker: no tobacco, e-cigarettes or nicotine replacement in the last 12 months | [S4] |
+| Cash sum limits | Minimum £500; aggregation cap £10,000 across same-insurer policies | min [S1]; cap [S4] [S5] [S9]; cap choice **[std]** (e) |
+| Premium range | £5–£75/month per policy; £100/month aggregate cap across same-insurer policies | [S6]; caps [S1] [S7] [S9]; range choice **[std]** (f) |
+| Payment method | Monthly Direct Debit only | [S1] [S4] [S7] [S9] |
+| Anchor model point | Entry age 70, non-smoker, £30/month premium, £5,000 cash sum | [R2] stylised pair; cell **[std]** (g) |
+
+Footnotes:
+- (d) **[std]** entry 50–80: observed windows are 49–85 at one of the four plans surveyed
+  [S1] and 50–80 at the other three [S4] [S8] [S9]. 50–80 is the modal window; the FCA notes
+  entrants at 79–80 are the cohort most likely to receive less than premiums paid [R2].
+- (e) **[std]** £10,000 cap: observed aggregation caps are £18,000 total cover plus £100/month
+  premiums at one plan [S1], a £10,000 cash sum at two others ([S4] [S5]; and [S9], which also
+  caps payments at £100/month across policies), and a premium-cap-driven limit of £100/month at
+  the fourth [S7]. £10,000 is the modal cash-sum cap. Aggregation caps are immaterial to a
+  per-policy model.
+- (f) **[std]** premium range: observed per-plan ranges are £4–£100/month [S2],
+  £5–£75/month [S6] and £7–£50/month [S8]; a fourth plan allows reduction to a
+  £3.95/month floor [S9]. The middle range [S6] is adopted.
+- (g) **[std]** anchor cell: the premium/cash-sum pair is the FCA's stylised representative
+  example (£30/month, £5,000 sum assured, tipping point 13 years 11 months) [R2]. Observed
+  quote anchors: £20/month at age 50 non-smoker buys £5,694 [S2]; £25/month
+  non-smoker buys £7,643 at 50, £6,046 at 60, £3,701 at 70, £1,893 at 80 [S6] — that second
+  plan's age-70 rate would imply roughly £4,400 for £30/month, so the FCA pair sits slightly
+  rich to that quote; it is adopted because the crossover arithmetic then reproduces the
+  FCA's published tipping point exactly. Entry age 70 also matches the pro-rata paid-up value
+  worked example (policy taken at 70 → 240 expected monthly payments) [S9].
+
+#### Table 5 — Benefit structure and first-year moratorium
+
+| Parameter | Representative value | Basis |
+|---|---|---|
+| Death after year 1 | Fixed cash sum, any cause | [S1] [S4] [S8] [S9] |
+| Non-accidental death in year 1 | Return of all premiums paid; no interest or uplift stated in any fetched document | [S1] [S4] [S7] [S9] |
+| Accidental death (from day 1) | Full cash sum | [S1] [S4] [S7] [S9] |
+| Accident definition | Death within 90 days of accidental bodily injury; injury by "external, violent and visible means", not sickness/disease | [S1] [S4]; a third plan's "fatal accident" wording similar [S7]; a fourth: unpredicted, unintentional event causing physical injury [S9] |
+| Suicide in year 1 | Explicitly non-accidental → refund of payments | [S9]; also treated as non-accidental in a second plan [S4] |
+| Accidental-death exclusions | Criminal act; flying other than fare-paying passenger; hazardous pursuits; self-inflicted injury; war/riot/civil commotion; alcohol/drug abuse; natural causes/illness | [S1] [S4] [S7] |
+| Terminal illness | None in this cell | [S1] [S4] [S7] [S9] (absence per the research variations table) |
+| Claims interest | Interest from death to payment at Bank of England Base Rate − 0.5%, floor 0.5% p.a. (one plan: where payment delayed > 2 months [S9]) | [S1] [S9] |
+
+#### Table 6 — Premiums, cessation, lapse, options
+
+| Parameter | Representative value | Basis |
+|---|---|---|
+| Premiums | Level, fixed at outset, guaranteed never to increase | [S1] [S4] [S7] [S9] |
+| Premium cessation | Policy anniversary on/after the 90th birthday; cover continues for life | [S4] [S5] [S9]; choice **[std]** (h) |
+| Surrender value | None at any time; cancellation after the 30-day cooling-off returns nothing | [S1] [S4] [S5] [S7] [S9] |
+| Arrears / lapse | 60 days to make good a missed payment; death within the window → claim reduced by unpaid amounts; then cancellation with nothing back | [S4] [S9]; choice **[std]** (i) |
+| Paid-up value | None in the base design (the pro-rata paid-up value offered by one plan is the modeled variation — see Variations) | [S1] [S4] [S7]; one plan's exception [S9] |
+| Premium reduction | Once per policy, irreversible, floor at minimum premium; cash sum reduces (two plans [S1] [S4]; a third: reducible to a £3.95/month floor, once-only limit not stated [S9]) | [S1] [S4] [S9] |
+| Cooling-off | 30 days with premium refund | [S1] [S4] [S8] [S9] |
+| Funeral benefit option | Free to add; cash sum paid directly to the funeral provider and put towards the funeral (one plan names a partner funeral director giving a 10% discount on eligible services [S3]) | [S3] [S9]; out of model scope (payee redirection only) |
+| Consumer warning (documented) | Depending on how long you live, total premiums paid may be greater than the cash sum paid out (wording varies by insurer); inflation erodes the fixed cash sum | [S1] [S2] [S4] [S5] [S8] [S9] |
+
+Footnotes:
+- (h) **[std]** cessation at 90: across the four plans surveyed the observed cessation rules
+  are the anniversary on/after the 95th birthday [S1], up to and including the 90th birthday
+  [S4] [S5], 30 years or the anniversary after the 90th birthday, whichever first [S8], and the
+  anniversary on/after the 90th birthday [S9]. The FCA: caps apply "typically ... from age 90,
+  although we see some insurers applying this from age 95", with one insurer adding the
+  30-year cap to limit over-payment [R2]. Age-90 anniversary is the mode.
+- (i) **[std]** 60-day arrears: observed processes are 30 days + 14-day reminder then
+  cancellation, reinstatable within 6 months by paying arrears [S1], a cancellation
+  right after 60 days unpaid [S4], 30 days' grace [S7], and 60 days with claims
+  in the window reduced by unpaid amounts, e.g. £3,050 − £10 = £3,040 [S9].
+  The 60-day pattern with that claim-offset rule [S9] is adopted.
+
+---
+
+## Contractual mechanics
+
+Notation here is shared with `technical-notes.md`. Let P be the monthly premium, SA the sum
+assured (cash sum), t the policy month (t = 1, 2, ...), CumPrem(t) = cumulative premiums paid
+to the end of month t, and T_cess the number of months from the start date to the premium
+cessation date.
+
+### RefWOL-UW mechanics
+
+- **Benefit.** The sum assured is paid once, on death or on earlier diagnosis of terminal
+  illness (life expectancy under 12 months, consultant-confirmed), and the policy then ends
+  [S10] [S12]. There is no maturity, no renewal, no conversion and no surrender value [S10].
+- **Suicide clause.** Death by suicide or intentional self-inflicted injury within 12 months
+  of the start date (or of an increase, for the increased portion) pays a return of premiums
+  for that cover instead of the sum assured [S10] [S11]:
+
+      DeathBenefit(t) = CumPrem(t)   if suicide/self-inflicted and t <= 12
+                      = SA           otherwise
+
+- **Premiums.** Guaranteed level for life: P(t) = P for all t while in force [S10]. Monthly or
+  annual Direct Debit [S10]. Non-payment: cover ends 2 months after an unpaid due date with
+  nothing payable and no reinstatement [S10].
+- **Increasing-cover variant.** With annual benefit escalation rate e (3%, 5%, or RPI capped
+  at 10%), applied at each policy anniversary, and the contractual 2-for-1 premium step
+  (premiums rise 2% for each 1% of cover increase) [S10]:
+
+      SA(y) = SA_0 x (1 + e)^(y-1)
+      P(y)  = P_0  x (1 + 2e)^(y-1)          (y = policy year)
+
+  With e = 5%: after 10 years the sum assured is x1.6289 and the premium x2.5937 — the
+  premium/benefit ratio drifts upward at (1+2e)/(1+e) − 1 ≈ 4.8% per year (derived). Opting
+  out of an increase three times removes the option permanently; increases stop if the sum
+  assured would exceed £40m [S10].
+- **Milestone benefit.** An option (not an obligation) to increase SA without underwriting on
+  listed life events, capped at the lower of the original sum assured and £200,000 aggregate,
+  exercisable to age 54 (69 for IHT events) [S10] [S12]. The base model carries it as an
+  out-of-scope option (see Riders).
+
+### RefWOL-O50 mechanics
+
+- **Death benefit with 12-month moratorium.** From day 1, accidental death (per the Table 5
+  definition and exclusions) pays the full cash sum; non-accidental death in months 1–12 pays
+  a return of premiums paid (the fetched documents state no interest or uplift on the
+  refund); any death from month 13 pays the cash sum [S1] [S4] [S7] [S9]:
+
+      DeathBenefit(t) = SA                     if accidental (any t)
+                      = CumPrem(t)             if non-accidental and t <= 12
+                      = SA                     if t >= 13
+
+- **Premiums and cessation.** Level premiums by monthly Direct Debit from the start date
+  until the policy anniversary on/after the 90th birthday **[std]** (h); cover then continues
+  for life without premiums [S4] [S5] [S9]:
+
+      CumPrem(t) = P x min(t, T_cess)
+
+  For the anchor cell (entry on the 70th birthday), T_cess = 240 months, matching the
+  pro-rata paid-up worked example (240 expected payments for a policy taken at 70) [S9].
+  Maximum premiums payable = 240 x £30 = £7,200 against a £5,000 cash sum.
+- **Crossover ("tipping point").** Cumulative premiums first exceed the cash sum at
+
+      t* = floor(SA / P) + 1   months        (level premiums, before cessation)
+
+  Anchor: floor(5000/30) + 1 = 167 months = 13 years 11 months — reproducing the FCA's
+  stylised tipping point (£30/month premium, £5,000 sum assured, tipping point after
+  13 years 11 months) [R2]. A crossover exists whenever SA < P x T_cess. Firms model this
+  ex ante by cohort (age, smoker status) within Consumer Duty fair value assessments [R2].
+- **No surrender value; lapse.** Stopping premiums (after the 60-day arrears window **[std]**
+  (i)) cancels the plan with nothing back [S1] [S4] [S7] [S9]. Death within the arrears window
+  pays the claim reduced by unpaid amounts [S9]. The pro-rata paid-up variation replaces
+  forfeiture with a pro-rata paid-up cash sum once at least half the expected payments have
+  been made (see Variations) [S9].
+- **Claims interest.** Interest is added from the date of death (in one plan, where payment
+  is delayed more than 2 months) to payment at BoE Base Rate − 0.5%, floor 0.5% p.a.
+  [S1] [S9]. The reference model treats settlement as immediate and excludes claims interest
+  **[std]** (technical notes, conventions).
+
+---
+
+## Riders and options
+
+**In scope (modeled):**
+
+- *RefWOL-UW:* terminal illness acceleration (an integral benefit, not a rider — it
+  accelerates the same sum assured) [S10] [S12] [S13]; increasing-cover escalation (5% variant
+  **[std]** (c)) [S10].
+- *RefWOL-O50:* the first-year accidental/non-accidental benefit split [S1] [S4] [S7] [S9]; the
+  pro-rata paid-up variation [S9]; and, from two other plans, the RPI-increasing variant
+  and the 2x accidental multiplier as documented alternatives (see Variations) [S4] [S7].
+
+**Described, out of model scope:**
+
+- Waiver of premium (RefWOL-UW): 6-month deferred period, own occupation, entry 18–54, ends
+  at 70, extra cost [S10] [S11] — a disability decrement outside the base pure-death model.
+- Milestone benefit / guaranteed insurability (RefWOL-UW) [S10] [S12] — an anti-selective
+  option on sum assured increases; flagged as a model risk, not projected.
+- Free life cover during underwriting, up to £1,500,000 (RefWOL-UW) [S12].
+- Funeral benefit option (RefWOL-O50): redirects the cash sum to a funeral provider (one plan
+  names a partner funeral director with a 10% discount on eligible services [S3]; another
+  leaves the provider unnamed in the T&C, sends the payout directly to the provider, pays the
+  estate instead on year-1 death, makes removal irreversible and the option incompatible with
+  trust or assignment, and states that the option itself is "not regulated by the Financial
+  Conduct Authority" [S9]) — payee redirection with no cash flow amount effect.
+- Premium reduction options (both cells) [S1] [S4] [S9] [S10] and, in one plan, payment holidays
+  (up to 2 holidays of up to 6 months, ≥ 12 months apart, after year 1; missed amounts repaid
+  or netted off the payout) [S9].
+- Payout-as-income option (one carrier's menu plan; not on joint life second death) [S13].
+- Joint-life structures (both cells' providers) [S10] [S13]; jointless in the O50 cell anyway
+  [S2] [S8].
+- Wellness-programme premium adjustments (healthy-living discounts/rewards) [S16] —
+  non-standard mechanics; that plan's provisions were not fetched (research gap).
+
+---
+
+## Variations across insurers
+
+1. **Entry windows (O50).** 49–85 at one of the four plans [S1] vs 50–80 at the other three
+   [S4] [S8] [S9]. Chosen: 50–80 (modal) **[std]** (d).
+2. **Premium cessation (O50).** Anniversary on/after 95th birthday [S1]; to and
+   including the 90th birthday [S4]; min(30 years, anniversary after 90th) [S8] (the design
+   the FCA singles out as limiting over-payment [R2]); anniversary on/after 90th [S9].
+   Chosen: age-90 anniversary **[std]** (h), the FCA-documented typical cap [R2].
+3. **Accidental death enhancement.** One of the four plans pays 2 x the cash sum on death by
+   fatal accident on/after the first anniversary (1x other causes), with the enhancement void
+   if death occurs while living outside Europe/USA/Canada/Australia/NZ [S7] [S8]. The other
+   three plans pay 1x for accidental death at all durations [S1] [S4] [S9]. The 2x multiplier
+   is carried as a variation flag in the model.
+4. **Indexation (O50).** Only one of the four plans offers an increasing variant: cash sum
+   reviewed annually in line with RPI (floor 0%, cap 10% p.a.), premiums increase by RPI x 1.5
+   (cap 15% p.a.); declining one increase freezes cash sum and premium permanently; cash-sum
+   indexation continues after premiums cease at 90 [S4]. The other three are
+   fixed-sum-only [S1] [S8] [S9]. Carried as a variation with the premium-escalates-faster
+   feature mirroring the UW cell's 2-for-1 step.
+5. **Paid-up value (O50).** One plan's pro-rata paid-up value: if at least half of the expected
+   payments (start to the final payment date) have been made and payments stop, the policy
+   stays entitled to a reduced payout = full payout x (payments made / expected payments) —
+   e.g. 180 of 240 payments on a £3,500 payout → 0.75 x £3,500 = £2,625 [S9]. If less than
+   half are paid the policy cancels with nothing. This materially changes lapse economics:
+   late lapse creates a paid-up liability instead of a forfeiture profit (see technical
+   notes). The other three plans forfeit everything on lapse [S1] [S4] [S7].
+6. **Arrears handling (O50).** 30 + 14 days then cancellation, reinstatable within 6 months
+   [S1]; 60-day cancellation right [S4]; 30 days' grace [S7]; 60 days
+   with claim offset [S9]. Chosen: 60 days with claim offset **[std]** (i).
+7. **Funeral options (O50).** One plan names a partner funeral director, pays out direct to
+   that director and gives a 10% service discount [S3]. A second leaves the provider unnamed
+   in the T&C with the same redirection design [S9]. A third historically offered a
+   funeral-director option with a £250 contribution [unverified — third-party broker material
+   only; that carrier's official funeral-benefit page shows no such option].
+8. **UW entry ages and limits.** 18–83 single life (18–69 joint first event) at the chassis
+   carrier [S10] vs 18–88 with sum assured unlimited, or £5m if increasing, at the other
+   [S13]. Chosen: the chassis carrier's ages [S10] (the mechanics anchor).
+9. **UW escalation menus.** 3%/5%/RPI-capped-10% with 2-for-1 premium steps [S10] vs
+   fixed 2–5% or RPI applied between 2% and 10% [S13]. Chosen: the 2-for-1 menu [S10],
+   5% variant **[std]** (c).
+10. **Legacy unit-linked reviewable whole of life (closed-book variation, not a modeled
+    cell).** Premiums buy units; a monthly deduction from the fund pays for life cover;
+    premium and cover are guaranteed only to the first review — reviews usually start after
+    10 years, then typically 5-yearly, reducing to annual past a certain age; a failed review
+    forces a premium increase or cover cut (default on lost contact: cut cover) [S15]. Two
+    bases: *maximum cover* (minimal reserve, illustrative ~£8/month per £100,000, steep
+    premium jumps at reviews as life cover costs "rise sharply from age 65") vs
+    *standard/balanced cover* (illustrative ~£50/month per £100,000, building a unit reserve
+    that subsidises later mortality charges) [S15]. Surrender value equals the value of
+    units, if any — the one whole of life design here with a positive cash-in value [S15].
+    Optional accelerated critical illness / permanent disability benefits typically expire
+    at e.g. 65 [S15]. Modern UK whole of life (RefWOL-UW) is deliberately non-reviewable
+    ("guaranteed") [S10]; the causal link to historic review shocks is [unverified].
+11. **Why these representative choices.** Three of the four over-50s plans [S1] [S4] [S9] are
+    near-identical on the chassis (guaranteed acceptance, fixed cash sum, moratorium with
+    ADB, cessation age, no cash-in value); the composite takes that chassis with the modal
+    parameter at each point of divergence, and carries the accidental multiplier [S7], the
+    RPI indexation [S4] and the pro-rata paid-up value [S9] as switchable variations — this mirrors
+    the research file's own representative-design conclusion. The chassis carrier [S10] is
+    the cleanest underwritten representative: guaranteed premiums, terminal illness
+    acceleration, suicide-only exclusion, 2-for-1 escalation, guaranteed insurability, no
+    cash value.
+
+---
+
+## Regulatory context
+
+**Prudential — PRA / Solvency UK.** Both cells are Class I long-term insurance business [R5]
+written by PRA-authorised insurers (the fetched providers' FCA/PRA registration numbers are
+recorded in the research file [S1] [S4] [S7] [S9] [S10]). Liabilities are valued under the PRA
+Rulebook Technical Provisions Part: technical provisions for all insurance obligations, at
+the amount payable to transfer them immediately to another UK Solvency II firm,
+market-consistent, with value = best estimate + risk margin; the risk-margin cost-of-capital
+rate is 4% as fixed by the IRPR Regulations [R3], which also introduced a life-business
+risk-tapering factor lambda of 0.9 (floor 0.25) [REG-R4]. Solvency II assimilated law was
+revoked on 31 December 2024 and restated into PRA rules ("Solvency UK") effective the same
+date [R4]. FSCS protection is 100% of the claim, with continuity of cover the first objective
+for life policies [S1] [S8] [S10].
+
+**Conduct — FCA.** ICOBS applies to the distribution, effecting and carrying out of
+non-investment insurance contracts [REG-R11]; the classification of these plans as pure
+protection contracts sold under ICOBS rather than COBS is [unverified] at handbook-glossary
+level (research file gap). The Consumer Duty applies to retail market business [REG-R12], and
+MS24/1 Annex 2 records its operative bite on the over-50s cell: firms must assess fair value
+by cohort within Fair Value Assessments including ex-ante tipping-point modelling, and
+communications must enable informed choice about the over-payment risk [R2]. The FCA also
+articulates the lapse-supported economics directly: without the cross-subsidy from long-lived
+continuers, "insurers would need to rely on lapses to remain profitable", particularly with
+no surrender value [R2]. Consumer misrepresentation in these consumer sales is governed by
+CIDRA 2012 (reasonable-care duty; graduated remedies for deliberate/reckless vs careless
+misrepresentation — the structure visible in one carrier's conditions [S4]) [REG-R20].
+
+**Tax.** The cash sum / sum assured is normally free of income tax and CGT but forms part of
+the deceased's estate for inheritance tax unless the policy is written in trust
+[S1] [S4] [S8] [S9]; the underwritten cell is actively marketed for IHT planning (in trust,
+covering the IHT liability itself), with trust registration (TRS) requirements at claim
+[S10] [S11] [S16]. At company level, FA 2012 Part 2 taxes BLAGAB on the I-E basis while
+protection business is excluded from BLAGAB and taxed on trade profits — a reference model
+needs a per-product tax-basis flag rather than a tax engine [REG-R17]; whether a given
+over-50s or whole of life contract falls in "protection business" as defined turns on
+issue-date and definition details not researched here [unverified — research file gap on
+qualifying-policy rules]. The policyholder chargeable-event-gains regime (ITTOIA 2005 Part 4
+Chapter 9, with HMRC's IPTM as the working interpretation) bites surrender-value-bearing
+designs — here only the legacy unit-linked variation [S15] — not the modern protection-only
+cells, which have no surrender value to generate gains [REG-R15] [REG-R16].
+
+<!-- BEGIN generated citation links -- regenerate with tools/gen_citation_links.py -->
+[R1]: #uklib-whole_of_life-r1
+[R2]: #uklib-whole_of_life-r2
+[R3]: #uklib-whole_of_life-r3
+[R4]: #uklib-whole_of_life-r4
+[R5]: #uklib-whole_of_life-r5
+[REG-R11]: #uklib-reg-r11
+[REG-R12]: #uklib-reg-r12
+[REG-R15]: #uklib-reg-r15
+[REG-R16]: #uklib-reg-r16
+[REG-R17]: #uklib-reg-r17
+[REG-R20]: #uklib-reg-r20
+[REG-R4]: #uklib-reg-r4
+[std]: #uklib-std
+[unverified]: #uklib-unverified
+<!-- END generated citation links -->
+
+
+--- product docs model.md ---
+# Implementation Notes
+
+**Status:** Draft, 2026-08-15. Built from
+[`products/whole_of_life/technical-notes.md`](technical-notes.md);
+the product it implements is specified in
+[`product-spec.md`](product-spec.md).
+
+> **This is a mechanics demonstration, not a pricing or reserving result.** The
+> contractual mechanics are sourced — the moratorium and its return-of-premiums benefit,
+> accidental death paying the full cash sum from day one, premium cessation at 90 with
+> cover continuing, the absence of any surrender value, the suicide clause, the
+> escalation ratios, the pro-rata paid-up formula. Every **rate** is a **[std]**
+> standardization: the CMI's current tables are restricted to Authorised Users
+> [REG-R22] [R7], so both mortality bases are proxies **shaped like** the tables the notes
+> name, and no insurer publishes whole of life premium rate tables, so the premium is a
+> model point input.
+
+## Run it
+
+```bash
+python products/whole_of_life/run.py         # the O50 anchor cell
+python products/whole_of_life/run.py 5       # the underwritten cell
+```
+
+Three lines to the same thing:
+
+```python
+import modelx as mx
+model = mx.read_model("products/whole_of_life/WOL_UK_S")
+model.Projection[1].result_cf()
+```
+
+## Time index and the frame
+
+`t` is the **policy month, 0-based**, lifelib's own convention: `t = 0` is the issue month,
+month `t` runs from time `t` to time `t + 1`, `pols_if(0) == pols_if_init()`, and every
+model point is new business so the frame opens at `t = 0`. `proj_len()` is the **number of
+projected months**, `12 × (omega_age − entry_age)`, and the exclusive end of the frame:
+`result_cf()` and `result_pols()` are indexed `t = 0 … proj_len() − 1` and have `proj_len()`
+rows — 600 on the anchor cell, `t = 0 … 599`, the last of them the last month of age 119.
+
+The policy year is a derived, 1-based contractual label, `policy_year(t) = t // 12 + 1`
+(`duration(t) = t // 12` completed years, `age(t) = age_at_entry() + t // 12` on ALB);
+anniversaries fall at `t = 12, 24, …`. The month-count parameters are elapsed counts and
+compare against `t` at the boundary: the moratorium is `t < moratorium_mths()`, premiums
+are due while `t < cessation_mths()` (so `t = 240` is the first premium-free month on the
+anchor), the suicide window is `t < suicide_mths`, and `payments_made(t) = min(t + 1,
+T_cess)`. `crossover_mth()` returns the 0-based month and `-1` where there is none, since
+`0` is now a real month.
+
+`product-spec.md` states the same mechanics in **contractual** month numbering, where the
+issue month is month 1: its `t` is this `t + 1`, so its `t <= 12` is this `t < 12`, its
+`CumPrem(t) = P x min(t, T_cess)` is this `P x min(t + 1, T_cess)`, and its crossover at
+month 167 is this `t* = 166`.
+
+The notes' `l(t)` is the in-force probability at the **start** of month `t` with
+`l(0) = 1`, so `pols_if(t)` is exactly `l(t)` and the worked example's rows are the same
+numbers at the same `t`.
+
+**CSV decisions.** No input column is the frame's `t`, so no file changed:
+
+| File | Column | Decision |
+|---|---|---|
+| `lapse_table.csv` | `policy_year` (1–6) | contractual 1-based label; left as is, read through `policy_year(t) = t // 12 + 1`, capped at the table's last year |
+| `model_point_table.csv` | `cessation_months`, `moratorium_months` | elapsed counts (240 / 300 and 12 months), not points on the time axis; unchanged, compared against `t` with `<` / `>=` |
+| `mort_table.csv` | `age` | attained age last birthday, not a time key; unchanged, read at `age(t)` |
+
+## Two cells, one engine
+
+| | **RefWOL-UW** (`cell = "UW"`) | **RefWOL-O50** (`cell = "O50"`) |
+|---|---|---|
+| Underwriting | full | **none** — guaranteed acceptance |
+| Premiums | level, **for life** | level, **ceasing at the anniversary on or after the 90th birthday**; cover continues |
+| Year-1 death | sum assured, less a suicide refund carve-out | **twelve-month moratorium**: non-accidental death returns premiums paid, accidental death pays the full cash sum |
+| Mortality basis | assured-lives shape, 100% | population shape, **120% anti-selection loading** |
+| Anchor | M40 NS, £150,000, £101.25/month | F70 NS, £5,000, £30.00/month |
+| Crossover | none at the anchor | `t = 166`, the **167th** premium — 13 years 11 months |
+
+**Neither cell has an account value, a unit fund or a surrender value.** Both are pure
+decrement protection models: premiums in, death benefits and expenses out, weighted by
+survivorship. That is the deliberate contrast with
+[`WholeLife_US_S`](../../../uslib/products/whole_life/model.md), the U.S. whole life model in
+the same library, which is built around a guaranteed cash value schedule, three-factor
+dividends, paid-up additions, a dividend accumulation balance and policy loans. None of
+that machinery exists here — no `cv_pp`, no `div_*`, no `pua_*`, no `loan_bal` — and a
+lapse on either UK cell pays exactly nothing.
+
+### The bases must not be swapped
+
+Full underwriting restores select experience, so the UW cell takes an assured-lives
+shape. Guaranteed acceptance removes underwriting, so the O50 pool cannot be better than
+the population and self-selects worse; it takes a population shape with a **120%**
+anti-selection loading **[std]**. The CMI analyses non-underwritten whole of life
+separately from underwritten business for exactly this reason [R7].
+
+`mort_basis()` and `mort_loading()` are therefore **derived from `cell()`** rather than
+left as free parameters. Feeding either cell the other's basis produces
+plausible-looking but wrong margins, and the FCA's price differential between the two
+designs — £71.73 against £8.10 per £1,000 of cover [R2] — is the scale of that error.
+
+## The moratorium is a discontinuity, not a curve
+
+During the O50 cell's first twelve months, `t = 0 … 11`:
+
+- a **non-accidental** death returns `CumPrem(t)` — the premiums paid, **not** the cash
+  sum and **not** an annualized premium;
+- an **accidental** death pays the full cash sum from day one.
+
+From `t = 12` (the thirteenth policy month) the full cash sum becomes payable for any
+death, and expected death outgo jumps about **elevenfold** on the anchor cell: £0.91 at
+`t = 11` against £10.00 at `t = 12`. That step is the signature of the product and must
+not be smoothed — an annual-grid implementation has to split policy year 1 explicitly.
+
+Note where the year-one outgo actually comes from. At `t = 0` the blended benefit is
+`0.97 × £30 + 0.03 × £5,000 = £179.10`: five sixths of it is the small accidental tail
+paying the full cash sum, not the premium refund. An implementation that dropped the
+accidental split would understate year-one claims by about that much.
+
+**The accidental-multiplier variant** doubles the accidental benefit, but **only on and after
+the first anniversary** [S7]. Inside the moratorium the accidental benefit is already the
+full cash sum, so doubling it there — or applying the multiplier to all deaths — overstates
+outgo. `adb_multiplier()` is applied in exactly one place, `benefit_pp(t, "ACC")`, past the
+moratorium only.
+
+## Lapse pays nothing, which is the whole economics
+
+There is no surrender value at any duration on either cell [S1] [S4] [S5] [S7] [S9] [S10], so
+a lapse produces no cash flow at all: its entire effect is through `pols_if`. Every lapse
+therefore extinguishes a liability for nothing, the best estimate falls **monotonically**
+as assumed lapses rise, and the FCA records that without the continuing-payer
+cross-subsidy insurers would need to rely on lapses to remain profitable [R2].
+
+Two consequences are wired into the model rather than left as prose:
+
+**No lapse after premiums cease.** There is nothing left to stop paying once the O50 cell
+reaches cessation, so `lapse_rate(t)` is zero from `t = 240`, the first premium-free
+month, on the anchor. Applying a lapse decrement past cessation silently destroys
+liability, and the notes list it as a pitfall. The post-cessation period is pure outgo —
+the worked example's `t = 240` row shows premium income at zero while death outgo
+*rises*.
+
+**The pro-rata paid-up variant is a different product.** Once half the expected payments
+have been made, a would-be lapse converts to a **paid-up** policy at
+`SA × N_paid / N_expected` [S9] instead of forfeiting everything. That converts lapse
+profit into a retained pro-rata liability and collapses most of the lapse sensitivity —
+on the shipped points it takes the O50 anchor's total net cash flow from about −£41 to
+about −£418. It is a variant to model separately, never a small adjustment.
+
+It is carried as a **second population strand**:
+
+| Cells | What it holds |
+|---|---|
+| `pols_if(t)` | policies still on full cover at the start of month t — the notes' `l(t)`, and the column the worked example prints |
+| `pols_pu(t)` | paid-up policies |
+| `pu_benefit(t)` | the **aggregate paid-up cover** in force |
+| `pols_all(t)` | the sum, which is what the maintenance expense is carried on |
+
+Carrying the aggregate benefit alongside the count is what removes the need for a
+per-conversion cohort dimension: the paid-up payout depends on *when* the policy
+converted, but every paid-up policy thereafter rolls forward on the same survival factor,
+so the sum of their payouts satisfies the same recursion as the count. Death outgo on the
+strand is then simply `pu_benefit(t) × q_m(t)`.
+
+## The crossover
+
+On the O50 cell cumulative premiums eventually exceed the cash sum. `crossover_mth()`
+finds the month: on the anchor cell `t = floor(5000/30) = 166`, the month in which the
+167th premium is paid — **13 years 11 months** of premiums, which is the FCA's stylised
+example exactly [R2]. It returns `-1` where there is no crossover. Total premiums are capped at
+`P × T_cess` (£7,200 against a £5,000 cash sum), so a crossover exists only where the cash
+sum is below that cap; the underwritten anchor has none.
+
+It is **searched** rather than closed-form so that an escalating variant still resolves,
+and it is **reported rather than acted on**. The notes' crossover-aware lapse module,
+which raises lapse past the tipping point, is a pure stress dial: `lapse_crossover_beta`
+is 0 in the base run, and the FCA has seen no evidence that a significant proportion of
+customers reach the premium caps [R2].
+
+## `pols_maturity` means something different here
+
+The name is borrowed from the term models, but whole of life has **no maturity**. The
+cells is the population still alive when the projection is truncated at the limiting age,
+so it is a **truncation artefact** rather than a benefit, and it pays nothing. It exists
+so the roll-forward closes in the last month.
+
+`check_truncation()` asserts it is negligible, and that is the substantive statement: the
+shipped mortality tables reach 1 well before `omega_age = 120`, so the population is
+exhausted *inside* the projection rather than cut off by it. A limiting age set too low
+would drop liability off the end instead of merely rounding it.
+
+## Age last birthday
+
+This is the one model in the library on **ALB** rather than age nearest birthday: the
+underwritten cell's specimen defines entry age x as "before the (x+1)th birthday" [S10],
+which is ALB, and the over-50s documents price on "age at outset" without stating a basis
+**[std]**. All age lookups here are on that one basis.
+
+## Inputs are external files
+
+The three input CSVs live **in this directory**, beside `run.py` — not inside the model
+folder. `WOL_UK_S/` holds nothing but formulas:
+
+```
+products/whole_of_life/
+  model_point_table.csv        <- inputs live here
+  mort_table.csv
+  lapse_table.csv
+  run.py
+  model.md
+  product-spec.md              <- the documents this model implements
+  technical-notes.md
+  sources.md
+  WOL_UK_S/                   <- formulas only
+    __init__.py                   (model docstring)
+    _system.json
+    Data/__init__.py              (reads the CSVs, once per model)
+    Projection/__init__.py        (the by-policy projection)
+```
+
+This follows lifelib's `annuallife/TradLife_A`. `Projection` is parameterized by
+`point_id`, so the CSV readers live in an unparameterized **`Data`** Space and each file
+is read once per model rather than once per model point; a test counts the reads.
+
+| Reference | Cells | File |
+|---|---|---|
+| `model_point_file` | `model_point_table()` | `model_point_table.csv` |
+| `mort_table_file` | `mort_table()` | `mort_table.csv` |
+| `lapse_table_file` | `lapse_table()` | `lapse_table.csv` |
+
+Both the mortality and the lapse table are keyed by the **cell** as well as by the usual
+rating factors, for the reason above.
+
+| File | Contents | Provenance |
+|---|---|---|
+| `model_point_table.csv` | Seven model points. **Point 1 is the worked-example anchor cell** (O50 / F70 / non-smoker / £5,000 / £30.00 a month / cessation at 240 months); points 2–4 are the accidental-double, pro-rata paid-up value and RPI-increasing O50 variants; points 5–6 are the underwritten cell level and on the 5% increasing-cover variant; point 7 is an O50 male smoker on a longer cessation | anchor cell **[std]**, technical notes' worked example |
+| `mort_table.csv` | Annual mortality by basis × sex × smoker × age 18–120, capped at 1, with a `provenance` column | **[std]** throughout. The `population` rates are anchored so that `q(F, NS, 70) × 1.20 = 0.024` with 10% p.a. age progression — the notes' walk-through basis *exactly* — and the `assured` rates are anchored at `q(M, NS, 40) = 0.00090` on the same progression. Sex and smoker cells are flat factors. Neither basis is a published table |
+| `lapse_table.csv` | Annual lapse by cell and policy year: O50 8/6/4/4/4/4 %, UW 6/5/3/3/3/2 % | **[std]**; no public UK whole of life lapse study was retrieved, and on a product with no surrender value this is the single largest lever on the liability |
+
+The mortality table is a **[std]** construction with no separate "worked example" basis
+switch, because the notes' walk-through basis and the shipped population basis are the
+same object: the notes describe their `q(y) = 0.024 × 1.10^(y−1)` as "a 0.020
+population-style rate at 70 × the 120% anti-selection loading, with 10% p.a. age
+progression", so the shipped table *is* that, extended over the full age range and capped
+at 1. The worked example reproduces without any special-casing.
+
+## Sign convention, and reading the worked example
+
+`net_cf` is **income positive**, the notes' own sign and the library-wide one, so there
+is no outgo-positive `liability_cf` companion.
+
+One caveat for a reader checking the worked example by eye: **the notes' table omits
+expenses entirely**, "for clarity", and prints premium income and death outgo as separate
+positive columns. So `net_cf` will not equal any column of that table; the tests assert
+`premiums(t)` and `claims(t, "DEATH")` against it directly.
+
+## Naming
+
+Cells follow lifelib's `basiclife/BasicTerm_S` and `savings/CashValue_SE`: `pols_*` for
+policy counts, plural nouns for cash flows, `*_rate` for annual rates and `*_rate_mth`
+for monthly ones, `*_pp` for per-policy amounts, `claims(t, kind)` and
+`benefit_pp(t, kind)` with uppercase `kind` strings. The full symbol mapping lives in the
+`Projection` Space docstring. Three cases needed care:
+
+| Notes | Cells | Why |
+|---|---|---|
+| `l(t)` | `pols_if` / `pols_pu` / `pols_all` | The pro-rata paid-up variant splits the population into full-cover and paid-up strands; on every other model point the three coincide |
+| `SA` | `sum_assured` / `cover_pp` | A constant in the notes and a function of `t` here, because the escalating variants move it |
+| *(no analogue)* | `pols_maturity` | Borrowed from the term models but a **truncation artefact**, not a benefit — see above |
+
+## Standardizations used
+
+Everything in this list is **[std]**: both mortality bases and their sex/smoker factors;
+the 120% anti-selection loading and the 100% assured factor; the mortality improvement
+dial (zero in base, a flat annual rate as the proxy for a subscriber-restricted CMI
+projections model); both lapse tables; the accidental share of deaths (3%) and the
+suicide share of year-one deaths (1%); premium cessation at the anniversary on or after
+90; the 5% increasing-cover pick; the flat 3% RPI snapshot; full escalation take-up (the
+three-declines rule cannot be represented in a deterministic run and is not implemented);
+the crossover lapse stress dial; the assumption that **all** would-be lapses convert once
+the pro-rata paid-up halfway point is passed; acquisition £150 / £300 and maintenance £30 /
+£50 a year inflating at 3%; initial commission at 25% of first-year premiums; and
+death-before-lapse as the processing order.
+
+Deliberately excluded, per the notes: terminal illness acceleration (it pays the same
+amount earlier and is **not** an additional decrement — modelling it as one would
+double-count), claims interest at BoE − 0.5%, premium reduction options, payment holidays,
+and the anti-selective milestone-benefit increases on the underwritten cell.
+
+## Tests
+
+`tests/test_whole_of_life_uk.py` asserts all eleven rows of the notes' worked example to
+the penny and the in-force column to five decimals at the same `t` (0-based, keyed
+`0, 5, 11, 12, …, 240`), the moratorium discontinuity between `t = 11` and `t = 12` and
+its size, the accidental split's share of year-one outgo, the crossover at `t = 166`,
+that lapse pays nothing and stops at cessation (`t = 240`), both escalation variants, the
+pro-rata paid-up strand and its effect on the liability, the two mortality bases against
+each other, that the truncation residual is negligible, and that `result_cf()` is
+indexed `0 … proj_len() − 1`.
+
+```bash
+python -m pytest tests -q
+```
+
+<!-- BEGIN generated citation links -- regenerate with tools/gen_citation_links.py -->
+[R2]: #uklib-whole_of_life-r2
+[R7]: #uklib-whole_of_life-r7
+[REG-R22]: #uklib-reg-r22
+[std]: #uklib-std
+<!-- END generated citation links -->
+
+
+--- product docs technical-notes.md ---
+# Technical Notes
+
+**Status:** Draft, 2026-08-03 (all cited sources accessed 2026-08-03; see `sources.md`).
+
+**Scope note.** These notes specify a reference liability cash flow projection model for the
+standardized composite product defined in `product-spec.md` (same directory). This is not any
+single insurer's product. [S#]/[R#] tags refer to the source list in
+`_research/whole-of-life.md` via `sources.md`; [REG-R#] tags refer to the cross-product
+reference library `references/regulatory-and-actuarial-references.md` (its own
+R-numbering; research provenance in `_research/regulatory-actuarial.md`). **[std]** marks
+standardizations introduced for the reference implementation; [unverified] marks claims not
+confirmed against a retrieved document. Parameter values are identical to those in
+`product-spec.md`. Two cells share one engine:
+
+- **RefWOL-UW** (underwritten guaranteed; the chassis-carrier pattern [S10]) — anchor: male,
+  entry age 40, non-smoker, £150,000 sum assured, level cover, £101.25/month **[std]**.
+- **RefWOL-O50** (over-50s guaranteed acceptance; the direct-sold pattern [S1] [S4]) — anchor:
+  entry age 70 **[std]**, non-smoker, £30/month, £5,000 cash sum ([R2] stylised pair).
+
+Neither cell carries any account value, unit fund, or surrender value [S1] [S4] [S7] [S9] [S10]:
+both are **pure-decrement protection models** — the projection is premiums in, death benefits
+and expenses out, weighted by survivorship. This is the deliberate contrast with the US
+cash-value whole life chassis (no CSV schedule, no dividends, no loans).
+
+---
+
+## Model scope and conventions
+
+- **Purpose.** Project gross best-estimate liability cash flows (premium income, death
+  outgo, expenses; no surrender outgo exists) for single-policy model points of the two
+  cells, on a monthly grid. Reserves, discounting, risk margin and capital are pointed to,
+  not computed (see Valuation and reserve pointers).
+- **Projection frequency.** Monthly **[std]**. Premiums are monthly Direct Debit in the O50
+  cell [S1] [S4] [S7] [S9] and monthly or annual in the UW cell [S10]; monthly is the natural grid.
+- **Time index [std].** The policy month `t` is 0-based: `t = 0` is the first policy month
+  (the issue month), month `t` runs from time `t` to time `t + 1`, and the frame is
+  `t = 0, 1, …, proj_len − 1` with `proj_len = 12 × (ω − entry_age)` the number of projected
+  months (ω = 120 the limiting age). The policy year is the contractual 1-based label
+  `y = floor(t/12) + 1`; anniversaries fall at `t = 12, 24, …`.
+- **Timing conventions [std].** Premiums (and premium-linked commission) at the beginning of
+  the policy month (BOM); deaths during the month resolved at end of month (EOM) against the
+  BOM in-force; lapses at EOM after deaths (death-before-lapse order). Escalation steps
+  (increasing cover, RPI variants) apply at policy anniversaries [S4] [S10]. Annual-grid
+  implementations must preserve the moratorium boundary between `t = 11` and `t = 12`.
+- **Age basis.** Age last birthday (ALB) **[std]**. Rationale: the UW chassis defines entry
+  age x as "before the (x+1)th birthday" [S10], which is ALB; the O50 documents price on "age at
+  outset" without stating a basis [S1]. All age lookups in this model are ALB.
+- **Currency / units.** GBP. Sum assured in £; premiums in £/month; mortality and lapse
+  rates dimensionless per annum, converted to monthly as q_m = 1 − (1 − q)^(1/12) **[std]**.
+- **Model points.** Single-policy expected-value projection: survivorship probabilities
+  multiply per-policy cash flows. No aggregation logic here. Aggregation caps across
+  same-insurer policies (£10,000/£18,000, £100/month [S1] [S4] [S9]) are immaterial to a
+  per-policy model.
+- **Claims settlement.** Immediate at EOM of the death month **[std]**; contractual claims
+  interest (BoE base − 0.5%, floor 0.5% p.a., between death and payment [S1] [S9]) is
+  excluded as a settlement-lag refinement, not a liability driver.
+- **Rounding.** Full precision carried; cash flows reported to pence **[std]**.
+
+---
+
+## Model point attributes
+
+| Attribute | Type | Example (O50 anchor) | Example (UW anchor) |
+|---|---|---|---|
+| `cell` | enum {O50, UW} | O50 | UW |
+| `entry_age` | int (ALB) | 70 | 40 |
+| `sex` | enum {M, F} | F **[std]** (pick for the anchor cell; attribute carried for basis lookup — O50 pricing itself does not rate by sex in the fetched documents, which state age and smoker status as the rate factors [S1] [S4]) | M |
+| `smoker` | enum {NS, S} | NS | NS (the chassis 3-state definition [S10] collapsed to 2 **[std]**) |
+| `sum_assured` | currency (£) | 5,000 | 150,000 |
+| `monthly_premium` | currency (£/month) | 30.00 | 101.25 **[std]** |
+| `escalation` | enum {level, fixed_5pct, rpi} | level | level (fixed_5pct variant) |
+| `cessation_months` | int (∞ for UW) | 240 (anniversary on/after 90th birthday **[std]**) | none — premiums payable for life [S10] |
+| `moratorium_months` | int | 12 [S1] [S4] [S7] [S9] | 0 (suicide-only clause instead [S10]) |
+| `variant_adb_2x` | bool (accidental multiplier, one plan [S7]) | false | n/a |
+| `variant_paid_up` | bool (pro-rata paid-up value, one plan [S9]) | false | n/a |
+| `variant_rpi_increasing` | bool (RPI indexation, one plan [S4]) | false | n/a |
+| `issue_date` | date | t = 0 | t = 0 |
+
+---
+
+## State variables
+
+| Variable | Description | Updated |
+|---|---|---|
+| `l(t)` | In-force probability at the start of month t (= end of month t−1); l(0) = 1 | monthly (deaths, lapses) |
+| `CumPrem(t)` | Cumulative premiums paid to end of month t (year-1 refund base; crossover tracking) | monthly |
+| `N_paid(t)` | Count of monthly payments made (pro-rata paid-up numerator [S9]) | monthly |
+| `SA(t)` | Current sum assured / cash sum (escalating variants) | anniversaries |
+| `P(t)` | Current monthly premium (escalating variants; 0 after cessation) | anniversaries / cessation |
+| `paid_up` | Pro-rata paid-up state: policy premium-free with reduced payout PU [S9] | on qualifying lapse |
+| `PU` | Paid-up payout = SA x N_paid / N_expected (pro-rata paid-up variant) [S9] | on paid-up conversion |
+| `in_moratorium(t)` | Indicator t < 12 (O50) | monthly |
+| `attained_age(t)` | entry_age + floor(t/12) (ALB) | monthly |
+
+---
+
+## Assumption inputs
+
+Three classes are distinguished explicitly.
+
+### (a) Contractual / guaranteed elements (cited)
+
+| Input | Value | Basis |
+|---|---|---|
+| Premium level at issue | Fixed at outset by age and smoker status (O50 [S1] [S4]) / full underwriting (UW [S10] [S11]); guaranteed never to increase [S1] [S4] [S7] [S9] [S10] | anchors: £30/month for £5,000 at 70 [R2]; £101.25/month for £150,000 at 40 **[std]** |
+| O50 moratorium | 12 months; non-accidental death → return of premiums paid (no interest stated); accidental death → full cash sum from day 1 | [S1] [S4] [S7] [S9] |
+| O50 premium cessation | Anniversary on/after 90th birthday; cover continues | [S4] [S5] [S9]; pick **[std]** |
+| UW terminal illness | Sum assured accelerated on 12-month prognosis; pays once, policy ends | [S10] [S12] |
+| UW suicide clause | Suicide/intentional self-inflicted injury within 12 months of start (or increase) → refund of premiums for that cover | [S10] [S11] |
+| UW escalation (variant) | SA +5%/year, premium +10%/year (2% premium per 1% cover) | [S10]; 5% pick **[std]** |
+| O50 RPI variant (one plan) | Cash sum +RPI (floor 0%, cap 10%); premium +RPI x 1.5 (cap 15%); freeze on first declined increase; cash-sum indexation continues post-90 | [S4] |
+| Pro-rata paid-up value (one plan's variant) | If N_paid >= N_expected/2 at premium stop: paid-up payout = SA x N_paid/N_expected; else cancellation with nothing | [S9] |
+| Arrears | 60 days to make good; death in window → claim reduced by unpaid amounts; then lapse with no value | [S4] [S9]; pick **[std]** |
+| Surrender value | None at any time, either cell | [S1] [S4] [S5] [S7] [S9] [S10] |
+
+### (b) Insurer-discretionary current elements
+
+**This class is nearly empty — the defining feature of both modern cells.** Premiums are
+guaranteed [S1] [S4] [S7] [S9] [S10]; there are no bonus rates, no reviewable premiums, no
+unit-linked charges, no asset shares and no MVRs in either cell (those mechanisms belong to
+with-profits and unit-linked business, out of scope here). The discretionary layer reduces
+to:
+
+- **New-business rate tables.** Insurers do not publish full premium rate tables (research
+  file gap); only quote anchors exist (£20/month at 50 NS → £5,694 [S2]; £25/month NS →
+  £7,643/£6,046/£3,701/£1,893 at 50/60/70/80 [S6]) plus the FCA per-£1,000 averages (£71.73
+  O50, £8.10 underwritten) [R2]. The model takes premium as a model-point input; any shipped
+  rate table is a **[std]** snapshot calibrated to these anchors.
+- **Claims interest rate.** Contractual formula, BoE-base-linked (base − 0.5%, floor 0.5%)
+  [S1] [S9]; excluded from the base model **[std]** (conventions).
+- **Legacy variation only:** the unit-linked reviewable design's review basis (mortality
+  charge scale, review outcomes) is insurer-discretionary [S15]; it is documented as a
+  closed-book variation, not modeled.
+
+### (c) Behavioral / experience assumptions (modeler's view)
+
+CMI access is honestly restricted: current tables and the Projections Model are limited to
+Authorised Users/Subscribers; older publications are free — so a reference basis must be a
+**[std]** proxy shaped like the named tables, and cannot redistribute current qx values
+[REG-R22] [R7].
+
+| Input | Recommended public basis | Basis tags |
+|---|---|---|
+| UW mortality | Assured-lives shape: CMI "00" series permanent assurances AMC00/AMS00/AMN00, AFC00/AFS00/AFN00 (publicly downloadable; the latest published assured-lives whole of life base tables) x A/E factor 100% **[std]**; AM92/AF92 as the teaching-table alternative shape | [R6] [R7] [REG-R24]; factor **[std]** |
+| O50 mortality | Population-level: ONS national life tables qx (single year of age, sex; freely downloadable under OGL) x anti-selection loading 120%, level across durations **[std]** | [REG-R32]; loading **[std]** (see below) |
+| Mortality improvement | None in base **[std]**; sensitivity: "CMI_20xx with long-term rate p% [std]" is the market-standard expression, but the model is subscriber-restricted — a flat 1% p.a. improvement is the [std] sensitivity proxy | [REG-R30] [REG-R22] |
+| O50 accidental-death share of year-1 deaths | 3% **[std]** — accidental deaths are a small minority at 70+; no public split was found (research gap) | **[std]** |
+| UW suicide share of year-1 deaths | 1% **[std]** — refund instead of sum assured; immaterial, carried for completeness | **[std]** |
+| Terminal illness acceleration (UW) | Model TI claims as deaths accelerated by 6 months on average; base model ignores the acceleration (pays at death) **[std]** | timing **[std]**; benefit [S10] |
+| Lapse | [std] tables below; no public UK WoL lapse study was retrieved (research gap); the FCA documents the lapse-supported dependence qualitatively | [R2]; tables **[std]** |
+| Expenses | O50: acquisition £150/policy + commission 25% of year-1 premiums **[std]**; maintenance £30/policy/year inflating 3% p.a. **[std]**. UW: acquisition £300/policy + initial commission **[std]**; maintenance £50/policy/year inflating 3% **[std]**. Commission existence per one plan's disclosure (intermediary "paid by commission as a percentage of total annual premium" [S1]); all levels **[std]** | [S1]; levels **[std]** |
+
+**Why the O50 basis is population-plus-loading, not assured lives.** Guaranteed acceptance
+removes underwriting, so the pool cannot be better than population and self-selects worse:
+the CMI is analysing *non-underwritten* whole of life experience separately from underwritten
+— direct recognition of the anti-selection distinction [R7] — and the FCA's price
+differential (£71.73 vs £8.10 per £1,000) reflects guaranteed-acceptance anti-selection,
+older entry ages and shorter durations [R2]. No insurer discloses its guaranteed-acceptance
+pricing basis (expected — proprietary; research file gap), so the 120% loading on ONS
+population rates is a **[std]** placeholder to be calibrated; population mortality is itself
+heavier than insured experience [REG-R32], so the loading is deliberately modest. The UW cell
+uses an assured-lives shape ("00" series [R6]) because full underwriting restores select
+experience.
+
+Reference base lapse tables **[std]** (annual rates; shapes are drafting constructions —
+no public product-specific study; replace with experience):
+
+| Policy year | 1 | 2 | 3–5 | 6+ | after premium cessation |
+|---|---|---|---|---|---|
+| O50 `w_base` | 8% | 6% | 4% | 4% | 0% (no premiums due — no lapse) |
+| UW `w_base` | 6% | 5% | 3% | 2% | n/a (premiums for life) |
+
+---
+
+## Cash flow components and recursions
+
+### Notation (defined once, used throughout)
+
+`product-spec.md` states the same mechanics in **contractual** month numbering, where the
+issue month is month 1: its `t` is this `t + 1`, so its `t <= 12` is this `t < 12`, its
+`CumPrem(t) = P x min(t, T_cess)` is this `P x min(t + 1, T_cess)`, and its crossover at
+month 167 is this `t* = 166`.
+
+| Symbol | Meaning |
+|---|---|
+| t | policy month, 0-based: t = 0, 1, …, proj_len − 1 (t = 0 the issue month); y = policy year = floor(t/12) + 1 |
+| a(t) | attained age (ALB) = entry_age + floor(t/12) |
+| P(t) | monthly premium due at BOM of month t (0 after cessation / in paid-up state) |
+| SA(t) | sum assured / cash sum in month t (constant unless escalating variant) |
+| T_cess | number of premium-paying months from start (O50: to anniversary on/after 90th birthday; anchor 240): premiums due while t < T_cess, none from t = T_cess; ∞ for UW |
+| CumPrem(t) | Σ_{s<=t} P(s) |
+| q(y) | annual mortality rate for policy year y (basis per cell, class (c)) |
+| q_m(y) | monthly mortality = 1 − (1 − q(y))^(1/12) **[std]** |
+| w(y), w_m(y) | annual / monthly lapse rates, w_m = 1 − (1 − w)^(1/12) **[std]** |
+| δ_acc | accidental share of year-1 deaths (O50), 0.03 **[std]** |
+| δ_su | suicide share of year-1 deaths (UW), 0.01 **[std]** |
+| l(t) | in-force probability at the start of month t (= end of month t−1); l(0) = 1 |
+| DB_na(t), DB_ac(t) | death benefit for non-accidental / accidental death in month t (O50) |
+| k_adb | accidental multiplier after year 1: 1 (base) or 2 (one plan's variant [S7]) |
+| E[·] | expectation over decrements (survivorship weighting) |
+
+Dimensional check: premiums and benefits are £; q_m, w_m, δ are dimensionless; every expected
+cash flow below is £ per month per policy issued.
+
+### Monthly processing order (both cells) **[std]**
+
+At month t (t = 0, 1, …) while in force and not paid-up, with l(t) the in-force at its start:
+
+1. BOM: premium P(t) received if t < T_cess (O50) or always (UW); commission/premium
+   expense deducted as an expense flow, not from any fund (there is no fund).
+2. BOM: maintenance expense for the month.
+3. Anniversary (t ≡ 0 mod 12, t > 0): apply escalation to SA and P (variants only)
+   [S4] [S10].
+4. EOM: deaths at rate q_m(y) applied to l(t); benefit per the rules below.
+5. EOM: lapses at rate w_m(y) applied to survivors of step 4; death-before-lapse **[std]**.
+   In the pro-rata paid-up variant a "lapse" with N_paid >= N_expected/2 converts to paid-up
+   (state change, no cash flow) instead of termination [S9].
+6. Update l(t+1) = l(t) x (1 − q_m(y)) x (1 − w_m(y)), from l(0) = 1.
+
+Paid-up policies (the pro-rata paid-up variant) and post-cessation O50 policies skip steps 1
+and 5 (no premiums due, so no lapse decrement **[std]**) and continue steps 2, 4, 6 with
+w_m = 0. Step 3 is also skipped, with one exception: in the RPI-increasing variant the cash
+sum continues to index at anniversaries after premiums cease at 90 [S4] (the premium step,
+being zero, stops).
+
+### RefWOL-O50 recursions
+
+Premiums (level base design):
+
+    P(t) = P x 1{t < T_cess},        CumPrem(t) = P x min(t + 1, T_cess)
+
+(the month-t premium is paid at its start, so t + 1 premiums have been paid by the end of
+month t; N_paid(t) = min(t + 1, T_cess) likewise). Death benefit split during the 12-month
+moratorium, policy months t = 0 … 11 [S1] [S4] [S7] [S9]:
+
+    DB_na(t) = CumPrem(t)   if t <  12          (return of premiums paid, no interest)
+             = SA           if t >= 12
+    DB_ac(t) = SA           if t <  12          (full cash sum from day 1)
+             = k_adb x SA   if t >= 12          (k_adb = 2: one plan's variant [S7])
+
+Expected cash flows in month t (per policy issued):
+
+    E[premium](t) = l(t) x P(t)
+    E[death outgo](t) = l(t) x q_m(y) x [ (1−δ_acc) x DB_na(t) + δ_acc x DB_ac(t) ]   if t <  12
+                      = l(t) x q_m(y) x [ (1−δ_acc) + δ_acc x k_adb ] x SA           if t >= 12
+    E[expenses](t) = l(t) x [maintenance(t)] + commission/acquisition at their BOM timing
+
+(with k_adb = 1 the post-moratorium death outgo is simply l(t) q_m SA). Lapse generates
+**no cash flow**: there is no surrender value [S1] [S4] [S5] [S7] [S9] — its entire effect is
+through l(t). That is the arithmetic meaning of "lapse-supported": every lapse extinguishes
+a paid-up-style liability for nothing, and the FCA records that without the continuing-payer
+cross-subsidy "insurers would need to rely on lapses to remain profitable" [R2].
+
+Crossover (tipping point): cumulative premiums first exceed the cash sum at
+
+    t* = floor(SA / P)    (0-based month, level premiums, t* < T_cess)
+
+i.e. the month in which the (floor(SA/P) + 1)-th premium is paid. Anchor: t* = floor(5000/30)
+= 166, the 167th monthly premium — 13 years 11 months of premiums, reproducing the FCA's
+stylised example exactly [R2]. Total premiums payable are capped at P x T_cess (anchor: £7,200 vs
+£5,000 cash sum). A crossover exists iff SA < P x T_cess; the FCA notes entrants at 79–80 are
+most exposed and that the majority of policies still pay out more than premiums paid [R2].
+
+Pro-rata paid-up variant [S9]: on premium stop at month t with N_paid(t) >= N_expected/2
+(N_expected = T_cess):
+
+    PU = SA x N_paid(t) / N_expected        (worked example: 180/240 x £3,500 = £2,625 [S9])
+
+thereafter DB_na = DB_ac = PU (the moratorium is long past), premiums 0, lapse 0 **[std]**.
+
+RPI-increasing variant (one plan [S4]), r_y = RPI inflation for year y:
+
+    SA(y+1) = SA(y) x (1 + min(max(r_y, 0), 0.10))
+    P(y+1)  = P(y)  x (1 + min(max(1.5 x r_y, 0), 0.15))       while y < cessation
+    SA continues to index after premiums cease at 90; first declined increase freezes both
+    (premium step floored at 0 **[std]** — [S4] defines an increase only, no decrease).
+
+### RefWOL-UW recursions
+
+Premiums guaranteed level (base): P(t) = P for all t; no cessation age [S10]. Escalating
+variant (5% **[std]**), applied at anniversaries [S10]:
+
+    SA(y) = SA_0 x 1.05^(y−1),      P(y) = P_0 x 1.10^(y−1)
+
+Death/terminal-illness benefit: the sum assured is paid once on death or earlier terminal
+illness diagnosis (12-month prognosis), and the policy ends [S10] [S12]. The base model pays
+SA(y) at death (TI acceleration ignored **[std]**; a TI module would move a fraction of
+claims ~6 months earlier **[std]** with no change in amount). Suicide within 12 months
+refunds premiums [S10]:
+
+    E[death outgo](t) = l(t) x q_m(y) x [ (1−δ_su) x SA(y) + δ_su x CumPrem(t) ]   if t <  12
+                      = l(t) x q_m(y) x SA(y)                                      if t >= 12
+
+Lapse (2 months' unpaid premiums, no reinstatement [S10]) again generates no cash flow — no
+cash-in value at any time [S10] — and only reduces l(t). Milestone-benefit exercises and
+requested increases are out of scope (they would step SA and P; anti-selection flagged in
+model risks) [S10] [S12].
+
+### Cash flow outputs (per policy issued, month t)
+
+| Cash flow | Formula | Sign |
+|---|---|---|
+| Premium income | l(t) x P(t) | + |
+| Death outgo | per cell formulas above | − |
+| Acquisition expense + initial commission | at t = 0 (and commission % x premiums in policy year 1, t = 0 … 11, O50) **[std]** | − |
+| Maintenance expense | l(t) x (annual maintenance / 12) x (1.03)^(y−1) **[std]** | − |
+| Surrender outgo | **none — identically zero in both cells** [S1] [S4] [S7] [S9] [S10] | — |
+| Claims interest | excluded **[std]** (contractual BoE−0.5% floor 0.5% between death and payment [S1] [S9]) | — |
+
+---
+
+## Policyholder behavior modeling
+
+All dynamic formulas are **[std]** reference constructions; no public UK whole of life
+lapse/persistency study was retrieved (research gap), so shapes are drafting assumptions
+with the qualitative anchors cited.
+
+- **Base lapse [std].** Duration-declining tables above; converted monthly. Rationale for the
+  declining shape: sunk premiums with zero surrender value and (O50) the approaching
+  paid-out-in-full status discourage late lapse.
+- **Moratorium-completion effect (O50) [std].** No extra lapse spike when the moratorium
+  ends at t = 12: the
+  moratorium gives no incentive to lapse (lapsing returns nothing at any time). The year-1
+  rate is set highest instead (affordability/buyer's-remorse attrition; the 30-day
+  cooling-off with full refund [S1] [S4] is modeled as never-issued business, out of scope).
+- **Crossover-aware lapse (O50) [std].** Sensitivity module, off in base:
+  `w(t) = w_base(y) x (1 + β x 1{CumPrem(t) > SA})`, β = 0.5. Rationale: Consumer Duty
+  communications must enable informed choice about the over-payment risk [R2], which could
+  raise post-tipping-point lapses; the FCA has seen no evidence that a significant proportion
+  of customers reach the premium caps [R2]. β is a pure stress dial.
+- **Pro-rata paid-up selection (one plan's variant) [std].** Once N_paid >= N_expected/2, all
+  would-be lapses convert to paid-up (rational: forfeiture is strictly dominated; mechanics
+  per [S9]); before the halfway point, lapse means total loss, so the base w applies. This
+  converts lapse profit into a retained pro-rata liability — the variant exists precisely to
+  remove the forfeiture cliff, and materially weakens lapse support (sensitivity mandatory).
+- **Premium reduction options [std].** One-off reductions (three of the O50 plans
+  [S1] [S4] [S9]) are not modeled; they are economically a partial lapse with proportionate
+  SA reduction.
+- **Escalation opt-out (UW variant) [std].** Increasing-cover holders decline an increase
+  with probability 10% per anniversary; three declines remove the option [S10]; base model
+  assumes full take-up.
+- **Payment holidays (one plan [S9])** are ignored **[std]** (≤ 12 months' premiums deferred or
+  netted; second-order).
+
+---
+
+## Worked example
+
+RefWOL-O50 anchor cell: entry age 70 (ALB), non-smoker, P = £30/month, SA = £5,000, T_cess =
+240 months (anniversary on/after 90th birthday **[std]**), base design (k_adb = 1, no
+pro-rata paid-up value). Illustrative walk-through basis **[std]** (placeholder, not attributable to any
+table): q(y) = 0.024 x 1.10^(y−1) — i.e. a 0.020 population-style rate at 70 x the 120%
+anti-selection loading, with 10% p.a. age progression; lapse 8%/6%/4%/4% (years 1/2/3–5/6+),
+0 after cessation; δ_acc = 3%. Monthly rates: q_m(1) = 1 − (1−0.024)^(1/12) = 0.0020223;
+w_m(1) = 1 − (1−0.08)^(1/12) = 0.0069244. Expenses omitted from the table for clarity.
+`E[death outgo](t)` = l(t) x q_m x (0.97 x DB_na + 0.03 x DB_ac) for t < 12, and
+l(t) x q_m x 5,000 thereafter. All £, full precision carried, displayed rounded. Rows are
+labelled by the 0-based policy month t; y = floor(t/12) + 1 is the policy year.
+
+| t | y | CumPrem | DB non-acc | DB acc | l(t) | E[premium] | E[death outgo] |
+|---|---|---|---|---|---|---|---|
+| 0 | 1 | 30.00 | 30.00 | 5,000 | 1.00000 | 30.00 | 0.36 |
+| 5 | 1 | 180.00 | 180.00 | 5,000 | 0.95613 | 28.68 | 0.63 |
+| 11 | 1 | 360.00 | 360.00 | 5,000 | 0.90601 | 27.18 | 0.91 |
+| 12 | 2 | 390.00 | 5,000.00 | 5,000 | 0.89792 | 26.94 | 10.00 |
+| 23 | 2 | 720.00 | 5,000.00 | 5,000 | 0.82785 | 24.84 | 9.22 |
+| 59 | 5 | 1,800.00 | 5,000.00 | 5,000 | 0.66359 | 19.91 | 9.88 |
+| 119 | 10 | 3,600.00 | 5,000.00 | 5,000 | 0.42564 | 12.77 | 10.31 |
+| 165 | 14 | 4,980.00 | 5,000.00 | 5,000 | 0.27420 | 8.23 | 9.85 |
+| 166 | 14 | 5,010.00 | 5,000.00 | 5,000 | 0.27131 | 8.14 | 9.74 |
+| 239 | 20 | 7,200.00 | 5,000.00 | 5,000 | 0.09992 | 3.00 | 6.57 |
+| 240 | 21 | 7,200.00 | 5,000.00 | 5,000 | 0.09828 | 0.00 | 7.16 |
+
+Trace, t = 0: E[death] = 1.0 x 0.0020223 x (0.97 x 30 + 0.03 x 5,000) = 0.0020223 x 179.10
+= £0.36 — the year-1 death outgo is dominated by the small accidental tail paying the full
+cash sum, not the premium refund. Trace, t = 12 (the thirteenth policy month): the moratorium
+ends and the full £5,000 becomes payable for any death: E[death] = 0.89792 x 0.0022271 x
+5,000 = £10.00 (q(2) = 0.0264 → q_m = 0.0022271) — a ~11x jump in expected death outgo
+between t = 11 and t = 12, the signature discontinuity of this product. t = 166 is the
+crossover: CumPrem = £5,010, the 167th premium, first exceeds the £5,000 cash sum (13 years
+11 months of premiums, reproducing [R2]). t = 240: premiums have ceased (E[premium] = 0) but
+death outgo continues — and rises, because lapses stop **[std]** and mortality steps up at
+the year-21 anniversary; the post-cessation period is pure outgo, funded by the
+pre-cessation premium margins and lapse releases.
+
+---
+
+## Valuation and reserve pointers
+
+This library projects gross best-estimate liability cash flows; valuation layers consume
+them and are cited, not reproduced:
+
+- **Solvency UK best estimate.** The best estimate is the probability-weighted average of
+  future cash flows discounted at the relevant risk-free term structure, on realistic
+  assumptions, gross of reinsurance (PRA Rulebook Technical Provisions 3.1) [REG-R1] —
+  exactly what this model's expected cash flows feed. Technical provisions = best estimate +
+  risk margin, market-consistent (2.3, 2.4) [R3] [REG-R1].
+- **Risk margin.** Cost-of-capital method at 4% (Solvency UK rate, effective 31 December
+  2024 definitions) [R3], with the life-business risk-tapering factor lambda = 0.9 (floor
+  0.25) from SI 2023/1346 [REG-R4]. Requires an SCR runoff — cited-not-specified.
+- **Solvency UK frame.** Assimilated Solvency II law was revoked 31 December 2024 and
+  restated into PRA rules effective the same date; the PRA Rulebook, not EU text, is the
+  operative source [R4]. Legacy back-books (the unit-linked variation [S15]) may carry TMTP,
+  which adjusts technical provisions, not projected cash flows [REG-R3].
+- **Realistic-lapse warning.** A best estimate on realistic assumptions [REG-R1] *embeds the
+  lapse-support profits*: raising assumed lapses lowers the BEL of the O50 cell. The FCA's
+  articulation of the reliance on lapses [R2] makes lapse the assumption to govern hardest
+  (TAS 100 justified-assumptions discipline [R8]).
+- **IFRS 17.** UK-adopted IFRS 17 (adopted 16 May 2022, effective 1 January 2023, replacing
+  IFRS 4) applies to IFRS reporters [REG-R38]; the fulfilment-cash-flow engine consumes the
+  same projections with different discounting/aggregation layers.
+- **Professional standards.** TAS 100 v2.0 (effective 1 July 2023) applies to all UK
+  technical actuarial work including this modeling [R8]; TAS 200: Insurance v2.0 (effective
+  1 January 2025) applies additionally to insurance technical actuarial work [REG-R34].
+
+---
+
+## Key sensitivities and model risks
+
+Dominant assumptions, in order, for a guaranteed-acceptance (O50) block:
+
+1. **Lapse — sensitivity analysis mandatory.** With no surrender value, every lapse is a
+   pure profit release; the FCA itself records the reliance on lapses for profitability [R2].
+   BEL is monotonically decreasing in lapse rates; run at 0.5x / 1x / 2x base lapse and at
+   zero lapse (the conduct-stress floor). The pro-rata paid-up variant [S9] converts
+   post-halfway lapses into paid-up liabilities and collapses most of the lapse sensitivity —
+   model it as a separate variant, never as a small adjustment.
+2. **Guaranteed-acceptance mortality and anti-selection.** The 120% x ONS loading is a [std]
+   placeholder; the true basis is proprietary and the CMI's non-underwritten whole of life
+   analysis was pending as of the fetched announcement [R7] [REG-R32]. Year-one anti-selection
+   interacts with the moratorium: the refund design exists precisely because year-1
+   non-accidental mortality is anti-selected.
+3. **Longevity past the crossover and past cessation.** Post-90 the policy is pure outgo;
+   improvement assumptions (CMI_20xx-style, subscriber-restricted [REG-R30]) directly
+   lengthen it. For the UW cell, whole-of-life duration makes the liability improvements- and
+   discount-dominated.
+4. **Expense inflation vs fixed premiums.** Premiums are small (£30/month anchor) and level;
+   maintenance expenses inflate. The expense margin erodes mechanically — a per-policy
+   expense assumption error compounds over 20+ year horizons.
+5. **Escalation take-up (UW variant).** Premium escalates at 2x the benefit rate [S10]; the
+   variant is premium-margin-accretive but lapse-sensitive (escalating premiums into fixed
+   incomes); opt-out behavior (three declines end the option [S10]) is unobserved **[std]**.
+
+Known modeling pitfalls:
+
+- **Moratorium boundary.** The discontinuity between t = 11 and t = 12 (~11x jump in
+  expected death outgo in the worked example) must not be smoothed by annual-grid
+  interpolation; if projecting annually, split year 1 explicitly.
+- **Refund base.** The year-1 non-accidental benefit is *cumulative premiums paid*, not the
+  cash sum and not an annualized premium; with the arrears rule, claims in the 60-day window
+  are further reduced by unpaid amounts [S9].
+- **Lapse after cessation.** There are no premiums to stop paying after T_cess; applying a
+  lapse decrement there silently destroys liability. Set w = 0 post-cessation **[std]** (and
+  in paid-up states).
+- **Accidental-multiplier double-count.** The 2x applies to *accidental* death on/after the
+  first anniversary only [S7]; applying it in year 1 (where accidental already pays 1x SA in
+  the base plans, and that variant's own year-1 accidental benefit is 1x the cash sum [S7])
+  or to all deaths overstates outgo.
+- **Anti-selective options (UW).** Milestone-benefit increases without underwriting [S10]
+  and smoker-status reviews [S10] are exercised against the office; excluding them is a
+  [std] scope choice that understates tail risk on large-sum business.
+- **Terminal illness timing (UW).** TI pays the same amount earlier; ignoring acceleration
+  understates the present value slightly. Do not model TI as an *additional* decrement —
+  it accelerates the death benefit, it does not add one [S10] [S12].
+- **Basis mixing.** The O50 cell uses a population-plus-loading basis, the UW cell an
+  assured-lives shape [R6] [REG-R32]; feeding either cell the other's basis produces
+  plausible-looking but wrong margins (the FCA's £71.73 vs £8.10 differential [R2] is the
+  scale of the error).
+- **Claims interest.** Excluded [std]; if added, it is a settlement-lag uplift at BoE − 0.5%
+  (floor 0.5%) on death claims [S1] [S9], not a discounting change.
+
+<!-- BEGIN generated citation links -- regenerate with tools/gen_citation_links.py -->
+[R2]: #uklib-whole_of_life-r2
+[R3]: #uklib-whole_of_life-r3
+[R4]: #uklib-whole_of_life-r4
+[R6]: #uklib-whole_of_life-r6
+[R7]: #uklib-whole_of_life-r7
+[R8]: #uklib-whole_of_life-r8
+[REG-R1]: #uklib-reg-r1
+[REG-R22]: #uklib-reg-r22
+[REG-R24]: #uklib-reg-r24
+[REG-R3]: #uklib-reg-r3
+[REG-R30]: #uklib-reg-r30
+[REG-R32]: #uklib-reg-r32
+[REG-R34]: #uklib-reg-r34
+[REG-R38]: #uklib-reg-r38
+[REG-R4]: #uklib-reg-r4
+[std]: #uklib-std
+[unverified]: #uklib-unverified
+<!-- END generated citation links -->
+
+
+=== FORMULA CODE ===
+--- code: space Data (with cell docstrings and comments) ---
+# modelx: pseudo-python
+# This file is part of a modelx model.
+# It can be imported as a Python module, but functions defined herein
+# are model formulas and may not be executable as standard Python.
+
+
+from modelx.serialize.jsonvalues import *
+
+_formula = None
+
+_bases = []
+
+_allow_none = None
+
+_spaces = []
+
+# ---------------------------------------------------------------------------
+# Cells
+
+def input_dir():
+    """The directory holding the input CSVs: the model folder's parent.
+
+    Inputs are *external* files, not data stored inside the model, so the model
+    folder is pure formulas.  The path is resolved at run time from where the model
+    was read, following ``annuallife.TradLife_A``.
+    """
+    return _model.path.parent                                        # noqa: F821
+
+
+def model_point_table():
+    """The model point table, read from *model_point_table.csv*."""
+    return pd.read_csv(                                              # noqa: F821
+        input_dir() / model_point_file, index_col="point_id")        # noqa: F821
+
+
+def mort_table():
+    """The annual mortality rates, read from *mort_table.csv*.
+
+    Keyed by basis (``population`` or ``assured``), sex, smoker status and age last
+    birthday, and capped at 1.  Both bases are **[std]** proxies: the ``population``
+    rates are shaped like the ONS national life tables and anchored so that the O50
+    cell's loaded rate is the notes' walk-through basis exactly, and the ``assured``
+    rates are shaped like the "00" Series permanent assurance tables.  Neither is a
+    published table, and the file's ``provenance`` column says which cells are anchors
+    and which come from a sex or smoker factor.  Sorted on read, because
+    ``Projection.mort_rate`` indexes into it.
+    """
+    return pd.read_csv(                                              # noqa: F821
+        input_dir() / mort_table_file,                               # noqa: F821
+        index_col=["basis", "sex", "smoker", "age"]).sort_index()
+
+
+def lapse_table():
+    """The annual lapse rates by cell and policy year, from *lapse_table.csv*.
+
+    ``policy_year`` is the contractual 1-based label (1 for the first policy year), not
+    the projection's 0-based month index; ``Projection.lapse_rate_base`` maps into it
+    through ``policy_year(t) = t // 12 + 1``, so the file's keys are left as written.
+    The two cells carry different tables: the guaranteed-acceptance one lapses faster
+    early, on affordability attrition.  Both are **[std]** drafting constructions - no
+    public UK whole of life lapse study was retrieved - and on a product with no
+    surrender value they are the single largest lever on the liability.
+    """
+    return pd.read_csv(                                              # noqa: F821
+        input_dir() / lapse_table_file,                              # noqa: F821
+        index_col=["cell", "policy_year"]).sort_index()
+
+
+# ---------------------------------------------------------------------------
+# References
+
+model_point_file = "model_point_table.csv"
+
+mort_table_file = "mort_table.csv"
+
+lapse_table_file = "lapse_table.csv"
+
+pd = ("Module", "pandas")
+
+--- code: space Projection (with cell docstrings and comments) ---
+# modelx: pseudo-python
+# This file is part of a modelx model.
+# It can be imported as a Python module, but functions defined herein
+# are model formulas and may not be executable as standard Python.
+
+
+from modelx.serialize.jsonvalues import *
+
+_formula = lambda point_id: None
+
+_bases = []
+
+_allow_none = None
+
+_spaces = []
+
+# ---------------------------------------------------------------------------
+# Cells
+
+def model_point():
+    """The selected model point as a Series."""
+    return data.model_point_table().loc[point_id]                    # noqa: F821
+
+
+def cell():
+    """``O50`` (over-50s guaranteed acceptance) or ``UW`` (underwritten guaranteed).
+
+    The two cells share this engine and not their mortality basis, their lapse table,
+    their expense levels or their benefit rules.  See the Space docstring.
+    """
+    v = model_point()["cell"]
+    if v not in ("O50", "UW"):
+        raise ValueError("invalid cell")
+    return v
+
+
+def age_at_entry():
+    """The entry age of the selected model point, **age last birthday**.
+
+    ALB rather than the age nearest birthday every other model in this library uses:
+    the underwritten cell's specimen defines entry age x as "before the (x+1)th
+    birthday", which is ALB, and the over-50s documents price on "age at outset" without
+    stating a basis **[std]**.  All age lookups here are on that one basis.
+    """
+    return int(model_point()["entry_age"])
+
+
+def sex():
+    """The sex (M / F) of the selected model point.
+
+    Carried for the basis lookup.  The over-50s documents state age and smoker status as
+    the rate factors and do not rate by sex, so on that cell this drives the shipped
+    **[std]** proxy table and nothing contractual.
+    """
+    return model_point()["sex"]
+
+
+def smoker():
+    """The smoker status (NS / S).
+
+    The underwritten specimen distinguishes three smoking states; they are collapsed to
+    two here **[std]**.
+    """
+    return model_point()["smoker"]
+
+
+def sum_assured():
+    """SA: the sum assured or cash sum at outset.
+
+    :func:`cover_pp` is the amount in force in a given month, which differs from this on
+    the escalating variants.
+    """
+    return float(model_point()["sum_assured"])
+
+
+def premium_mth():
+    """P: the monthly premium at outset, guaranteed never to increase.
+
+    A model point input, not a rate-table lookup: no insurer publishes whole of life
+    premium rate tables, so any shipped scale would be a **[std]** snapshot calibrated
+    to the handful of public quote anchors.
+    """
+    return float(model_point()["premium_mth"])
+
+
+def escalation():
+    """``level``, ``fixed_5pct`` (the UW increasing-cover variant) or ``rpi``.
+
+    The underwritten variant raises cover 5% and premium 10% a year - two percent of
+    premium for each one percent of cover - and the over-50s RPI variant raises the cash
+    sum by RPI capped at 10% and the premium by 1.5 x RPI capped at 15%.
+    """
+    v = model_point()["escalation"]
+    if v not in ("level", "fixed_5pct", "rpi"):
+        raise ValueError("invalid escalation")
+    return v
+
+
+def cessation_mths():
+    """T_cess: the number of premium-paying months from outset; 0 means premiums for life.
+
+    An elapsed count, not a month index: premiums are due in months ``t < T_cess`` and
+    ``t = T_cess`` is the first premium-free month.  The over-50s cells cease at the
+    anniversary on or after the 90th birthday **[std]** and cover continues; the
+    underwritten cell has no cessation at all.
+    """
+    return int(model_point()["cessation_months"])
+
+
+def moratorium_mths():
+    """The over-50s moratorium in months, 12; zero on the underwritten cell.
+
+    A count of months: the moratorium covers policy months ``t < moratorium_mths()``.
+    The underwritten cell has a suicide clause over the same window instead, which is a
+    different rule with a different denominator - see :func:`benefit_pp`.
+    """
+    return int(model_point()["moratorium_months"])
+
+
+def adb_multiplier():
+    """k_adb: the accidental death multiplier past the moratorium, 1 or 2.
+
+    The 2 is one insurer's variant and applies to **accidental** death **on and after
+    the first anniversary** only.  Inside the moratorium the accidental benefit is
+    already the full cash sum, so doubling it there - or applying the multiplier to all
+    deaths - overstates outgo.
+    """
+    return 2.0 if bool(model_point()["variant_adb_2x"]) else 1.0
+
+
+def pu_variant():
+    """Whether the pro-rata paid-up variant applies.
+
+    Once half the expected payments have been made, a would-be lapse converts to a
+    paid-up policy instead of forfeiting everything.  Requires a premium cessation date,
+    since ``N_expected`` is measured to it; the underwritten cell has none, so the
+    combination raises rather than dividing by zero.
+    """
+    v = bool(model_point()["variant_paid_up"])
+    if v and cessation_mths() <= 0:
+        raise ValueError("the pro-rata paid-up value needs a premium cessation date")
+    return v
+
+
+def pols_if_init():
+    """Initial number of policies in force; 1.0 on a single-policy model point."""
+    return float(model_point()["pols_if_init"])
+
+
+def proj_len():
+    """The number of projected months: ``12 x (omega_age - entry_age)``.
+
+    The exclusive end of the frame: policy months run ``t = 0, 1, ..., proj_len() - 1``,
+    so the last projected month is the last month of age ``omega_age - 1`` and
+    :func:`result_cf` has ``proj_len()`` rows.
+
+    Whole of life has no maturity date, so the horizon is a **limiting age** rather than
+    a contractual one.  The shipped mortality tables reach 1 well before ``omega_age``,
+    so the population is exhausted inside the projection rather than truncated by it;
+    :func:`check_truncation` asserts that, because a limiting age set too low would
+    silently drop liability off the end.
+    """
+    return 12 * (omega_age - age_at_entry())                         # noqa: F821
+
+
+def duration(t):
+    """Completed policy years at the start of month t: ``t // 12``; 0 in the first year."""
+    return t // 12
+
+
+def duration_mth(t):
+    """Months elapsed from outset at the start of month t; equal to t.
+
+    ``t`` counts from 0, so the identity is trivial - the cells exists so the monthly
+    models in this library share one vocabulary.
+    """
+    return t
+
+
+def policy_year(t):
+    """y = floor(t/12) + 1: the 1-based policy year containing month t; 1 for t = 0..11.
+
+    A contractual label, derived from ``t`` and never indexed by: the lapse table is
+    keyed by it, and the escalation and inflation steps count ``y - 1 = duration(t)``.
+    """
+    return duration(t) + 1
+
+
+def age(t):
+    """a(t): the attained age (ALB) in month t, ``age_at_entry() + t // 12``."""
+    return age_at_entry() + duration(t)
+
+
+def mort_basis():
+    """The mortality basis the cell takes: ``population`` for O50, ``assured`` for UW.
+
+    Derived from :func:`cell` rather than left as a free parameter, because feeding
+    either cell the other's basis produces plausible-looking but wrong margins.  See the
+    Space docstring.
+    """
+    return "population" if cell() == "O50" else "assured"
+
+
+def mort_loading():
+    """The anti-selection loading on the table rate: 120% for O50, 100% for UW **[std]**.
+
+    Guaranteed acceptance removes underwriting, so the pool cannot be better than the
+    population and self-selects worse.  No insurer discloses its guaranteed-acceptance
+    pricing basis, so the loading is a placeholder to be calibrated - and a deliberately
+    modest one, since population mortality is already heavier than insured experience.
+    """
+    return mort_loading_o50 if cell() == "O50" else mort_loading_uw  # noqa: F821
+
+
+def mort_improve_factor(t):
+    """The mortality improvement factor in month t; 1 in the base run **[std]**.
+
+    ``(1 - improvement)^(y - 1)`` with ``y - 1 = duration(t) = t // 12``, so the factor
+    steps at policy anniversaries.  The market-standard expression is a CMI projections
+    model with a chosen long-term rate, but that model is subscriber-restricted, so a
+    flat annual improvement is the **[std]** sensitivity proxy.  Improvements lengthen
+    exactly the part of the liability that is pure outgo - past the crossover and past
+    premium cessation - so this is not a second-order dial on this product.
+    """
+    return (1.0 - mort_improvement) ** duration(t)                   # noqa: F821
+
+
+def mort_rate(t):
+    """q(y): the annual mortality rate applied in the policy year containing month t.
+
+    The cell's table rate at the attained age, times the anti-selection loading and the
+    improvement factor, capped at 1, the bound second, ``min(q, 1.0)``, so that a missing
+    input, a NaN, stays NaN, where ``min(1.0, q)`` would read it as 1.  Both shipped
+    bases are **[std]** proxies shaped like the tables the notes name and are not
+    published tables.
+    """
+    q = float(data.mort_table().loc[                                 # noqa: F821
+        (mort_basis(), sex(), smoker(), age(t)), "mort_rate"])
+    return min(q * mort_loading() * mort_improve_factor(t), 1.0)
+
+
+def mort_rate_mth(t):
+    """q_m(y) = 1 - (1 - q)^(1/12): the monthly mortality rate **[std]**."""
+    return 1.0 - (1.0 - mort_rate(t)) ** (1.0 / 12.0)
+
+
+def esc_cover_step():
+    """The annual increase in the sum assured under the escalation variant.
+
+    5% on the underwritten increasing-cover variant, and RPI floored at 0 and capped at
+    10% on the over-50s RPI variant.  Scaled by ``esc_take_up``, which is 1 in the
+    base run: holders may decline an increase, with three declines removing the option,
+    but a deterministic run cannot represent a take-up probability, so full take-up is
+    assumed and the decline rule is not implemented.
+    """
+    e = escalation()
+    if e == "level":
+        return 0.0
+    if e == "fixed_5pct":
+        return esc_fixed_cover * esc_take_up                         # noqa: F821
+    return min(max(rpi_rate, 0.0), esc_rpi_cover_cap) * esc_take_up  # noqa: F821
+
+
+def esc_prem_step():
+    """The annual increase in the premium under the escalation variant.
+
+    10% on the underwritten variant - two percent of premium for each one percent of
+    cover - and ``1.5 x RPI`` capped at 15% on the over-50s RPI variant.  Floored at 0:
+    the source defines an increase only, with no decrease **[std]**.
+    """
+    e = escalation()
+    if e == "level":
+        return 0.0
+    if e == "fixed_5pct":
+        return esc_fixed_prem * esc_take_up                          # noqa: F821
+    return min(max(esc_rpi_prem_mult * rpi_rate, 0.0),               # noqa: F821
+               esc_rpi_prem_cap) * esc_take_up                       # noqa: F821
+
+
+def cover_pp(t):
+    """SA(t): the sum assured or cash sum in force in month t.
+
+    ``SA x (1 + step)^(y - 1)`` with ``y - 1 = duration(t)``, so it steps at policy
+    anniversaries (``t = 12, 24, ...``).  On the RPI variant the cash sum **continues to
+    index after premiums cease at 90**, which is why this carries no cessation test -
+    the premium step, being applied to a zero premium, stops of its own accord.
+    """
+    return sum_assured() * (1.0 + esc_cover_step()) ** duration(t)
+
+
+def premium_pp(t):
+    """P(t): the monthly premium due at the beginning of month t.
+
+    Due in months ``t < cessation_mths()`` - the T_cess premiums of the premium-paying
+    period - and zero from ``t = cessation_mths()`` on.  Zero too on a paid-up policy,
+    which is carried as a separate population strand rather than as a premium of zero,
+    so it does not appear here.
+    """
+    if cessation_mths() > 0 and t >= cessation_mths():
+        return 0.0
+    return premium_mth() * (1.0 + esc_prem_step()) ** duration(t)
+
+
+def prem_cum_pp(t):
+    """CumPrem(t): cumulative premiums paid per policy to the end of month t.
+
+    The premium falls at the beginning of the month and death at the end, so a death in
+    month t has had the month-t premium paid on it - which is why the moratorium refund
+    at ``t = 0`` is one month's premium and not nothing.  This is the **refund base**: a
+    year-one non-accidental claim pays cumulative premiums paid, not the cash sum and
+    not an annualized premium.
+    """
+    if t < 0:
+        return 0.0
+    if t == 0:
+        return premium_pp(0)
+    return prem_cum_pp(t - 1) + premium_pp(t)
+
+
+def in_moratorium(t):
+    """Whether month t falls inside the over-50s moratorium, ``t < moratorium_mths()``.
+
+    Always False on the UW cell, whose moratorium is 0 months.
+    """
+    return t < moratorium_mths()
+
+
+def payments_made(t):
+    """N_paid(t): the number of monthly payments made by the end of month t.
+
+    ``min(t + 1, T_cess)``: the month-t premium is paid at its start, so ``t + 1``
+    payments have been made by its end until cessation caps the count.
+    """
+    if cessation_mths() <= 0:
+        return t + 1
+    return min(t + 1, cessation_mths())
+
+
+def payments_expected():
+    """N_expected: the payments expected over the premium-paying period.
+
+    The pro-rata paid-up denominator, so it is the cessation month; zero where premiums
+    are payable for life, in which case the variant does not apply.
+    """
+    return cessation_mths()
+
+
+def pu_eligible(t):
+    """Whether a would-be lapse in month t converts to paid-up instead of terminating.
+
+    The pro-rata paid-up rule: at least half the expected payments must have been made
+    [S9].  Before that halfway point a lapse is a total loss and the base lapse rate
+    applies; after it, forfeiture is strictly dominated, so **all** would-be lapses are
+    assumed to convert **[std]**.
+    """
+    if not pu_variant():
+        return False
+    return payments_made(t) >= payments_expected() / 2.0
+
+
+def crossover_mth():
+    """t*: the first month in which cumulative premiums exceed the cover in force.
+
+    ``t* = floor(SA/P)`` under level premiums, the month in which the
+    ``floor(SA/P) + 1``-th premium is paid: ``t = 166`` on the anchor cell, the 167th
+    monthly premium, thirteen years and eleven months of premiums, which is the FCA's
+    stylised example exactly - but searched rather than closed-form so that an
+    escalating variant still resolves.  Returns ``-1`` where the crossover never
+    happens, which is the case whenever the cash sum exceeds the total premiums payable
+    to cessation; ``0`` is a real month, so it cannot be the sentinel.
+
+    Reported, not acted on: the crossover-aware lapse module that would raise lapse past
+    the tipping point is a pure stress dial and is off in the base run.
+    """
+    last = cessation_mths() if cessation_mths() > 0 else proj_len()
+    for t in range(last):
+        if prem_cum_pp(t) > cover_pp(t):
+            return t
+    return -1
+
+
+def lapse_rate_base(t):
+    """The table annual lapse rate in month t **[std]**, before the crossover stress.
+
+    Read from the cell's own row of the lapse table, which is keyed by the contractual
+    1-based policy year ``policy_year(t) = t // 12 + 1``; policy years beyond the table
+    take its last row.  Both tables are drafting constructions - no public UK whole of life
+    lapse study was retrieved - and on a product with no surrender value they are the
+    single largest lever on the liability.
+    """
+    tbl = data.lapse_table().loc[cell()]                             # noqa: F821
+    y = policy_year(t)
+    return float(tbl.loc[min(y, int(tbl.index.max())), "lapse_rate"])
+
+
+def lapse_rate(t):
+    """w(y): the annual lapse rate applying at the end of month t.
+
+    **Zero once premiums have ceased**, from ``t = cessation_mths()`` on: there is
+    nothing left to stop paying, and applying a lapse decrement there silently destroys
+    liability - the notes list it as a pitfall.  Otherwise the table rate, optionally
+    stressed by ``1 + beta`` past the crossover, which is off in the base run.
+    """
+    if cessation_mths() > 0 and t >= cessation_mths():
+        return 0.0
+    w = lapse_rate_base(t)
+    if lapse_crossover_beta > 0.0 and prem_cum_pp(t) > cover_pp(t):  # noqa: F821
+        w = w * (1.0 + lapse_crossover_beta)                         # noqa: F821
+    return min(1.0, w)
+
+
+def lapse_rate_mth(t):
+    """w_m(y) = 1 - (1 - w)^(1/12): the monthly lapse rate **[std]**."""
+    return 1.0 - (1.0 - lapse_rate(t)) ** (1.0 / 12.0)
+
+
+def pols_if(t):
+    """l(t): full-cover policies in force at the **start** of policy month t.
+
+    The notes' in-force probability, and the column their worked-example table prints.
+    ``pols_if(0)`` is :func:`pols_if_init`; each later month is the previous one net of
+    that month's deaths and lapses.  Zero outside the frame ``0 <= t < proj_len()``.
+    Paid-up policies are **not** counted here: they are a separate strand,
+    :func:`pols_pu`, because their benefit is a reduced amount.  On every model point
+    without the pro-rata paid-up variant the two coincide with :func:`pols_all`.
+    """
+    if t < 0 or t >= proj_len():
+        return 0.0
+    if t == 0:
+        return pols_if_init()
+    return (pols_if(t - 1) * (1.0 - mort_rate_mth(t - 1))
+            * (1.0 - lapse_rate_mth(t - 1)))
+
+
+def pols_pu(t):
+    """Paid-up policies in force at the start of month t.
+
+    Zero without the pro-rata paid-up variant, and zero at ``t = 0``: every policy starts
+    on full cover.  Paid-up policies pay no premium, carry no lapse decrement and do not
+    escalate, so they roll forward on mortality alone and take conversions in from the
+    full-cover strand.
+    """
+    if t < 0 or t >= proj_len() or not pu_variant():
+        return 0.0
+    if t == 0:
+        return 0.0
+    return pols_pu(t - 1) * (1.0 - mort_rate_mth(t - 1)) + pols_convert(t - 1)
+
+
+def pu_benefit(t):
+    """The aggregate paid-up cover in force at the start of month t.
+
+    Carrying the aggregate benefit alongside the count is what removes the need for a
+    per-conversion cohort dimension: the paid-up payout depends on when the policy
+    converted, but every paid-up policy thereafter rolls forward on the same survival
+    factor, so the sum of their payouts satisfies the same recursion as the count.
+    Death outgo on the strand is then ``pu_benefit(t) x q_m(t)``.  Zero at ``t = 0``,
+    like :func:`pols_pu`.
+    """
+    if t < 0 or t >= proj_len() or not pu_variant():
+        return 0.0
+    if t == 0:
+        return 0.0
+    return (pu_benefit(t - 1) * (1.0 - mort_rate_mth(t - 1))
+            + pols_convert(t - 1) * benefit_pp(t - 1, "PAID_UP"))
+
+
+def pols_all(t):
+    """All policies in force at the start of month t: full cover plus paid-up.
+
+    The weight on the maintenance expense, and the count the roll-forward closes on.
+    """
+    return pols_if(t) + pols_pu(t)
+
+
+def pols_if_at(t, timing):
+    """The number of full-cover policies in force at a point inside month t.
+
+    ``"BEF_DECR"``
+        the start of the month, before any decrement; :func:`pols_if`.
+
+    ``"BEF_LAPSE"``
+        after deaths, before lapses - the notes' processing order is
+        **death before lapse** **[std]**.
+
+    ``"AFT_DECR"``
+        the end-of-month count, the notes' ``l(t+1)``; zero in the last projected
+        month, where the survivors are :func:`pols_maturity`.
+    """
+    if timing == "BEF_DECR":
+        return pols_if(t)
+    if timing == "BEF_LAPSE":
+        return pols_if(t) * (1.0 - mort_rate_mth(t))
+    if timing == "AFT_DECR":
+        if t < 0 or t >= proj_len() - 1:
+            return 0.0
+        return pols_if(t + 1)
+    raise ValueError("invalid timing")
+
+
+def pols_death(t):
+    """Deaths on full cover at the end of month t, against the start-of-month in-force."""
+    return pols_if(t) * mort_rate_mth(t)
+
+
+def pols_death_pu(t):
+    """Deaths on paid-up cover at the end of month t; zero without the pro-rata paid-up value."""
+    return pols_pu(t) * mort_rate_mth(t)
+
+
+def pols_exit(t):
+    """Would-be lapses at the end of month t, taken from the survivors of mortality.
+
+    What happens to them depends on :func:`pu_eligible`: they either terminate for
+    nothing or convert to paid-up.
+    """
+    return pols_if_at(t, "BEF_LAPSE") * lapse_rate_mth(t)
+
+
+def pols_convert(t):
+    """Would-be lapses converted to paid-up at the end of month t.
+
+    All of them once the pro-rata paid-up halfway point is passed **[std]**, none before
+    it, and none at all without the variant.  A state change, not a cash flow.
+    """
+    return pols_exit(t) if pu_eligible(t) else 0.0
+
+
+def pols_lapse(t):
+    """Lapses that actually terminate the policy at the end of month t.
+
+    **Pays nothing.** There is no surrender value at any duration on either cell, so
+    this moves :func:`pols_if` and produces no cash flow whatever - which is the
+    arithmetic meaning of a lapse-supported product.
+    """
+    return pols_exit(t) - pols_convert(t)
+
+
+def pols_maturity(t):
+    """Policies still in force when the projection is truncated at the limiting age.
+
+    Not a maturity - whole of life has none - and not a benefit: it pays nothing.  It is
+    the truncation residual, non-zero only in the last projected month
+    ``t = proj_len() - 1``, and it exists so that the roll-forward closes there.
+    :func:`check_truncation` asserts it is negligible, which is the substantive
+    statement: a limiting age set too low would drop liability off the end of the
+    projection instead.
+    """
+    if t != proj_len() - 1:
+        return 0.0
+    return (pols_all(t) - pols_death(t) - pols_death_pu(t) - pols_lapse(t))
+
+
+def benefit_pp(t, kind):
+    """The benefit amount per policy in month t, by kind.
+
+    ``"NON_ACC"``
+        the non-accidental death benefit.  On the O50 cell it is
+        ``CumPrem(t)`` inside the moratorium and the cash sum after it; on
+        the UW cell it is the sum assured, with the suicide refund handled
+        under ``"DEATH"``.
+
+    ``"ACC"``
+        the accidental death benefit: the full cash sum from day one, and
+        ``k_adb`` times it past the moratorium.  On the UW cell there is no
+        accidental split, so this is the sum assured.
+
+    ``"DEATH"``
+        the expected benefit per death on the full-cover strand, blending the
+        two above by the accidental share on O50, and the sum assured with
+        the suicide refund by the suicide share inside the first twelve
+        months (``t < suicide_mths``) on UW.  This is what :func:`claims`
+        multiplies by.
+
+    ``"PAID_UP"``
+        the pro-rata paid-up payout for a policy converting in month t,
+        ``SA x N_paid / N_expected``.  Zero without the variant.
+    """
+    if kind == "NON_ACC":
+        if cell() == "O50" and in_moratorium(t):
+            return prem_cum_pp(t)
+        return cover_pp(t)
+    if kind == "ACC":
+        if cell() != "O50":
+            return cover_pp(t)
+        if in_moratorium(t):
+            return cover_pp(t)
+        return adb_multiplier() * cover_pp(t)
+    if kind == "DEATH":
+        if cell() == "O50":
+            return ((1.0 - acc_share) * benefit_pp(t, "NON_ACC")     # noqa: F821
+                    + acc_share * benefit_pp(t, "ACC"))              # noqa: F821
+        if t < suicide_mths:                                         # noqa: F821
+            return ((1.0 - suicide_share) * cover_pp(t)              # noqa: F821
+                    + suicide_share * prem_cum_pp(t))                # noqa: F821
+        return cover_pp(t)
+    if kind == "PAID_UP":
+        if not pu_variant():
+            return 0.0
+        return cover_pp(t) * payments_made(t) / payments_expected()
+    raise ValueError("invalid kind")
+
+
+def premiums(t):
+    """E[premium](t): premium income at the beginning of month t, an inflow.
+
+    Carried on the full-cover strand only: paid-up policies pay nothing, and neither do
+    over-50s policies past cessation, where :func:`premium_pp` is already zero.
+    """
+    return premium_pp(t) * pols_if(t)
+
+
+def claims(t, kind=None):
+    """Death outgo in month t, by kind; the total when kind is omitted.
+
+    ``"DEATH"``
+        outgo on the full-cover strand, ``deaths x benefit_pp(t, "DEATH")``.
+
+    ``"DEATH_PU"``
+        outgo on the paid-up strand, ``pu_benefit(t) x q_m(t)`` - the
+        aggregate paid-up cover times the monthly mortality rate, which is
+        why the strand carries a benefit total as well as a count.
+
+    ``"LAPSE"``
+        zero, always.  There is no surrender value at any time on either
+        cell; the kind exists so the zero is stated rather than inferred.
+    """
+    if kind is None:
+        return sum(claims(t, k) for k in ("DEATH", "DEATH_PU", "LAPSE"))
+    if kind == "DEATH":
+        return pols_death(t) * benefit_pp(t, "DEATH")
+    if kind == "DEATH_PU":
+        return pu_benefit(t) * mort_rate_mth(t)
+    if kind == "LAPSE":
+        return 0.0
+    raise ValueError("invalid kind")
+
+
+def expense_acq_pp():
+    """The acquisition expense per policy at issue **[std]**: £150 on O50, £300 on UW."""
+    return expense_acq_o50 if cell() == "O50" else expense_acq_uw    # noqa: F821
+
+
+def expense_maint_pp():
+    """The annual maintenance expense per policy **[std]**: £30 on O50, £50 on UW.
+
+    Premiums are level and small - £30 a month on the anchor cell - while this inflates,
+    so the expense margin erodes mechanically over a twenty-year-plus horizon.  A
+    per-policy expense error compounds accordingly.
+    """
+    return expense_maint_o50 if cell() == "O50" else expense_maint_uw  # noqa: F821
+
+
+def inflation_factor(t):
+    """The expense inflation factor in month t: ``(1 + pi)^(y - 1)`` **[std]**.
+
+    ``y - 1 = duration(t) = t // 12``: it steps on policy anniversaries, not monthly,
+    which is how the notes write it.
+    """
+    return (1.0 + inflation_rate) ** duration(t)                     # noqa: F821
+
+
+def expenses(t):
+    """Acquisition and maintenance expense in month t **[std]**.
+
+    The acquisition charge falls once, at issue (``t = 0``).  Maintenance is carried on
+    :func:`pols_all`, so a paid-up policy still costs money to administer even though it
+    pays no premium - which is part of why the pro-rata paid-up variant is expensive.
+    """
+    acq = expense_acq_pp() * pols_if(t) if t == 0 else 0.0
+    return acq + expense_maint_pp() / 12.0 * inflation_factor(t) * pols_all(t)
+
+
+def commissions(t):
+    """Initial commission in month t **[std]**: a share of the first year's premiums.
+
+    Policy year 1 is ``t = 0..11``.  The existence of commission is sourced - an
+    intermediary is "paid by commission as a percentage of total annual premium" - and
+    the level is a standardization.
+    """
+    if policy_year(t) > 1:
+        return 0.0
+    return comm_init_rate * premiums(t)                              # noqa: F821
+
+
+def net_cf(t):
+    """CF(t): the net cash flow of month t, **income positive**.
+
+    Premiums less death outgo, expenses and commission.  The notes' own sign and the
+    library-wide one, so there is no outgo-positive ``liability_cf`` companion.
+
+    Note that the notes' worked-example table prints premium income and death outgo as
+    separate positive columns and omits expenses "for clarity", so ``net_cf`` will not
+    equal any column of that table.  Lapse contributes nothing at all: it moves
+    :func:`pols_if` and pays no cash.
+    """
+    return premiums(t) - claims(t) - expenses(t) - commissions(t)
+
+
+def check_pols_roll_fwd_resid(t):
+    """The in-force roll-forward residual in month t; zero everywhere.
+
+    ``pols_all(t) - pols_all(t+1)`` less deaths from both strands, lapses that actually
+    terminate, and the truncation residual in the last month.  Conversions to paid-up
+    are absent because they move policies *between* strands rather than out of the
+    population - which is the point of running the check on the total.
+    """
+    return (pols_all(t) - pols_all(t + 1)
+            - pols_death(t) - pols_death_pu(t) - pols_lapse(t)
+            - pols_maturity(t))
+
+
+def check_pols_roll_fwd():
+    """True when the in-force roll-forward closes in every projected month.
+
+    The library-wide form of a roll-forward check: no argument, one bool over all t, so
+    one test can call it across every model.  :func:`check_pols_roll_fwd_resid` gives
+    the signed residual of the month that failed.  The tolerance scales with
+    ``pols_if_init()``, since the residual accumulates rounding on that many policies.
+    """
+    return all(abs(check_pols_roll_fwd_resid(t)) <= 1e-10 * max(pols_if_init(), 1.0)
+               for t in range(proj_len()))
+
+
+def check_truncation():
+    """True when the population left at the limiting age is negligible.
+
+    Whole of life has no maturity date, so the projection ends at a limiting age rather
+    than at a contractual one, and anything still in force there is liability dropped
+    off the end.  The shipped mortality tables reach 1 well before ``omega_age``, so the
+    residual should be vanishing; if it is not, the limiting age is too low and the
+    model is understating the tail rather than merely rounding it.
+    """
+    return pols_maturity(proj_len() - 1) <= 1e-9 * max(pols_if_init(), 1.0)
+
+
+def result_cf():
+    """Result table of cashflows, indexed by policy month ``t = 0 .. proj_len() - 1``.
+
+    One row per projected month, ``proj_len()`` rows in all.  ``pols_if`` is the
+    full-cover count at the start of the month, which is the weight on premium income
+    and on full-cover death outgo; ``pols_pu`` is the paid-up strand, empty on every
+    model point without the pro-rata paid-up variant.  ``claims_lapse`` is a column of
+    zeros by product design - there is no surrender value - and is published rather than
+    dropped.
+    """
+    ts = list(range(proj_len()))
+    return pd.DataFrame(                                             # noqa: F821
+        {
+            "pols_if": [pols_if(t) for t in ts],
+            "pols_pu": [pols_pu(t) for t in ts],
+            "premiums": [premiums(t) for t in ts],
+            "claims_death": [claims(t, "DEATH") for t in ts],
+            "claims_death_pu": [claims(t, "DEATH_PU") for t in ts],
+            "claims_lapse": [claims(t, "LAPSE") for t in ts],
+            "expenses": [expenses(t) for t in ts],
+            "commissions": [commissions(t) for t in ts],
+            "net_cf": [net_cf(t) for t in ts],
+        },
+        index=pd.Index(ts, name="t"),                                # noqa: F821
+    )
+
+
+def result_pols():
+    """Result table of policy counts, benefits and rates, indexed by policy month ``t``.
+
+    The same frame as :func:`result_cf`: ``t = 0 .. proj_len() - 1``.
+    """
+    ts = list(range(proj_len()))
+    return pd.DataFrame(                                             # noqa: F821
+        {
+            "pols_if": [pols_if(t) for t in ts],
+            "pols_pu": [pols_pu(t) for t in ts],
+            "pols_death": [pols_death(t) for t in ts],
+            "pols_lapse": [pols_lapse(t) for t in ts],
+            "pols_convert": [pols_convert(t) for t in ts],
+            "prem_cum_pp": [prem_cum_pp(t) for t in ts],
+            "cover_pp": [cover_pp(t) for t in ts],
+            "benefit_death_pp": [benefit_pp(t, "DEATH") for t in ts],
+            "mort_rate": [mort_rate(t) for t in ts],
+            "lapse_rate": [lapse_rate(t) for t in ts],
+        },
+        index=pd.Index(ts, name="t"),                                # noqa: F821
+    )
+
+
+# ---------------------------------------------------------------------------
+# References
+
+data = ("Interface", ("..", "Data"), "auto")
+
+point_id = 1
+
+omega_age = 120
+
+mort_loading_o50 = 1.2
+
+mort_loading_uw = 1.0
+
+mort_improvement = 0.0
+
+acc_share = 0.03
+
+suicide_share = 0.01
+
+suicide_mths = 12
+
+rpi_rate = 0.03
+
+esc_fixed_cover = 0.05
+
+esc_fixed_prem = 0.1
+
+esc_rpi_cover_cap = 0.1
+
+esc_rpi_prem_mult = 1.5
+
+esc_rpi_prem_cap = 0.15
+
+esc_take_up = 1.0
+
+lapse_crossover_beta = 0.0
+
+expense_acq_o50 = 150.0
+
+expense_acq_uw = 300.0
+
+expense_maint_o50 = 30.0
+
+expense_maint_uw = 50.0
+
+inflation_rate = 0.03
+
+comm_init_rate = 0.25
+
+pd = ("Module", "pandas")
+
+--- code: model WOL_UK_S (with cell docstrings and comments) ---
+# modelx: pseudo-python
+# This file is part of a modelx model.
+# It can be imported as a Python module, but functions defined herein
+# are model formulas and may not be executable as standard Python.
+
+
+from modelx.serialize.jsonvalues import *
+
+_name = "WOL_UK_S"
+
+_allow_none = False
+
+_spaces = [
+    "Data",
+    "Projection"
+]

@@ -1,0 +1,3642 @@
+# Prompt sent to generate the lifelib Explorer description of UL_US_S
+# model: anthropic/claude-opus-5.5 via OpenRouter (https://openrouter.ai/api/v1/chat/completions)
+# temperature: 0.2, max_tokens: 1400
+# sent: 2026-12-07T16:43:12; written by tools/model_docs.py
+
+======== SYSTEM ========
+You write short, accurate catalogue descriptions of actuarial models from lifelib, an open-source library of Python life-insurance models. You use ONLY the documentation and formula code you are given: if they don't say something, leave it out. Never invent numbers, regulations, formulas, features or limitations. Keep the sources' terminology. Output GitHub-flavoured Markdown only.
+
+======== USER ========
+Write the catalogue entry for the lifelib model `UL_US_S` (Universal Life (current assumption)).
+Library: uslib (Reference Liability Models). Market: US.
+
+Readers are actuaries deciding which model to explore. Aim for 150-260 words. Use these `###` sections, in this order, and leave a section out only if the sources say nothing for it:
+
+### What it models
+### How it projects
+(time step and horizon, new business or in-force, one model point at a time or vectorised over all points, deterministic or stochastic)
+### Key inputs and assumptions
+### Outputs
+### Worth knowing
+(simplifications, limitations, how it relates to other lifelib models)
+
+Short bullet points are fine. Put cell, space and file names in `backticks`, and only if they appear in the sources. No title, no preamble, no closing remarks, no links.
+
+Facts measured by running the model in the explorer (reliable, use if relevant):
+- 3 sample model points, 20 fields each
+- 1032 projection steps in result_cf
+- present-value results: no (cash flows only)
+- one model point per projection
+- sample points include policies already in force (duration > 0)
+
+The documentation says what the model is meant to do; the formula code (modelx cells, with their docstrings and comments) is what it actually computes. Describe from the documentation and use the code to confirm and make specifics concrete (time step, horizon, which cells produce the results). If the two disagree, describe what the code does and say so in "Worth knowing".
+
+=== DOCUMENTATION (lifelib docs for this model) ===
+--- UL_US_S model docstring ---
+Reference liability cash flow model for U.S. current-assumption universal life.
+
+:mod:`~.UL_US_S` is the executable counterpart of
+``products/universal_life/technical-notes.md`` in the lifelib-products library. It
+projects gross liability cash flows for a single-life, flexible-premium adjustable
+(universal) life policy on the current-assumption chassis: a declared credited rate
+above a contractual minimum, a monthly deduction of per-policy, per-unit and cost-of-
+insurance charges, Guideline Premium Test death benefit options A and B, a nine-year
+surrender charge run-off, and no maturity date -- charges and premiums cease at
+attained age 121 and coverage continues for life.
+
+**Spaces.** The model contains two:
+
+:mod:`~.UL_US_S.Data`
+    Reads the eight input CSVs and holds their filename References. It takes no
+    parameters, so each file is read **once per model**.
+
+:mod:`~.UL_US_S.Projection`
+    The by-policy projection, parameterized by ``point_id``: ``Projection[1]`` is an
+    ItemSpace projecting model point 1. It reaches the input tables through its
+    ``data`` Reference, which resolves to the single :mod:`~.UL_US_S.Data`
+    Space.
+
+The split matters for more than tidiness. Because ``Projection`` is parameterized,
+every ``Projection[N]`` is a separate ItemSpace with its own cells cache; readers
+placed there would re-read every file for every policy. In ``Data`` they are evaluated
+once, however many policies are projected.
+
+Input data is **external**: CSVs in the model folder's parent directory, read at run
+time rather than stored inside the model. The model folder itself holds no data, so
+the model and its inputs must travel together.
+
+**Projection basis.** Monthly steps. Policy month ``t`` is 0-based and runs
+``0, 1, ..., proj_len() - 1``, where ``t = 0`` is the **issue month** of a new-business
+model point and ``proj_len() = 12 * (omega_age - age_at_entry() + 1) - duration_mth_init()``
+is the number of months projected, so the projection ends with the policy year in which
+the insured attains ``omega_age`` (120), the last age of the mortality table, where the
+annual rate is 1.0. Policy month ``t`` runs from the monthiversary at time ``t`` to the
+next; ``policy_year(t) = duration(t) + 1`` is the 1-based contractual label, derived and
+never indexed by. For an in-force model point ``duration_mth_init()`` is the number of
+completed policy months already elapsed at ``t = 0``, so ``duration_mth(t) =
+duration_mth_init() + t``. The contract itself has no maturity date [S2][S3];
+``pols_maturity(t)`` is therefore identically zero and the projection is truncated by
+mortality, not by the contract.
+
+Within each month the notes' monthiversary order is followed exactly. At the beginning
+of the month (BOM): surrender-charge amortization, gross premium and its load,
+withdrawal and withdrawal fee, death benefit and corridor test, net amount at risk,
+monthly deduction, shortfall test. At the end of the month (EOM): one month's interest
+on the post-deduction balance, loan interest accrual, then the decrements -- death
+before lapse. Premiums, expenses and premium taxes therefore fall at BOM and are
+weighted by ``pols_if(t)``; death claims are weighted by
+``pols_if(t) * mort_rate_mth(t)`` and surrender payments by
+``pols_if(t) * (1 - mort_rate_mth(t)) * lapse_rate_mth(t)``. ``net_cf(t)`` is
+income-positive -- premiums less claims, withdrawals, expenses and premium taxes --
+and ``result_cf()`` publishes the flows in the columns ``premiums``, ``claims_death``,
+``claims_lapse``, ``withdrawals``, ``expenses`` and ``premium_taxes``. A partial
+withdrawal is a payment on the owner's election, not a claim, so it is
+``withdrawals(t)`` and not a ``kind`` of ``claims(t, kind)``.
+
+Reversing the deduction/interest order overstates the account value by about one
+month's interest on the deduction every month, which compounds over the eighty-plus
+years this projection runs; the notes list it first among the modelling pitfalls, and
+``check_av_roll_fwd()`` pins the order.
+
+**What is sourced and what is not.** The contractual mechanics come from a specimen
+policy [S3] and the composite product spec: the guaranteed maximum monthly COI scale
+at the anchor cell, the $7.50 per-policy and $0.26/$0.156 per-unit charges, the
+Guideline Premium Test corridor factor table, the specimen's net-amount-at-risk
+convention (death benefit discounted one month at the *guaranteed* rate, account value
+measured *before* the deduction), the nine-year monthly surrender-charge amortization,
+the 0.75% loan spread, and the cessation of charges at attained age 121. Everything
+else is a standardization introduced for the reference implementation: the 2.00%
+guaranteed and 4.00% current credited rates, the 6% current premium load, the 60%
+current-to-guaranteed COI factor, the $9.00 per $1,000 initial surrender charge, the
+best-estimate mortality table, the rate-class factors, the base lapse vector, the
+surrender-charge-expiry lapse shock, the dynamic-lapse formula, the premium
+persistency scale, the $75 per policy per year maintenance expense inflating at 2.5%,
+and the 2.5% percent-of-premium expense. Insurers do not publish current credited
+rates or current COI scales, so the two assumptions that matter most for this product
+are both **[std]**. **This model is a mechanics demonstration, not a pricing or
+reserving result.** Replace the assumption tables with company data before drawing any
+conclusion from the output.
+
+**Not implemented.** Modules the technical notes describe but do not specify
+completely enough to project, all named here and in the README so their absence is not
+mistaken for an oversight:
+
+* The grace and lapse-for-insufficiency cascade. The trigger and the required cure
+  payment are complete formulas and are implemented as the diagnostics
+  :func:`~.UL_US_S.Projection.is_shortfall` and
+  :func:`~.UL_US_S.Projection.cure_premium_pp`, but the notes leave the
+  in-grace account value treatment (deductions accrue "due and unpaid") and the cash
+  flow of a cure payment undetermined, so no policy is terminated for insufficiency
+  and no in-grace state is carried -- the notes' ``grace_flag(t)`` has no cells.
+  **This absence bites on a shipped model point.** Point 2 enters shortfall in policy
+  year 57 and stays there for the last 356 of its 1,032 months: deductions keep being
+  taken from an account value that is already empty, which ends about $1.84m
+  overdrawn. Cash flows past the trigger month of a model point in shortfall are not
+  meaningful. What the model does *not* do is let that negative balance reach the
+  death benefit: :func:`~.UL_US_S.Projection.av_pp_db_basis` floors it at zero
+  **[std]**, so an Option B death benefit is never below the face amount and no death
+  claim is ever negative.
+* Reinstatement -- a contractual provision only, out of scope in the notes.
+* NGE revision. The notes' rule ``i_cr(t) = max(i_guar, earned_rate(t) - spread)``
+  needs an earned-rate input the notes do not supply; the base run holds the snapshot
+  scale level, which is what the notes prescribe.
+* New policy loans and loan repayments. Loan *interest accrual* on an opening balance
+  is implemented (the notes give the formula); no loan utilization pattern is given,
+  so ``loan_bal_pp(t)`` only rolls forward the model point's opening balance.
+* Face increases and decreases, option changes, and the surrender-charge layering
+  that goes with them. Withdrawal-driven face reduction under Option A *is*
+  implemented.
+* Riders. ``rider_charge_pp(t)`` is the notes' placeholder term, zero in the base
+  model.
+* MEC status has no cash flow consequence for the insurer, so
+  :func:`~.UL_US_S.Projection.is_mec` flags and does not project. The flag does
+  **latch**, though: 7702A status is permanent once the 7-pay test fails, so once true
+  it stays true for the rest of the projection.
+* Withdrawal *utilization*. The mechanics are complete -- the fee, the notes' annual
+  free-amount rule with its ``wd_used_year`` state, and the Option A face reduction --
+  but the notes give no utilization pattern, so every shipped model point withdraws
+  nothing.
+
+**Model points.** ``model_point_table.csv`` carries three points, all on the anchor
+configuration M35 / StdNT / $100,000, because the specimen gives a guaranteed COI
+scale for that cell alone. Point 1 is the technical notes' worked-example anchor:
+Option A, $1,800 planned annual premium, no opening account value and no loan. Point 2
+switches the death benefit to Option B, which makes the corridor and the increasing
+net amount at risk live -- and, from policy year 57, the shortfall trigger too, so it
+doubles as the model point that exhibits the missing grace cascade above. Point 3 is
+an in-force cell at 120 completed policy months
+with an opening account value of $15,000 and a $2,000 loan, which exercises the
+duration offset, the expired surrender charge and the loan roll-forward. A model point
+on any other issue age, sex or class requires ``coi_rates.csv`` to be extended first; a
+test asserts every model point in the table actually projects.
+
+**Verification.** Model point 1 is the anchor cell of the worked example in the
+technical notes, and ``tests/test_universal_life_us.py`` asserts every cell of all
+three of its rows -- account value, net premium, death benefit, net amount at risk,
+cost of insurance, monthly deduction, post-deduction balance and credited interest --
+to the cent, together with the notes' issue-month (``t = 0``) trace at full precision.
+
+Example:
+
+    >>> import modelx as mx
+    >>> model = mx.read_model("products/universal_life/UL_US_S")
+    >>> model.Projection[1].result_cf()
+
+--- docs page libraries/uslib/products/universal_life/UL_US_S/UL_US_S.rst ---
+The **UL_US_S** Model
+=====================
+
+Reference liability cash flow model for U.S. current-assumption universal life.
+
+:mod:`~.UL_US_S` is the executable counterpart of
+``products/universal_life/technical-notes.md`` in the lifelib-products library. It
+projects gross liability cash flows for a single-life, flexible-premium adjustable
+(universal) life policy on the current-assumption chassis: a declared credited rate
+above a contractual minimum, a monthly deduction of per-policy, per-unit and cost-of-
+insurance charges, Guideline Premium Test death benefit options A and B, a nine-year
+surrender charge run-off, and no maturity date -- charges and premiums cease at
+attained age 121 and coverage continues for life.
+
+**Spaces.** The model contains two:
+
+:mod:`~.UL_US_S.Data`
+    Reads the eight input CSVs and holds their filename References. It takes no
+    parameters, so each file is read **once per model**.
+
+:mod:`~.UL_US_S.Projection`
+    The by-policy projection, parameterized by ``point_id``: ``Projection[1]`` is an
+    ItemSpace projecting model point 1. It reaches the input tables through its
+    ``data`` Reference, which resolves to the single :mod:`~.UL_US_S.Data`
+    Space.
+
+The split matters for more than tidiness. Because ``Projection`` is parameterized,
+every ``Projection[N]`` is a separate ItemSpace with its own cells cache; readers
+placed there would re-read every file for every policy. In ``Data`` they are evaluated
+once, however many policies are projected.
+
+Input data is **external**: CSVs in the model folder's parent directory, read at run
+time rather than stored inside the model. The model folder itself holds no data, so
+the model and its inputs must travel together.
+
+**Projection basis.** Monthly steps. Policy month ``t`` is 0-based and runs
+``0, 1, ..., proj_len() - 1``, where ``t = 0`` is the **issue month** of a new-business
+model point and ``proj_len() = 12 * (omega_age - age_at_entry() + 1) - duration_mth_init()``
+is the number of months projected, so the projection ends with the policy year in which
+the insured attains ``omega_age`` (120), the last age of the mortality table, where the
+annual rate is 1.0. Policy month ``t`` runs from the monthiversary at time ``t`` to the
+next; ``policy_year(t) = duration(t) + 1`` is the 1-based contractual label, derived and
+never indexed by. For an in-force model point ``duration_mth_init()`` is the number of
+completed policy months already elapsed at ``t = 0``, so ``duration_mth(t) =
+duration_mth_init() + t``. The contract itself has no maturity date [S2][S3];
+``pols_maturity(t)`` is therefore identically zero and the projection is truncated by
+mortality, not by the contract.
+
+Within each month the notes' monthiversary order is followed exactly. At the beginning
+of the month (BOM): surrender-charge amortization, gross premium and its load,
+withdrawal and withdrawal fee, death benefit and corridor test, net amount at risk,
+monthly deduction, shortfall test. At the end of the month (EOM): one month's interest
+on the post-deduction balance, loan interest accrual, then the decrements -- death
+before lapse. Premiums, expenses and premium taxes therefore fall at BOM and are
+weighted by ``pols_if(t)``; death claims are weighted by
+``pols_if(t) * mort_rate_mth(t)`` and surrender payments by
+``pols_if(t) * (1 - mort_rate_mth(t)) * lapse_rate_mth(t)``. ``net_cf(t)`` is
+income-positive -- premiums less claims, withdrawals, expenses and premium taxes --
+and ``result_cf()`` publishes the flows in the columns ``premiums``, ``claims_death``,
+``claims_lapse``, ``withdrawals``, ``expenses`` and ``premium_taxes``. A partial
+withdrawal is a payment on the owner's election, not a claim, so it is
+``withdrawals(t)`` and not a ``kind`` of ``claims(t, kind)``.
+
+Reversing the deduction/interest order overstates the account value by about one
+month's interest on the deduction every month, which compounds over the eighty-plus
+years this projection runs; the notes list it first among the modelling pitfalls, and
+``check_av_roll_fwd()`` pins the order.
+
+**What is sourced and what is not.** The contractual mechanics come from a specimen
+policy [S3] and the composite product spec: the guaranteed maximum monthly COI scale
+at the anchor cell, the $7.50 per-policy and $0.26/$0.156 per-unit charges, the
+Guideline Premium Test corridor factor table, the specimen's net-amount-at-risk
+convention (death benefit discounted one month at the *guaranteed* rate, account value
+measured *before* the deduction), the nine-year monthly surrender-charge amortization,
+the 0.75% loan spread, and the cessation of charges at attained age 121. Everything
+else is a standardization introduced for the reference implementation: the 2.00%
+guaranteed and 4.00% current credited rates, the 6% current premium load, the 60%
+current-to-guaranteed COI factor, the $9.00 per $1,000 initial surrender charge, the
+best-estimate mortality table, the rate-class factors, the base lapse vector, the
+surrender-charge-expiry lapse shock, the dynamic-lapse formula, the premium
+persistency scale, the $75 per policy per year maintenance expense inflating at 2.5%,
+and the 2.5% percent-of-premium expense. Insurers do not publish current credited
+rates or current COI scales, so the two assumptions that matter most for this product
+are both **[std]**. **This model is a mechanics demonstration, not a pricing or
+reserving result.** Replace the assumption tables with company data before drawing any
+conclusion from the output.
+
+**Not implemented.** Modules the technical notes describe but do not specify
+completely enough to project, all named here and in the README so their absence is not
+mistaken for an oversight:
+
+* The grace and lapse-for-insufficiency cascade. The trigger and the required cure
+  payment are complete formulas and are implemented as the diagnostics
+  :func:`~.UL_US_S.Projection.is_shortfall` and
+  :func:`~.UL_US_S.Projection.cure_premium_pp`, but the notes leave the
+  in-grace account value treatment (deductions accrue "due and unpaid") and the cash
+  flow of a cure payment undetermined, so no policy is terminated for insufficiency
+  and no in-grace state is carried -- the notes' ``grace_flag(t)`` has no cells.
+  **This absence bites on a shipped model point.** Point 2 enters shortfall in policy
+  year 57 and stays there for the last 356 of its 1,032 months: deductions keep being
+  taken from an account value that is already empty, which ends about $1.84m
+  overdrawn. Cash flows past the trigger month of a model point in shortfall are not
+  meaningful. What the model does *not* do is let that negative balance reach the
+  death benefit: :func:`~.UL_US_S.Projection.av_pp_db_basis` floors it at zero
+  **[std]**, so an Option B death benefit is never below the face amount and no death
+  claim is ever negative.
+* Reinstatement -- a contractual provision only, out of scope in the notes.
+* NGE revision. The notes' rule ``i_cr(t) = max(i_guar, earned_rate(t) - spread)``
+  needs an earned-rate input the notes do not supply; the base run holds the snapshot
+  scale level, which is what the notes prescribe.
+* New policy loans and loan repayments. Loan *interest accrual* on an opening balance
+  is implemented (the notes give the formula); no loan utilization pattern is given,
+  so ``loan_bal_pp(t)`` only rolls forward the model point's opening balance.
+* Face increases and decreases, option changes, and the surrender-charge layering
+  that goes with them. Withdrawal-driven face reduction under Option A *is*
+  implemented.
+* Riders. ``rider_charge_pp(t)`` is the notes' placeholder term, zero in the base
+  model.
+* MEC status has no cash flow consequence for the insurer, so
+  :func:`~.UL_US_S.Projection.is_mec` flags and does not project. The flag does
+  **latch**, though: 7702A status is permanent once the 7-pay test fails, so once true
+  it stays true for the rest of the projection.
+* Withdrawal *utilization*. The mechanics are complete -- the fee, the notes' annual
+  free-amount rule with its ``wd_used_year`` state, and the Option A face reduction --
+  but the notes give no utilization pattern, so every shipped model point withdraws
+  nothing.
+
+**Model points.** ``model_point_table.csv`` carries three points, all on the anchor
+configuration M35 / StdNT / $100,000, because the specimen gives a guaranteed COI
+scale for that cell alone. Point 1 is the technical notes' worked-example anchor:
+Option A, $1,800 planned annual premium, no opening account value and no loan. Point 2
+switches the death benefit to Option B, which makes the corridor and the increasing
+net amount at risk live -- and, from policy year 57, the shortfall trigger too, so it
+doubles as the model point that exhibits the missing grace cascade above. Point 3 is
+an in-force cell at 120 completed policy months
+with an opening account value of $15,000 and a $2,000 loan, which exercises the
+duration offset, the expired surrender charge and the loan roll-forward. A model point
+on any other issue age, sex or class requires ``coi_rates.csv`` to be extended first; a
+test asserts every model point in the table actually projects.
+
+**Verification.** Model point 1 is the anchor cell of the worked example in the
+technical notes, and ``tests/test_universal_life_us.py`` asserts every cell of all
+three of its rows -- account value, net premium, death benefit, net amount at risk,
+cost of insurance, monthly deduction, post-deduction balance and credited interest --
+to the cent, together with the notes' issue-month (``t = 0``) trace at full precision.
+
+Example:
+
+    >>> import modelx as mx
+    >>> model = mx.read_model("products/universal_life/UL_US_S")
+    >>> model.Projection[1].result_cf()
+
+.. toctree::
+   :hidden:
+   :maxdepth: 1
+
+   Data
+   Projection
+
+
+--- space Data docstring ---
+Input data shared by every by-policy projection.
+
+The eight input CSVs are read here, **once per model**, and referenced from
+:mod:`~.UL_US_S.Projection` as ``data``. :mod:`~.UL_US_S.Projection` is
+parameterized by ``point_id``, so each ``Projection[N]`` is a separate ItemSpace with
+its own cells cache; if the readers lived there, every model point would re-read every
+file. Holding them in an unparameterized Space reads each file once no matter how many
+policies are projected.
+
+Inputs are **external files**: plain CSVs in the model folder's parent directory,
+``products/universal_life/``, rather than data stored inside the model. The model
+folder therefore holds nothing but formulas -- no ``_data/``, no IOSpec, no embedded
+values -- so a diff of the model shows logic changes only. This follows
+``annuallife.TradLife_A``; contrast ``basiclife.BasicTerm_S``, which keeps its inputs
+*inside* the model through modelx's IOSpec machinery.
+
+The consequence worth knowing: **the model is not portable on its own.** Copying the
+``UL_US_S`` folder without its parent's CSVs produces a model that reads and
+then fails on first evaluation.
+
+:func:`input_dir` resolves the directory from ``_model.path.parent`` at run time, so
+the model works wherever the repository is checked out. Each table has a filename
+Reference and a reader Cells:
+
+======================  ==========================  ==============================
+Reference               Cells                       File
+======================  ==========================  ==============================
+model_point_file        model_point_table()         model_point_table.csv
+coi_rates_file          coi_rates()                 coi_rates.csv
+corridor_file           corridor_factors()          corridor_factors.csv
+mort_table_file         mort_table()                mort_table.csv
+class_factor_file       class_factor_table()        class_factor_table.csv
+lapse_table_file        lapse_table()               lapse_table.csv
+prem_persistency_file   prem_persistency_table()    prem_persistency.csv
+surr_charge_file        surr_charge_table()         surr_charge_table.csv
+======================  ==========================  ==============================
+
+``coi_rates.csv`` carries the *guaranteed maximum* monthly rate per $1,000 of net
+amount at risk; the current scale is the guaranteed scale times
+``Projection.coi_curr_factor``, because current COI scales are not published **[std]**.
+``mort_table.csv`` is a small illustrative best-estimate table **[std]**, not a
+published one -- the notes forbid hard-coding the licensed 2015 VBT and 2017 CSO
+families. To swap in a licensed basis, replace the file with a same-schema one, or
+point ``mort_table_file`` at a different name, then clear the cache. No formula
+changes.
+
+--- space Projection docstring ---
+The by-policy monthly projection of the :mod:`~.UL_US_S` model.
+
+The Space is parameterized by ``point_id``, so ``Projection[1]`` is an ItemSpace
+projecting model point 1::
+
+    >>> Projection[1].result_av()          # the worked-example anchor cell
+    >>> Projection.point_id = 2            # or switch the default
+
+.. rubric:: Input data
+
+Inputs are **external files**: plain CSVs living in the model folder's parent
+directory, ``products/universal_life/``, read at run time rather than stored inside
+the model. The model folder therefore holds nothing but formulas -- no ``_data/``, no
+IOSpec, no embedded values -- so a diff of the model shows logic changes only, and an
+input can be edited or swapped without rewriting the model. This follows
+``annuallife.TradLife_A``; contrast ``basiclife.BasicTerm_S``, which keeps its inputs
+*inside* the model through modelx's IOSpec machinery.
+
+The consequence worth knowing: **the model is not portable on its own.** Copying the
+``UL_US_S`` folder without its parent's CSVs produces a model that reads and
+then fails on first evaluation.
+
+The readers live in the unparameterized :mod:`~.UL_US_S.Data` Space, reached
+here through the ``data`` Reference, so each file is read once per model rather than
+once per model point:
+
+======================  ================================  ==========================
+Reference (on Data)     Cells                             File
+======================  ================================  ==========================
+model_point_file        data.model_point_table()          model_point_table.csv
+coi_rates_file          data.coi_rates()                  coi_rates.csv
+corridor_file           data.corridor_factors()           corridor_factors.csv
+mort_table_file         data.mort_table()                 mort_table.csv
+class_factor_file       data.class_factor_table()         class_factor_table.csv
+lapse_table_file        data.lapse_table()                lapse_table.csv
+prem_persistency_file   data.prem_persistency_table()     prem_persistency.csv
+surr_charge_file        data.surr_charge_table()          surr_charge_table.csv
+======================  ================================  ==========================
+
+.. rubric:: Projection basis
+
+``t`` counts **policy months**, 0-based, as in lifelib's ``CashValue_SE``: ``t = 0`` is
+the first projected month -- the issue month of a new-business model point, and for an
+in-force point the month sitting ``duration_mth_init()`` completed months after issue.
+Policy month ``t`` runs from the monthiversary at time ``t`` to the next; the frame is
+``t = 0, 1, ..., proj_len() - 1`` and ``result_cf()`` has ``proj_len()`` rows. The
+policy year is the 1-based contractual label ``policy_year(t) = duration(t) + 1``, derived
+and never indexed by. ``av_pp(t)``, ``loan_bal_pp(t)`` and ``cum_prem_pp(t)`` are
+**closing balances** of month ``t``: the values at the end of the month, and their
+opening values -- the notes' ``AV(t-1)``, ``L(t-1)``, ``CumPrem(t-1)`` -- are
+``av_pp_at(t, "BEF_PREM")``, ``loan_bal_pp_bom(t)`` and ``cum_prem_pp(t - 1)``, which
+at ``t = 0`` are the model point's ``av_pp_init()``, ``loan_bal_init()`` and zero.
+``sum_assured_at(t)`` is not a closing balance: it is the face amount in force
+**during** month ``t``, after that month's BOM withdrawal reduction -- the face that
+``db_pp(t)``, ``net_amt_at_risk(t)`` and ``units(t)`` are measured on. ``pols_if(t)``
+is the count in force at the start of month ``t``, so ``pols_if(0) = pols_if_init()``.
+Nothing is indexed at ``t = -1``.
+
+Within each month the notes' monthiversary order is followed exactly:
+
+1. amortize the surrender charge (:func:`surr_charge_rate`);
+2. gross premium and its load, net premium to the account value
+   (:func:`premium_pp`, :func:`prem_to_av_pp`);
+3. withdrawal and withdrawal fee, and under Option A the face reduction they force
+   (:func:`wd_pp`, :func:`wd_fee_pp`, :func:`sum_assured_at`) -- after which the
+   account value is the notes' ``AV'(t)``, :func:`av_pp_at(t, "BEF_FEE")<av_pp_at>`;
+4. death benefit and the GPT corridor test (:func:`db_pp`);
+5. net amount at risk, the death benefit discounted one month at the **guaranteed**
+   rate less the account value measured **before** the deduction
+   (:func:`net_amt_at_risk`);
+6. the monthly deduction (:func:`mth_deduction_pp`);
+7. the shortfall test (:func:`is_shortfall`);
+8. end of month: one month's interest on the post-deduction balance
+   (:func:`inv_income_pp`) and loan interest accrual (:func:`loan_bal_pp`);
+9. end of month: decrements, death before lapse (:func:`pols_death`,
+   :func:`pols_lapse`).
+
+Cash flows are **undiscounted**. Premiums, expenses and premium taxes fall at BOM and
+are weighted by ``pols_if(t)``; death claims by ``pols_if(t) * mort_rate_mth(t)``;
+surrender payments by ``pols_if(t) * (1 - mort_rate_mth(t)) * lapse_rate_mth(t)``.
+Partial withdrawals also fall at BOM and are weighted by ``pols_if(t)``, but they are
+:func:`withdrawals`, a cash flow line of their own rather than a ``kind`` of
+:func:`claims`.
+
+.. rubric:: Naming
+
+Cells names follow lifelib's ``basiclife.BasicTerm_S`` and ``savings.CashValue_SE``
+wherever those models have an analogue -- ``pols_*`` for policy counts, ``av_*`` for
+account values, plural nouns for cash flows, ``*_rate`` for rates, ``*_pp`` for
+per-policy amounts, ``timing`` and ``kind`` string arguments. The technical notes use
+compact actuarial symbols instead. The mapping is:
+
+=========================  ==============================  ==========================
+Notes symbol               Cells                           Meaning
+=========================  ==============================  ==========================
+t                          (the ``t`` argument)            Policy month, 0-based
+d(t)                       duration_mth(t)                 Completed policy months
+y                          policy_year(t)                  Policy year, d(t) // 12 + 1
+(y - 1)                    duration(t)                     Completed policy years
+x / issue_age              age_at_entry                    Issue age (ANB)
+x + y - 1                  age(t)                          Attained age (ANB)
+proj_len                   proj_len                        Number of months projected
+sex                        sex                             Sex, M or F
+risk_class                 rate_class                      Underwriting class, one of six
+F / face_amount            sum_assured                     Initial total face amount
+F(t)                       sum_assured_at(t)               Total face after reductions
+U                          units(t)                        Face in $1,000 units
+db_option                  db_option                       Death benefit option, A or B
+qual_test                  qual_test                       7702 test elected; GPT only
+premium_pattern            premium_type                    LEVEL / SINGLE / TARGET
+premium_mode               (not modelled)                  Monthly premiums only **[std]**
+planned_premium_annual     premium_pp_ann                  Planned annual premium
+av_initial                 av_pp_init                      Opening account value
+loan_balance_initial       loan_bal_init                   Opening loan balance
+policy_month_offset        duration_mth_init               Completed months at t = 0
+sc_layer_table             surr_charge_id                  Surrender charge schedule ID
+(schedule applies)         has_surr_charge                 Whether a schedule applies
+guideline_single_premium   gsp                             GSP in the GPT limit
+guideline_level_premium    glp                             GLP in the GPT limit
+seven_pay_premium          seven_pay_prem                  7-pay premium, an input
+GP(t)                      premium_pp(t)                   Gross premium per policy
+pp(y)                      prem_persistency(t)             Paid/planned factor
+pl                         load_prem_rate                  Current premium load rate
+NP(t)                      prem_to_av_pp(t)                Net premium to account value
+W(t)                       wd_pp(t)                        Partial withdrawal
+wf                         wd_fee_pp(t)                    Withdrawal fee ($25)
+(free amount)              wd_free_pp(t)                   Free allowance still available
+wd_used_year               wd_used_year(t)                 Free allowance used this year
+(face cut)                 face_reduction_pp(t)            Option A face reduction
+AV(t)                      av_pp(t)                        Account value, end of month
+AV(t-1)                    av_pp_at(t, "BEF_PREM")         Account value, start of month
+(after premium)            av_pp_at(t, "BEF_WD")           Before the withdrawal
+AV'(t)                     av_pp_at(t, "BEF_FEE")          After premium and withdrawal
+(AV'(t) floored at 0)      av_pp_db_basis(t)               The AV' that DB and NAAR use
+AV'(t) - MD(t)             av_pp_at(t, "BEF_INV")          After the monthly deduction
+(aggregate AV)             av_at(t, timing)                Account value in force
+(none)                     av_change(t)                    Change in account value
+e_pol                      expense_pol_mth                 Per-policy charge
+e_unit(y)                  expense_unit_mth_1/_2           Per-unit charge
+rc(t)                      rider_charge_pp(t)              Rider charges (0)
+(e_pol + e_unit U + rc)    maint_fee_pp(t)                 Non-COI monthly charges
+MD(t)                      mth_deduction_pp(t)             Monthly deduction
+q_coi_guar(s)              coi_rate_guar(t)                Guaranteed maximum COI rate
+q_coi(s)                   coi_rate(t)                     Current COI rate
+(COI charge)               coi_pp(t)                       Cost of insurance charge
+NAAR(t)                    net_amt_at_risk(t)              Net amount at risk
+DB(t)                      db_pp(t)                        Death benefit after corridor
+cf(a)                      corridor_factor(t)              GPT corridor factor
+(NAAR factor)              naar_factor                     1 + i_gm
+i_guar                     guar_rate_ann                   Guaranteed annual rate
+i_cr                       crediting_rate_ann(t)           Current credited annual rate
+i_m                        inv_return_mth(t)               Monthly credited rate
+i_gm                       guar_rate_mth                   Monthly guaranteed rate
+(interest credited)        inv_income_pp(t)                Interest credited to AV
+earned_rate(t)             (not modelled)                  NGE revision input, no source
+L(t)                       loan_bal_pp(t)                  Loan balance, end of month
+L(t-1)                     loan_bal_pp_bom(t)              Loan balance, start of month
+r_L                        loan_rate_ann                   Charged loan rate
+SC(t)                      surr_charge_pp(t)               Surrender charge
+(SC per $1,000)            surr_charge_rate(t)             Surrender charge rate
+CSV(t)                     csv_pp(t)                       Cash surrender value
+NCSV(t)                    ncsv_pp(t)                      Net cash surrender value
+(SC retained)              surr_charge(t)                  Surrender charge collected
+CumPrem(t)                 cum_prem_pp(t)                  Cumulative premiums
+(GPT limit)                gpt_limit(t)                    max(GSP, GLP x years)
+(GPT test)                 gpt_ok(t)                       GPT compliance flag
+(7-pay limit)              seven_pay_limit(t)              7-pay cumulative limit
+(MEC flag)                 is_mec(t)                       7-pay failure flag, latched
+(grace trigger)            is_shortfall(t)                 AV' - L < MD
+grace_flag(t)              (not modelled)                  In-grace state; see below
+(cure payment)             cure_premium_pp(t)              3 x MD plus load
+q_m(t)                     mort_rate_mth(t)                Monthly mortality rate
+(annual q)                 mort_rate(t)                    Annual mortality rate
+w_base(y)                  lapse_rate_base(t)              Base annual lapse rate
+M_sc                       lapse_rate_sc_mult(t)           SC-expiry lapse shock
+M_rate(t)                  lapse_rate_dyn_mult(t)          Dynamic lapse multiplier
+r_comp(t)                  comp_rate_ann(t)                Competitor new-money rate
+w_annual(y,t)              lapse_rate(t)                   Total annual lapse rate
+w_m(t)                     lapse_rate_mth(t)               Monthly lapse rate
+l(t)                       pols_if(t)                      In force at start of month t
+l(0)                       pols_if_init                    In force at outset
+(deaths)                   pols_death(t)                   Deaths in month t
+(lapses)                   pols_lapse(t)                   Lapses in month t
+(none)                     pols_maturity(t)                Maturities: always zero
+(premium income)           premiums(t)                     Premium income
+(death claims)             claims(t, "DEATH")              Death claims
+(surrender outgo)          claims(t, "LAPSE")              Surrender payments
+(withdrawal outgo)         withdrawals(t)                  Withdrawal payments
+(maintenance)              expenses(t)                     Maintenance expenses
+(percent of premium)       premium_taxes(t)                Premium tax / %-of-premium
+NetCF(t)                   net_cf(t)                       Net liability cash flow
+=========================  ==============================  ==========================
+
+The table covers every symbol the notes define: the Model point attributes table, the
+State variables table and the notation list, in that order, followed by the cash flow
+rows. Three symbols have **no cells at all**, and are carried in the table as ``(not
+modelled)`` so that the absence is recorded rather than silent: ``grace_flag(t)``, the
+one of the notes' ten state variables with no counterpart here, because the grace
+cascade is a diagnostic and no in-grace state is held (:func:`is_shortfall`);
+``premium_mode``, because every premium in this model is monthly **[std]**; and
+``earned_rate(t)``, the input the notes' optional NGE revision rule would need
+(:func:`crediting_rate_ann`).
+
+Eight names needed care.
+
+The notes' ``risk_class`` is :func:`rate_class` here, and the model point table column
+is ``rate_class`` too. The name is taken from ``Term_US_S``/``BasicTerm_S``, which
+this library follows ahead of the notes wherever the two collide; ``rate_class`` also
+avoids reading as Python's ``class``. The six classes themselves are the product
+spec's, unchanged.
+
+``l(t)`` in the notes is the in-force probability at the **start** of month ``t``, before
+that month's decrements, with ``l(0) = 1``; ``pols_if(t)`` is the same quantity under
+``BasicTerm_S``'s name, so ``pols_if(t) = l(t)`` and ``pols_if(0) = l(0) =
+pols_if_init()``. The notes' recursion ``l(t+1) = l(t)(1 - q_m(t))(1 - w_m(t))`` is the
+``pols_if(t + 1)`` step. Every BOM cash flow is weighted by ``pols_if(t)``, which is the
+notes' own ``l(t)`` weighting; take care not to read ``l(t)`` as an end-of-month count,
+which would weight every flow by the survivors of the month's own decrements.
+
+The notes write the monthly deduction as ``MD(t)`` and split it into a per-policy
+charge, a per-unit charge, rider charges and the COI charge. ``CashValue_SE`` calls the
+non-COI part of an account-value deduction ``maint_fee``; that name is kept here for
+:func:`maint_fee_pp`, and :func:`mth_deduction_pp` is the notes' ``MD(t)`` in full.
+:func:`expenses` is something different -- the insurer's own **[std]** maintenance
+expense of $75 per policy per year, a cash flow, not a charge against the account
+value. The two must not be confused: ``maint_fee`` is income, ``expenses`` is outgo.
+
+The surrender-charge run-off ``SC(t) = max(0, (9.00 - (d(t) + 1)/12) x U)`` counts the
+**current** month: one twelfth of a year's amortization is already earned in the issue
+month, so the charge is $8.916667 per $1,000 at ``t = 0``, not $9.00. The month count
+in :func:`surr_charge_rate` is therefore ``duration_mth(t) + 1``, not
+``duration_mth(t)``; using the completed months alone shifts the whole run-off by a
+month.
+
+``q_coi`` is quoted per $1,000 of net amount at risk **per month** and ``e_unit`` per
+$1,000 of face per month, so both are divided by 1,000 -- or multiplied by
+:func:`units` -- before they meet a currency amount. :func:`coi_rate` is therefore not
+comparable with ``CashValue_SE.coi_rate``, which is a rate per unit of account value.
+
+``surr_charge_pp(t)`` is the surrender charge *scheduled* at month ``t``;
+``surr_charge(t)`` is the amount actually *collected* from lapsing policies, which is
+capped by the account value because :func:`csv_pp` is floored at zero. In the first
+policy years the schedule exceeds the account value and the two differ by a lot.
+
+The notes' cash flow table lists "Withdrawal outgo" beside "Death claims" and
+"Surrender outgo", but a partial withdrawal is a payment made on the **owner's
+election**, not on a contingency, so it is not a claim here: it is :func:`withdrawals`,
+its own cash flow line and its own ``result_cf()`` column, and ``"WITHDRAWAL"`` is not
+a ``kind`` of :func:`claims` or of :func:`claim_pp`. The consequence to hold on to is
+that ``claims(t)`` with no ``kind`` is the death and surrender total *only*, so
+:func:`net_cf` subtracts :func:`withdrawals` as a separate term. The per-policy amount
+stays :func:`wd_pp`, which is the notes' ``W(t)``.
+
+Finally, the notes write ``AV'(t)`` for one quantity and use it for two: the balance
+the monthly deduction comes out of, and the balance the death benefit and the net
+amount at risk are measured against. The two coincide until a policy in permanent
+shortfall drives the account value negative -- which this model does not prevent,
+because it does not terminate such a policy (:func:`is_shortfall`).
+:func:`av_pp_at(t, "BEF_FEE")<av_pp_at>` is the first and stays signed;
+:func:`av_pp_db_basis` is the second and is floored at zero **[std]**, so an Option B
+death benefit can never fall below the face amount.
+
+--- product docs product-spec.md ---
+# Product Specification
+
+**Status:** Draft, 2026-08-03 (all cited sources accessed 2026-08-03).
+
+**Scope note.** This is a *standardized composite specification* assembled for reference
+liability cash-flow modeling. It does not describe any single insurer's product. Facts
+carrying a source tag — [S#] (primary product documents) and [R#] (regulatory/actuarial
+references), both numbered per `_research/universal-life.md`, and [REG-R#] (the
+cross-product reference library `references/regulatory-and-actuarial-references.md`,
+whose own R-numbering is distinct; research provenance in
+`_research/regulatory-actuarial.md`) — were extracted from the cited document. Values marked
+**[std]** are standardizations introduced for the reference implementation; each [std]
+table row carries a footnote giving the rationale and the observed range across
+insurers. Facts the research file could not verify are flagged [unverified]. The
+implementation anchor for mechanics is one carrier's specimen policy (form P08VP1,
+8/08; specimen cell Male 35 Standard Nonsmoker, $100,000) [S3].
+
+---
+
+## Product overview and market role
+
+Universal life is defined by regulation as a life insurance policy "where separately
+identified interest credits ... and mortality and expense charges are made to the
+policy"; flexible-premium UL additionally lets the owner vary the amount and timing of
+premiums and the amount of insurance [R1]. Definitions to the same effect are printed
+in the AP&P Manual's own valuation item, Appendix **A-585** ¶¶7 and 3, now read at
+first hand — the two texts were **not** compared line by line [REG-R155]. The
+flexible/fixed distinction is not cosmetic: it is what switches on the funding ratio
+in the statutory reserve (see `technical-notes.md`, "Valuation and reserve pointers").
+The *current assumption* variant is the interest-sensitive, cash-value-oriented
+chassis: the insurer declares a current credited interest rate and current charge
+scales that may be more favorable than the contractual guarantees (minimum interest,
+maximum charges), and revises them at its discretion subject to actuarial standards on
+non-guaranteed elements [R1] [R8].
+
+In the SOA/LIMRA 2015–2021 flexible-premium UL experience study, Current Assumption was
+one of three main product focuses, at 27% of known exposure (Cash Accumulation 33%,
+Lifetime Guarantee 27%); by policy count, fixed (non-indexed, non-variable) UL designs
+are the most common chassis across all product focuses [R7]. Current-assumption UL
+competes on credited rate and current charges rather than on secondary (no-lapse)
+guarantees; guaranteed-death-benefit needs are served by dedicated GUL products with
+lifetime no-lapse guarantees (one of the fetched products guarantees to attained
+age 120) [S4], which are out of scope here.
+
+Current-assumption fixed UL is not an SEC-registered product; no statutory prospectus
+exists for it (prospectuses cover variable UL only) [unverified as a legal statement;
+consistent with EDGAR searches recorded in the research file].
+
+---
+
+## Representative specification
+
+### Product identity and issue rules
+
+| Parameter | Representative value | Basis |
+|---|---|---|
+| Design type | Flexible-premium adjustable (universal) life, current assumption, fixed interest | [S1] [S3] [R1] |
+| Policy form style | Individual, non-participating | [S3] |
+| Interest crediting style | Portfolio: current rate declared periodically by insurer | [S2] [S3]; choice **[std]** (1) |
+| Death benefit qualification test | Guideline Premium Test (GPT), elected at issue, irrevocable | [S3] [R2]; choice **[std]** (2) |
+| Death benefit options | Option A (level) and Option B (face + AV); Option C out of scope | [S1] [S3]; scope **[std]** (3) |
+| Issue ages | 18–85 | [S1] [S2]; band choice **[std]** (4) |
+| Rate classes | 6 classes: Preferred Plus NT, Preferred NT, Standard Plus NT, Standard NT, Preferred Tobacco, Standard Tobacco | [S1] [S2] [S4]; 6-class structure **[std]** (5) |
+| Minimum face amount | $100,000 | [S1]; choice **[std]** (6) |
+| Maturity | None — no maturity date; charges and premiums cease at attained age 121, coverage continues for life | [S2] [S3] |
+| Anchor model cell | Male 35, Standard Nonsmoker, $100,000 face, Option A, GPT | [S3] |
+
+Footnotes to [std] rows:
+
+1. Portfolio crediting chosen over new-money. Observed: one of the three fetched
+   current-assumption products uses new-money (each net premium earns its declared
+   rate locked for 12 months from receipt) [S1]; the other two, including the
+   specimen, use periodically declared portfolio rates [S2] [S3]. Portfolio-style is
+   the more common design and the simpler modeling default [unverified as to market
+   share].
+2. GPT chosen per the task's representative design and because the specimen cell itself
+   elects GPT [S3]; CVAT (minimum DB floor 101% of AV in the specimen implementation
+   [S3]) is the alternative under IRC 7702 [R2].
+3. Options A and B are universal across the fetched products; a return-of-premium
+   Option C is offered by some (one caps C at 2x initial face [S1]; the specimen
+   offers C [S3]) and is excluded to keep the reference recursion minimal.
+4. Observed issue-age ranges: 15 days–85 including a juvenile class [S1]; 18–85 with
+   Select Preferred and Preferred Tobacco capped at 75 [S2]; 18–85 for the GUL
+   contrast product [S4]. The composite drops juvenile issues.
+5. Observed: 6–7 classes typical (7 on one current-assumption product, including a
+   juvenile class [S1]; 5 on another [S2]; 6 on the GUL contrast product [S4]).
+6. Observed: $100,000 all classes [S1]; $50,000 Non-Tobacco/Tobacco and $100,000
+   preferred classes [S2].
+
+### Interest
+
+| Parameter | Representative value | Basis |
+|---|---|---|
+| Guaranteed minimum annual effective interest rate | 2.00% | range 2%–3% [S1] [S2] [S3]; pick **[std]** (7) |
+| Current declared annual effective rate (snapshot) | 4.00% | **[std]** (8) |
+| Crediting frequency (contract) | Daily, 365-day year, at no less than the guaranteed rate; excess interest discretionary, uniform by class | [S3] |
+| Rate on loaned AV | Guaranteed rate (2.00%) | design [S2] [S3]; value **[std]** (7)(15) |
+
+7. Observed guaranteed minimums: 2% (2014-era form still sold in 2023) [S1]; 2.5%
+   (2015-era form) [S2]; 3% policy years 2+ (2008-era specimen form) [S3].
+   Guaranteed minimums correlate with issue era; new issues cluster at 2%
+   or below following the 2021 IRC 7702 rate change (transition insurance interest
+   rate 2%) [R2] [unverified for the market generally]. 2.00% chosen as representative
+   of current new issues.
+8. Current declared crediting rates are not published in the fetched public documents,
+   and the one current-rates page that was attempted returned HTTP 403 [S5]. 4.00% is
+   a pure modeling assumption for the snapshot current scale; the model should treat it
+   as a non-guaranteed element revisable under ASOP 2 discipline [R8].
+
+### Charges (per policy unless stated; "current" = snapshot NGE scale, "guaranteed" = contractual maximum)
+
+| Parameter | Representative value | Basis |
+|---|---|---|
+| Premium expense load — current | 6% of each premium, all years | [S1]; adoption as composite **[std]** (9) |
+| Premium expense load — guaranteed maximum | 9% of each premium | [S1]; adoption as composite **[std]** (9) |
+| Per-policy administrative charge | $7.50/month, current = guaranteed, to age 121 | [S3]; adoption as composite **[std]** (10) |
+| Per-unit (coverage) expense charge | $0.26 per $1,000 face/month, policy years 1–10; $0.156 per $1,000/month years 11 to age 121; 0 thereafter | [S3]; adoption as composite **[std]** (11) |
+| Guaranteed maximum monthly COI rates | Specimen table per $1,000 NAAR by policy year (issue age 35): yr 1: 0.10090; yr 5: 0.12840; yr 10: 0.19940; yr 20: 0.45950; yr 30: 1.27900; yr 40: 3.23010; yr 50: 9.24140; yr 60: 23.81220; yr 70: 46.82420; yr 77: 77.62690; yrs 78–86 (attained ages 112–120): 83.33330 (= 1000/12); yr 87+ (age 121+): 0 | [S3]; adoption as composite **[std]** (12) |
+| Current monthly COI rates | 60% of the guaranteed maximum rate at every duration | **[std]** (12) |
+| Rider charges | 0 (base model carries a placeholder) | scope **[std]** (see Riders) |
+
+9. Observed premium loads: 6% current / 9% guaranteed max, all years [S1]; 10% all
+   years, single stated rate [S2]; 6.95% guaranteed max, current may be lower [S3].
+   The 6%/9% pair is adopted because it exhibits the typical current-vs-guaranteed
+   NGE gap; the load itself is a non-guaranteed element in that design [S1].
+10. Observed per-policy charges: $10/month current, $30/month guaranteed max [S1];
+    $5/month all years to 121 [S2]; $7.50/month (specimen) [S3]. The specimen value is
+    adopted (implementation anchor); the model treats it as both current and
+    guaranteed, understating the observed guaranteed max (up to $30 [S1]).
+11. Observed per-unit charges: rate per $1,000 face varying by sex/class/issue
+    age/size/duration [S1]; per $1,000 of *initial* face by age/sex/class, all years
+    to 121 [S2]; $26.00/month per $100,000 years 1–10 then $15.60/month years 11–86
+    (= $0.26 then $0.156 per $1,000/month; the higher first-10-year charge is
+    acquisition-cost recovery) [S3]. Specimen values adopted verbatim for the anchor
+    cell; the year-10 step-down is retained.
+12. The specimen guaranteed COI table is a 2008-era (2001 CSO basis) table [S3]; no
+    2017 CSO-era specimen COI table was obtained (research gap). Guaranteed rates for
+    policy years not listed are interpolated log-linearly **[std]**. The current scale
+    (60% of guaranteed, flat across durations) is a pure modeling assumption: current
+    (non-guaranteed) COI scales are not published in public documents — only
+    guaranteed maxima appear in the specimen [S3]. All three current-assumption source
+    products charge COI monthly [S1] [S2] [S3], two of them per $1,000 of net amount at
+    risk [S1] [S3]; the specimen lets the insurer charge less than the guaranteed
+    maxima, with any lesser charge applied uniformly by class [S3].
+
+### Surrender, withdrawal, loan
+
+| Parameter | Representative value | Basis |
+|---|---|---|
+| Surrender charge — initial amount | $9.00 per $1,000 initial face | **[std]** (13) |
+| Surrender charge — runoff | Declines linearly by $1.00 per $1,000 per year, amortized monthly (1/12 per month); zero from the start of policy year 10 | 9-year pattern [S1] [S2]; monthly amortization mechanics [S3]; amount **[std]** (13) |
+| Surrender charge — layers | Each face-increase layer carries its own schedule; face decreases do not reduce the surrender charge | [S3] |
+| Cash surrender value (CSV) | AV − surrender charge | [S3] [R1] |
+| Net cash surrender value (NCSV) | CSV − policy debt | [S3] |
+| Partial withdrawal | From first policy anniversary; minimum $200; fee $25; no surrender charge assessed on withdrawal | [S3]; $25 fee also [S2] |
+| Free partial withdrawal amount | 10% of AV per policy year, first withdrawal each year | 10%-of-value carve-out [S3]; simplification **[std]** (14) |
+| Policy loan — charged rate | 2.75% annual, accrued daily, capitalized if unpaid at policy year end | design [S3]; value **[std]** (15) |
+| Policy loan — credited rate on loaned AV | 2.00% (guaranteed rate) — 0.75% guaranteed spread | spread [S3]; level **[std]** (15) |
+| Maximum loan | AV − 3 x most recent monthly deduction − surrender charge − existing policy debt | [S3] |
+| Loan repayment priority | Payments while a loan is outstanding are treated as loan repayments unless designated as premium | [S3] |
+
+13. Observed surrender charge designs: 9-year decreasing schedule, rate per $1,000 by
+    sex/class/issue age [S1]; declining over first 9 policy years, pro-rata partial
+    charge on face decreases [S2]; fixed dollar schedule — initial $921 per $100,000
+    (= $9.21 per $1,000) reducing by $92.10/year amortized in monthly twelfths, zero
+    after end year 10 [S3]. The composite takes the 9-year runoff (the modal length)
+    with the specimen's monthly-amortization mechanics and rounds the specimen's
+    initial level to $9.00 per $1,000.
+14. The specimen's free-withdrawal carve-out is: first withdrawal in a policy year,
+    during the first 15 policy years, up to the lesser of $10,000 or 10% of net cash
+    surrender value; withdrawals under Option A that would increase the net amount at
+    risk otherwise reduce total face [S3]. The composite simplifies to 10% of AV per
+    year with no 15-year limit, which is the pattern the task standardizes on.
+15. Observed loan designs: fixed accrual up to 3.25% with the loaned AV credited at
+    the 3% guaranteed rate (0.75% spread) [S3]; 5% in arrears with 2.5% credited
+    (2.5% spread) [S2]; variable rate at Moody's Corporate Bond Yield Average, floor
+    3% [S1]. The composite keeps the specimen's 0.75% guaranteed spread on top of the
+    [std] 2.00% guarantee, giving a 2.75% charged rate.
+
+### Premium, grace, lapse, reinstatement
+
+| Parameter | Representative value | Basis |
+|---|---|---|
+| Premium flexibility | Amount and timing at owner's discretion; planned premium is a billing target only, no guarantee of coverage | [S3] [R1] |
+| Minimum premium remittance | $50 | [S3] |
+| Representative planned premium (anchor cell) | $150/month ($1,800/year) | **[std]** (16) |
+| Guideline premiums (anchor cell, incl. specimen riders) | GSP $34,138.15; GLP $2,825.52; 7-pay premium $6,702.10 | [S3] (specimen cell includes riders) |
+| Grace period | 61 days; triggered when AV less policy debt on a monthly payment date cannot cover the current monthly deduction | [S2] [S3] |
+| Required grace payment | At least 3 x the monthly deduction due, plus premium load | [S3] |
+| Death during grace | DB proceeds reduced by overdue charges | [S3] |
+| Lapse | At end of grace without required payment, policy terminates with no value | [S3] |
+| No-lapse guarantee | 5 years from issue on minimum-premium condition; NOT modeled in the base reference model | [S1]; scope **[std]** (17) |
+| Reinstatement | Within 5 years of end of grace; evidence of insurability; premium (net of load) covering grace-period deductions and loan interest plus 3 months forward; COI schedule resumes as if lapse never occurred | [S3] |
+
+16. Pure modeling choice for the worked examples; the specimen planned annual premium
+    for the anchor cell was $4,124.59 including riders [S3]. $150/month is set well
+    below guideline limits so GPT/MEC constraints do not bind in the base projection.
+17. Observed lapse protection on current-assumption UL: short built-in NLG (5 years on
+    minimum premium [S1]) or flexible-duration shadow-account endorsements
+    (one such endorsement, tracked in a lapse protection account, carries a catch-up
+    provision [S2]). Lifetime
+    secondary guarantees belong to dedicated GUL products [S4]. The base model excludes
+    all secondary guarantees; modeling them changes the reserve regime (AG 38 / VM-20
+    ULSG treatment [REG-R6] [REG-R7]).
+
+---
+
+## Contractual mechanics
+
+### Premium provisions
+
+Premiums are flexible in amount and timing; the planned premium is only a billing
+target [S3] [R1]. Each premium is processed as: (1) deduct the premium expense load;
+(2) credit the net premium to the account value (AV; the specimen's "accumulated value") [S3]:
+
+    net premium = gross premium x (1 - premium load rate)
+
+The current load rate (6%) may be less than the guaranteed maximum (9%); lesser
+charges apply uniformly by class [S1] [S3]. Minimum remittance $50 [S3]. Premiums that
+would cause cumulative premiums (less a portion of withdrawals) to exceed the GPT
+guideline limit — the greater of the guideline single premium and the sum of guideline
+level premiums — are refused/refunded; the insurer may force distributions to maintain
+IRC 7702 status [S3] [R2]. Premiums that would fail the 7-pay test are refunded unless
+the owner elects MEC status in writing [S3] [R3].
+
+### Death benefit provisions
+
+- Option A (level): DB = total face amount F. Option B (increasing): DB = F + AV
+  [S1] [S3].
+- The DB payable is the greater of the option amount and the minimum DB under the
+  elected qualification test [S3]. Under GPT the minimum DB is AV x the corridor
+  factor at attained age [S3] [R2]:
+
+  | Attained age | Corridor % | Attained age | Corridor % |
+  |---|---|---|---|
+  | 0–40 | 250 | 61 | 128 |
+  | 41 | 243 | 62 | 126 |
+  | 42 | 236 | 63 | 124 |
+  | 43 | 229 | 64 | 122 |
+  | 44 | 222 | 65 | 120 |
+  | 45 | 215 | 66 | 119 |
+  | 46 | 209 | 67 | 118 |
+  | 47 | 203 | 68 | 117 |
+  | 48 | 197 | 69 | 116 |
+  | 49 | 191 | 70 | 115 |
+  | 50 | 185 | 71 | 113 |
+  | 51 | 178 | 72 | 111 |
+  | 52 | 171 | 73 | 109 |
+  | 53 | 164 | 74 | 107 |
+  | 54 | 157 | 75–90 | 105 |
+  | 55 | 150 | 91 | 104 |
+  | 56 | 146 | 92 | 103 |
+  | 57 | 142 | 93 | 102 |
+  | 58 | 138 | over 93 | 101 |
+  | 59 | 134 | | |
+  | 60 | 130 | | |
+
+  (Specimen GPT corridor table; it implements the IRC 7702 cash value corridor
+  [S3] [R2].)
+- Option changes: to A or B only, at most once per policy year; total face is adjusted
+  so the DB is unchanged at the change date; a change is rejected if it would create a
+  MEC unless requested [S3].
+- Death benefit proceeds = DB − policy debt − due and unpaid monthly deductions during
+  grace; interest is paid on proceeds from the date of death [S3].
+- Face increases require evidence of insurability (specimen: insured no older than 90,
+  minimum increase $25,000) and create a new coverage layer with its own COI rates,
+  coverage charge, and surrender charge; decreases are limited to one per year, none
+  in year 1, and reduce layers LIFO [S3]; another fetched product allows decreases only
+  after the policy has been in force three years [S2].
+
+### Account value mechanics
+
+The contract credits interest daily (365-day year) at no less than the guaranteed
+rate; excess interest is discretionary and uniform by class [S3]. The contractual
+roll-forward [S3]:
+
+- On the policy date: AV = net premium − first monthly deduction.
+- On each other day: AV = prior-day AV + interest + net premiums received −
+  withdrawals and withdrawal fees − (on a monthly payment date) the monthly deduction.
+
+The monthly deduction is taken on each monthly payment date (the same day each month
+as the policy date) before the monthly deduction end date (attained age 121), and pays
+for the FOLLOWING policy month's coverage [S3].
+
+### Charges and credits
+
+    monthly deduction = per-unit coverage charge
+                      + per-policy administrative charge
+                      + rider charges
+                      + cost of insurance (COI) charge                     [S3]
+
+    COI charge = (monthly COI rate / 1000) x NAAR                          [S3]
+
+    NAAR = DB (as of the most recent monthly payment date) / NAAR factor
+         − AV (measured at the beginning of the policy month,
+               before the monthly deduction)                               [S3]
+
+The NAAR factor discounts one month at the guaranteed annual rate: the specimen shows
+1.0024663 = 1.03^(1/12) at its 3% guarantee [S3]; at the composite 2.00% guarantee
+**[std]** the factor is 1.02^(1/12) = 1.0016516 (derived). Guaranteed maximum COI
+rates grade to 1000/12 per month at attained ages 112–120 (a single month's charge
+equals the full NAAR) and to zero at 121+ [S3]. The insurer may charge current rates
+below the guaranteed maxima, uniformly by class [S3]; guaranteed maxima are capped by
+CSO valuation mortality — 2001 CSO on the 2008-era specimen form [S3]; 2017 CSO for
+new issues on/after 2020-01-01 [R4] [unverified — from search-result context, not a
+fetched primary document].
+
+### Loans
+
+Available on the sole security of the AV (specimen: after free-look; minimum loan
+$200) [S3]. Maximum loan = AV − 3x most recent monthly deduction − surrender charge −
+existing policy debt [S3]. Interest accrues daily at the charged rate (composite 2.75%
+**[std]**, footnote 15), is due at policy year end, and is capitalized if unpaid [S3].
+The loaned portion of AV is credited at the guaranteed rate (a design feature in both
+fetched fixed-loan products) [S2] [S3]. Payments while debt is outstanding repay the
+loan unless designated as premium [S3].
+
+### Withdrawals (partial surrenders)
+
+Allowed on/after the first policy anniversary; minimum $200; fee $25; no surrender
+charge on withdrawal; remaining net cash surrender value must stay >= $500 (specimen)
+[S3]. Under Option A a withdrawal that would increase the NAAR reduces total face,
+except for the free partial withdrawal amount (composite: 10% of AV per policy year,
+first withdrawal each year **[std]**, footnote 14) [S3]. Under Option B withdrawals
+reduce AV only [S3].
+
+### Grace, lapse, reinstatement
+
+Grace is triggered if AV less policy debt on a monthly payment date cannot cover the
+current monthly deduction [S2] [S3]; the Model 585 default definition is lapse when
+NCSV first equals zero, with grace of at least 30 days and 30-day advance written
+notice [R1]. Composite: 61-day grace [S2] [S3]; required payment >= 3x the monthly
+deduction due plus premium load [S3]; if the insured dies in grace, proceeds are
+reduced by overdue charges; on expiry of grace unpaid, the policy terminates with no
+value [S3]. Reinstatement within 5 years with evidence of insurability and the
+catch-up premium described above [S3].
+
+### Renewal / conversion / maturity
+
+There is no renewal or conversion structure (coverage is permanent and premiums
+flexible). The policy does not mature: at attained age 121 monthly deductions cease,
+premiums are no longer accepted, loans and loan repayments remain available (loan
+interest continues to accrue), withdrawals are not allowed, interest continues to be
+credited, and coverage continues for life [S3]; another fetched product similarly
+discontinues premiums and charges at attained age 121 [S2]. IRS guidance on
+post-age-100 coverage was noted as unsettled in the specimen [S3].
+
+---
+
+## Riders
+
+**In scope (described, charged at 0 in the base model [std]):** none are projected in
+the base reference model; the monthly-deduction formula carries a rider-charge term as
+a placeholder so that rider modules can be added without changing the recursion [S3
+formula structure].
+
+Commonly attached riders on this chassis, for context:
+
+- Terminal illness accelerated death benefit: e.g., up to 75% of DB, $500,000 max,
+  12-month prognosis, no surrender charge on the lump sum [S1]; up to 60% of DB or
+  $1 million [S2].
+- Chronic illness acceleration: up to 50% of DB ($500,000 max), ADL/cognitive
+  triggers, lien design; optional up to 100% of DB with 2% monthly benefit capped at
+  the IRS per diem x 30 [S1]; an acceleration rider whose terms the fetched producer
+  guide does not state [S2]; LTC rider, cash indemnity 2%/3%/4% monthly up to 2x the
+  HIPAA per diem [S4].
+
+**Out of scope:** accidental death benefit [S1] [S2]; children's term [S2]; disability
+benefit crediting a monthly amount to the policy [S2]; additional/annual renewable
+term riders including additional-insured term [S1] [S3]; surrender value enhancement
+rider [S3]; charitable giving benefit (+1% of face) [S1]; return-of-premium windows on
+GUL [S4]; an endorsement paying the death benefit as an installment income stream [S2];
+no-lapse guarantee/shadow-account endorsements [S1] [S2] [S4] (see footnote 17).
+
+---
+
+## Variations across insurers
+
+1. **Crediting style.** New-money 12-month rate locks per premium (one of the three
+   [S1]) vs periodically declared portfolio rate (the other two [S2] [S3]).
+   Representative choice: portfolio — more common and the simpler modeling default
+   [unverified as to market share].
+2. **Guaranteed minimum interest.** 2%–3% among fetched forms, correlated with issue
+   era (3% on the 2008 form [S3]; 2.5% on the 2015 form [S2]; 2% on the 2014/2023 form
+   [S1]). Chosen: 2.00%, representative of the post-2021 IRC 7702 rate environment
+   [R2] **[std]**.
+3. **Premium loads.** 6%–10% [S1] [S2] [S3]; some insurers keep a current-vs-guaranteed
+   gap (6%/9% [S1]) making the load itself an NGE; others state a single rate
+   [S2] [S3]. Chosen: 6%/9% to exercise the NGE machinery.
+4. **Per-policy and per-unit charges.** Per-policy $5–$10/month current, $30/month
+   guaranteed max observed [S1] [S2] [S3]. Per-unit charge bases differ: initial face
+   [S2] vs coverage-layer face with a step-down after year 10 [S3] vs
+   duration-varying [S1]. Chosen: specimen values with the year-10 step-down, because
+   the specimen is the mechanics anchor.
+5. **Surrender charges.** 9–10 year runoff is standard; expressed as rate per $1,000
+   by sex/class/age [S1] or fixed dollar amount with linear monthly amortization
+   [S3]; one guide states only a declining 9-year charge [S2]. Chosen: 9-year,
+   dollar-per-$1,000, monthly amortization.
+6. **COI structure.** All three current-assumption products charge COI monthly
+   [S1] [S2] [S3]: a rate per $1,000 NAAR [S1] [S3]; guaranteed maxima, with lower
+   current charges permitted [S3] (on the CSO cap, see "Account value mechanics"); rates
+   varying by issue age/sex/class/duration [S2] [S3]. Chosen: specimen guaranteed table + flat 60%
+   current factor **[std]** (current scales are not public — see spec footnote 12).
+7. **DB options.** A and B universal; C (return of premium) offered by some [S1] [S3].
+   Chosen: A and B only.
+8. **Loans.** Fixed-rate with guaranteed spread (0.75% [S3]; 2.5% [S2]) vs variable
+   Moody's-indexed with 3% floor [S1]. Chosen: fixed with 0.75% spread.
+9. **Lapse protection.** Short built-in NLG (5 years [S1]) vs a flexible-duration
+   shadow-account endorsement [S2] vs dedicated GUL [S4]. Chosen: 5-year NLG disclosed but not
+   modeled (spec footnote 17). The market separates "current assumption" from
+   "lifetime guarantee" focuses, each ~27% of UL exposure, cash accumulation 33% [R7].
+10. **Vintage caveat.** The fetched documents span 2008–2023 form eras; parameter
+    LEVELS are era-representative while MECHANICS are stable across eras (research
+    file caveat). Composite levels here follow the newest-era guarantees (2%) with
+    specimen-era mechanics.
+
+---
+
+## Regulatory context
+
+**NAIC Universal Life Insurance Model Regulation (Model 585).** Defines UL and governs
+valuation (CRVM adaptation via Guaranteed Maturity Premium/Fund and the r-ratio),
+UL-specific nonforfeiture (retrospective minimum CSV with expense-allowance
+amortization; surrender charges permissible above that floor), mandatory policy
+provisions (guarantees stated in the policy; interest credits not conditional beyond
+24 months; grace of at least 30 days with notice), and the prescribed annual report to
+policyowners [R1] [REG-R5 same document](#uslib-reg-r5). The composite's charge/guarantee structure
+and annual-report-driven disclosure assumptions sit inside this frame.
+
+**AP&P Appendix A-585 — the valuation half, and only that half.** The requirement the
+Valuation Manual actually routes a UL reserve to is the AP&P Manual's Appendix A item
+**A-585**, now read in full [REG-R155]; the GMP/GMF construction above is therefore
+sourced first-hand rather than through the model regulation. Two things the print
+settles. It **does not name Model #585 anywhere** — its "Relevant NAIC Model
+Laws/Regulations" line names only the **Standard Valuation Law (#820)** — so "A-585
+*is* Model 585 Section 5" is unsupported by it, and the two texts were **not compared**
+[REG-R155] [REG-R5]. And it carries **definitions and valuation requirements only**: the
+nonforfeiture floor, the mandatory policy provisions and the annual report to
+policyowners listed in the paragraph above, together with Model #585's separate
+interest-indexed UL requirements, are **not** in A-585 and keep citing Model #585
+[R1] [REG-R5] [REG-R155]. A-585 prints **no effective date and no number of any kind**;
+every rate, table and factor is delegated to Appendix **A-820** by year of issue, so no
+applicability date may be read off A-585 itself [REG-R155] [REG-R153].
+
+**IRC 7702 (life insurance definition).** The contract must pass CVAT or the guideline
+premium test plus cash value corridor; the composite elects GPT, so the guideline
+premium limit and the corridor factor table are contractual mechanics [S3] [R2]. For
+contracts issued after 2020-12-31 the fixed statutory rates were replaced by the
+dynamic insurance interest rate (2% during the 2021 transition) [R2] [REG-R13]. Exact
+statutory wording should be re-verified before hard-coding (research file caveat on
+the automated summary) [R2].
+
+**IRC 7702A (MEC).** The 7-pay test with material-change and retroactive-reduction
+rules determines MEC status; consequences are distribution taxation changes, not cash
+flow changes — the insurer-side behavior in the composite is refund of MEC-causing
+premiums absent owner election [S3] [R3] [REG-R14].
+
+**Valuation Manual / VM-20 (PBR).** The Valuation Manual became operative 2017-01-01
+and PBR an accreditation standard from 2020-01-01 [R5]; the operative date is printed
+in operative rules by the AP&P codification of the Standard Valuation Law — A-820 ¶3
+applies the principle-based ¶¶23–27 to policies issued on or after "the January 1,
+2017, operative date of the Valuation Manual" and ¶4 keeps earlier issues on ¶¶5–22,
+to which those provisions "shall not apply" [REG-R153 ¶¶3–4](#uslib-reg-r153); **the 2020-01-01
+accreditation date has no counterpart in A-820, which contains no elective transition,
+phase-in or company election at all** [REG-R153]. VM-20 sets principle-based
+reserve requirements (net premium reserve plus deterministic/stochastic components
+with exclusion tests) for life products including UL [REG-R3]. This library projects
+gross liability cash flows only; reserve layers are pointed to, not reproduced (see
+technical notes).
+
+**2017 CSO.** The current statutory valuation/nonforfeiture mortality family
+(composite and smoker-distinct, loaded/unloaded, preferred structure, ANB/ALB
+variants) [R4] [REG-R17]; mandatory for new issues from 2020-01-01, used for reserves,
+nonforfeiture, 7702/7702A, and as the cap for UL guaranteed COI rates, terminal age
+121 [unverified — from search-result context, not a fetched primary document]. The
+specimen's nonforfeiture basis is the earlier 2001 CSO ANB [S3].
+
+**ASOP No. 2 (non-guaranteed elements).** Current credited rate, current COI, and
+current loads are NGEs: scales must be based on reasonable expectations of future
+experience, revised only when anticipated experience factors change, and not set to
+recoup past losses [R8] [REG-R26 same standard](#uslib-reg-r26). This constrains how the model's NGE
+re-rating logic may behave.
+
+**Illustrations (Model 582 / ASOP 24).** Sales illustrations for this product operate
+under the disciplined-current-scale regime with self-support and lapse-support tests
+[R6]. Illustration mechanics are out of model scope but explain why current scales are
+publicly illustrated but not guaranteed.
+
+**Reg XXX / AG 38 (secondary guarantees).** Relevant only if the no-lapse guarantee or
+a shadow-account endorsement is modeled: Model 830 Section 7 and AG 38 govern reserves
+for UL with secondary guarantees on pre-PBR business [REG-R6] [REG-R7]. Excluded with
+the NLG (spec footnote 17). A citation caution now that the AP&P print has been read:
+the manual's **A-830** is a flat sequence of paragraphs **with no sections at all**, so
+a "Section 7" cite does not resolve against it — the ULSG construction sits at
+**¶¶29–32** — and the words "Model #830" and "Regulation XXX" appear nowhere in that
+print [REG-R154]. A-830 ¶32.b floors the ULSG reserve by the minimum reserves required
+by "other appendices governing universal life plans" **without naming the item**, and
+that cross-reference must **not** be resolved to A-585 on the A-830 text
+[REG-R154 ¶32](#uslib-reg-r154).
+
+**IIPRC uniform standards.** Multi-state UL forms (e.g., the "ICC14"-prefixed form
+in [S1]) are filed under the Interstate Compact's uniform standards for individual
+flexible premium adjustable life [R10 — located but not read; no facts cited from it](#uslib-universal_life-r10).
+
+**Tax reserves.** IRC 807 defines life insurance tax reserves off the NAIC-prescribed
+method (greater of net surrender value and 92.81% of the CRVM/VM reserve, capped at
+statutory) [REG-R16] — a downstream consumer of the same projected cash flows.
+
+<!-- BEGIN generated citation links -- regenerate with tools/gen_citation_links.py -->
+[R1]: #uslib-universal_life-r1
+[R2]: #uslib-universal_life-r2
+[R3]: #uslib-universal_life-r3
+[R4]: #uslib-universal_life-r4
+[R5]: #uslib-universal_life-r5
+[R6]: #uslib-universal_life-r6
+[R7]: #uslib-universal_life-r7
+[R8]: #uslib-universal_life-r8
+[REG-R13]: #uslib-reg-r13
+[REG-R14]: #uslib-reg-r14
+[REG-R153]: #uslib-reg-r153
+[REG-R154]: #uslib-reg-r154
+[REG-R155]: #uslib-reg-r155
+[REG-R16]: #uslib-reg-r16
+[REG-R17]: #uslib-reg-r17
+[REG-R3]: #uslib-reg-r3
+[REG-R5]: #uslib-reg-r5
+[REG-R6]: #uslib-reg-r6
+[REG-R7]: #uslib-reg-r7
+[std]: #uslib-std
+[unverified]: #uslib-unverified
+<!-- END generated citation links -->
+
+
+--- product docs model.md ---
+# Implementation Notes
+
+**Status:** Draft, 2026-08-14. Built from
+[`products/universal_life/technical-notes.md`](technical-notes.md);
+the product it implements is specified in
+[`product-spec.md`](product-spec.md).
+
+> **This is a mechanics demonstration, not a pricing or reserving result.** The
+> contractual mechanics — the guaranteed maximum COI scale, the $7.50 per-policy and
+> $0.26/$0.156 per-unit charges, the GPT corridor factors, the specimen's
+> net-amount-at-risk convention, the monthly surrender-charge amortization, the 0.75%
+> loan spread, cessation of charges at attained age 121 — are sourced from a specimen
+> policy [S3]. The two assumptions that drive this product hardest, the **current
+> credited rate** and the **current COI scale**, are both **[std]**: insurers do not
+> publish them, and the one rates page the research attempted returned HTTP 403 [S5].
+> So are the mortality table, the lapse vector, the premium persistency scale and every
+> expense. Replace them with company data before drawing any conclusion from the
+> numbers.
+
+## Run it
+
+```bash
+python products/universal_life/run.py
+```
+
+Three lines to the same thing:
+
+```python
+import modelx as mx
+model = mx.read_model("products/universal_life/UL_US_S")
+model.Projection[1].result_av()
+```
+
+`Projection` takes a `point_id`; `Projection[1]` is the worked-example anchor cell.
+There are three result tables, all `DataFrame`s indexed by policy month `t`:
+
+| Cells | What it shows |
+|---|---|
+| `result_av()` | The per-policy account value roll-forward, **in the columns and order of the worked example in the technical notes** — `AV(t-1)`, `NP`, `AV'`, `DB`, `NAAR`, `COI`, `MD`, `AV'-MD`, interest, `AV(t)`, then the surrender and loan values |
+| `result_cf()` | The liability cash flows: `pols_if`, `premiums`, `claims_death`, `claims_lapse`, `withdrawals`, `expenses`, `premium_taxes`, `net_cf` — income-positive, so the flow columns sum to `net_cf` |
+| `result_pols()` | The decrements: in force, deaths, lapses, maturities, and the monthly rates behind them |
+
+The model and both Spaces carry docstrings — `model.doc` describes the product, the
+projection basis and everything deliberately left out, and `model.Projection.doc` holds
+the full mapping between the technical notes' symbols and the cells names.
+
+## Monthly, not annual
+
+Policy month `t` is 0-based and runs `0 … proj_len() − 1`, `proj_len()` rows. `t = 0`
+is the **issue month** of a new-business model point; for an in-force point it is the
+first projected month, sitting `duration_mth_init()` completed months after issue, so
+`duration_mth(t) = duration_mth_init() + t` and the policy year is the 1-based
+contractual label `policy_year(t) = duration(t) + 1` — derived from `t`, never indexed
+by. This is the grid the technical notes specify, and it is not a stylistic choice:
+universal life is defined by a monthiversary deduction and a monthly interest credit,
+and the order of those two inside the month changes the answer. It is also the grid every
+model in this library runs on — `Term_US_S` and `WholeLife_US_S`, whose contractual
+drivers *are* annual, keep the annual quantities on the anniversary and derive the policy
+year from `t` rather than indexing by it.
+
+`av_pp(t)`, `loan_bal_pp(t)` and `cum_prem_pp(t)` are **closing balances** of month `t`,
+as in `CashValue_SE`: the values at the end of the month. Their opening values — the
+notes' `AV(t−1)`, `L(t−1)`, `CumPrem(t−1)` — are
+`av_pp_at(t, "BEF_PREM")`, `loan_bal_pp_bom(t)` and `cum_prem_pp(t − 1)`, which at
+`t = 0` are the model point's `av_pp_init()`, `loan_bal_init()` and zero. So the
+worked example's `AV(0)` is the closing balance of the issue month, $101.80, and the
+opening balance of the issue month is read through the `"BEF_PREM"` timing; nothing is
+indexed at `t = −1`, and `av_pp` itself has no base case. `sum_assured_at(t)` is not a
+closing balance: it is the face amount in force **during** month `t`, after that month's
+BOM withdrawal reduction — the face that `db_pp(t)`, `net_amt_at_risk(t)` and `units(t)`
+are measured on. `pols_if(t)` is the count in force at the start of month `t`,
+`pols_if(0) = pols_if_init()`.
+
+The processing order inside month `t` is the notes' own:
+
+1. amortize the surrender charge (`surr_charge_rate`);
+2. gross premium and its load, net premium to the account value (`premium_pp`,
+   `prem_to_av_pp`);
+3. withdrawal, withdrawal fee, and under Option A the face reduction they force
+   (`wd_pp`, `wd_fee_pp`, `sum_assured_at`) — after which the account value is the
+   notes' `AV'(t)`, `av_pp_at(t, "BEF_FEE")`;
+4. death benefit and the GPT corridor test (`db_pp`);
+5. net amount at risk (`net_amt_at_risk`);
+6. the monthly deduction (`mth_deduction_pp`);
+7. the shortfall test (`is_shortfall`);
+8. **end of month**: one month's interest on the post-deduction balance
+   (`inv_income_pp`), loan interest accrual (`loan_bal_pp`);
+9. **end of month**: decrements, death before lapse (`pols_death`, `pols_lapse`).
+
+Cash flows are **undiscounted**. Premiums, expenses and premium taxes fall at the
+beginning of the month and are weighted by `pols_if(t)`; death claims by
+`pols_if(t) × mort_rate_mth(t)`; surrender payments by
+`pols_if(t) × (1 − mort_rate_mth(t)) × lapse_rate_mth(t)`. Reserves and discounting are
+a separate layer that consumes these flows.
+
+## Inputs are external files
+
+The eight input CSVs live **in this directory**, beside `run.py` — not inside the model
+folder. `UL_US_S/` holds nothing but formulas:
+
+```
+products/universal_life/
+  model_point_table.csv        <- inputs live here
+  coi_rates.csv
+  corridor_factors.csv
+  mort_table.csv
+  class_factor_table.csv
+  lapse_table.csv
+  prem_persistency.csv
+  surr_charge_table.csv
+  run.py
+  README.md
+  UL_US_S/             <- formulas only
+    __init__.py                   (model docstring)
+    _system.json
+    Data/__init__.py              (reads the CSVs, once per model)
+    Projection/__init__.py        (the by-policy projection)
+```
+
+This follows lifelib's `annuallife/TradLife_A`, which keeps `input.xlsx` beside the
+model and reads it at run time. It is the opposite of `basiclife/BasicTerm_S`, which
+stores its inputs *inside* the model through modelx's IOSpec machinery — hence no
+`_data/` directory and no embedded values here at all.
+
+### Read once, in `Data`
+
+`Projection` is parameterized by `point_id`, so every `Projection[N]` is a separate
+ItemSpace with its own cells cache. Readers placed there would re-read every file for
+every policy. They live instead in an unparameterized **`Data`** Space, which
+`Projection` references as `data` — so each file is read once per model no matter how
+many policies are projected.
+
+`Data.input_dir()` resolves the location from `_model.path.parent` when the model is
+read, so it works wherever the repository is checked out. Each table has a filename
+Reference and a reader Cells, both on `Data`:
+
+| Reference | Cells | File |
+|---|---|---|
+| `model_point_file` | `model_point_table()` | `model_point_table.csv` |
+| `coi_rates_file` | `coi_rates()` | `coi_rates.csv` |
+| `corridor_file` | `corridor_factors()` | `corridor_factors.csv` |
+| `mort_table_file` | `mort_table()` | `mort_table.csv` |
+| `class_factor_file` | `class_factor_table()` | `class_factor_table.csv` |
+| `lapse_table_file` | `lapse_table()` | `lapse_table.csv` |
+| `prem_persistency_file` | `prem_persistency_table()` | `prem_persistency.csv` |
+| `surr_charge_file` | `surr_charge_table()` | `surr_charge_table.csv` |
+
+**The trade-off:** the model is not portable on its own. Copy `UL_US_S/`
+without the CSVs and it will read fine, then fail on first evaluation. What you gain is
+that a diff of the model shows logic changes only, and an input can be edited or swapped
+in place — point `Data.mort_table_file` at another same-schema file and the projection
+follows, with no formula change.
+
+| File | Contents | Provenance |
+|---|---|---|
+| `model_point_table.csv` | Three model points, all on the anchor configuration M35 / StdNT / $100,000. **Point 1 is the worked-example anchor cell** (Option A, GPT, $1,800 planned annual premium, no opening account value, no loan); point 2 switches to Option B, and is also the point that runs into permanent shortfall from policy year 57 (see below); point 3 is an in-force cell at 120 completed months with $15,000 of account value and a $2,000 loan | anchor cell from the specimen [S3]; the planned premium, and points 2 and 3, **[std]** |
+| `coi_rates.csv` | Guaranteed maximum monthly COI per $1,000 NAAR, policy years 1–87, with a `provenance` column marking each row. **Covers the specimen anchor cell M / StdNT / issue age 35 only** — a model point on any other cell needs this table extended first, and a test enforces that every model point is projectable | printed anchor years sourced [S3]; intermediate years log-linearly interpolated **[std]** |
+| `corridor_factors.csv` | GPT corridor factors by attained age, 250% to age 40 grading to 101% above 93 | specimen table [S3] [R2] |
+| `mort_table.csv` | Best-estimate annual mortality by age 18–120, `q(120) = 1.0` | **illustrative [std]**, a Gompertz–Makeham curve — *not* a published table. The notes recommend 2015 VBT; that family is licensed and may not be reproduced here |
+| `class_factor_table.csv` | Rate-class factors for the spec's six classes | **[std]**, matching `Term_US_S` where the classes overlap |
+| `lapse_table.csv` | Base annual lapse 6% / 5% / 4% / 3% by policy year | **[std]**; shape informed qualitatively by [R7] [REG-R20], whose tables are behind a paid package |
+| `prem_persistency.csv` | Paid/planned factors, 100% falling 2pp a year to a 70% floor | **[std]**; shape from [R7] |
+| `surr_charge_table.csv` | The surrender charge schedule as `(initial per $1,000, runoff years)` | 9-year runoff [S1] [S2] and monthly amortization [S3] sourced; the $9.00 level **[std]** |
+
+The surrender charge is stored as two parameters rather than a 108-row rate vector so
+that the run-off length is a *number the model can read*: `lapse_shock_year()` derives
+the surrender-charge-expiry lapse shock from it instead of hard-coding "year 10", and a
+different schedule moves the shock with it.
+
+### No CSV is keyed by `t`
+
+None of the eight files carries the model's time index, so none moved when the frame
+became 0-based. The time-like columns and how each is read:
+
+| File | Column | Decision |
+|---|---|---|
+| `coi_rates.csv` | `policy_year` (1–87) | A contractual 1-based label, unchanged; `coi_rate_guar(t)` reads it at `policy_year(t) = duration(t) + 1`, clamped to the last row |
+| `lapse_table.csv` | `policy_year` (1–11) | Same: unchanged, read at `policy_year(t)`, clamped |
+| `prem_persistency.csv` | `policy_year` (1–16) | Same: unchanged, read at `policy_year(t)`, clamped |
+| `model_point_table.csv` | `duration_mth` (0, 0, 120) | An elapsed count, already 0-based — the completed months at `t = 0`; unchanged |
+| `corridor_factors.csv`, `mort_table.csv` | `age` | Attained-age keys, reached through `age(t)`; not time columns |
+
+`class_factor_table.csv` and `surr_charge_table.csv` have no time-like column at all.
+
+## Naming
+
+Cells follow lifelib's `basiclife/BasicTerm_S` and `savings/CashValue_SE` wherever those
+models have an analogue: `pols_*` for policy counts, `av_*` for account values, plural
+nouns for cash flows, `*_rate` for rates, `*_pp` for per-policy amounts, `timing` and
+`kind` string arguments that raise `ValueError` on anything unknown. The technical notes
+use compact actuarial symbols instead; the full mapping lives in the `Projection` Space
+docstring, and it covers **every** symbol the notes define — the model point attributes
+table, the state variables table and the notation list. Three of those have no cells at
+all and are carried in the mapping as `(not modelled)` so the absence is recorded rather
+than silent: `grace_flag(t)` (the grace cascade is a diagnostic here), `premium_mode`
+(every premium in this model is monthly **[std]**) and `earned_rate(t)` (the input the
+optional NGE revision rule would need). Eight cases needed care:
+
+| Notes | Cells | Why |
+|---|---|---|
+| `risk_class` | `rate_class` | The name comes from `Term_US_S`/`BasicTerm_S`, which this library follows ahead of the notes where the two collide; it also avoids reading as Python's `class`. The six classes themselves are the product spec's, unchanged |
+| `l(t)` | `pols_if(t)` | The notes' `l(t)` is the probability in force at the **start** of month `t`, before its decrements, with `l(0) = 1`; `BasicTerm_S`'s `pols_if(t)` is the same start-of-month count. So `pols_if(t) = l(t)`, `pols_if(0) = pols_if_init()`, and the notes' "weight premiums by `l(t)`" is "weight by `pols_if(t)`". Do not read `l(t)` as an end-of-month survivor count |
+| `MD(t)` | `mth_deduction_pp` / `maint_fee_pp` | `CashValue_SE` calls the non-COI part of an account-value deduction `maint_fee`; that name is kept, and `mth_deduction_pp` is the notes' `MD(t)` in full |
+| *(none)* | `maint_fee` vs `expenses` | See below — they are opposite signs and easy to confuse |
+| `(d(t) + 1)/12` in `SC(t)` | `duration_mth(t) + 1` | See below — the surrender-charge run-off counts the current month |
+| `q_coi` | `coi_rate` | Per $1,000 of **NAAR per month**, not per unit of account value as in `CashValue_SE`. It is divided by 1,000 in `coi_pp` |
+| `AV'(t)` | `av_pp_at(t, "BEF_FEE")` **and** `av_pp_db_basis(t)` | The notes write one symbol and use it for two things: the balance the deduction comes out of (signed) and the balance the death benefit is measured on (floored at zero). See the section on the death benefit floor above |
+| "Withdrawal outgo" | `withdrawals(t)` | The notes list it beside death claims and surrender outgo, but a withdrawal is a payment the owner *elects*, not a claim on a contingency. It is its own cells and its own `result_cf()` column, and `"WITHDRAWAL"` is not a `kind` of `claims` — see below |
+
+## `maint_fee` is income; `expenses` is outgo
+
+The one naming trap in this model. `maint_fee_pp(t)` is the non-COI part of the monthly
+deduction — the $7.50 per-policy charge plus the per-unit coverage charge — taken *out
+of the policyholder's account value and kept by the insurer*. `expenses(t)` is the
+insurer's own **[std]** maintenance cost of $75 per policy per year, inflating at 2.5%,
+paid *out*. They differ in sign, in size and in whose money they are. `margin_expense()`
+has both, with the right signs; if the two ever get swapped, `check_margin()` fails.
+
+The same distinction explains why there is no acquisition expense: the notes specify
+none for this product, because the higher per-unit charge in policy years 1–10 *is* the
+contractual acquisition-cost recovery, and that is income. `expense_acq` is carried at
+zero only so products built on this chassis can switch it on.
+
+## A withdrawal is not a claim
+
+The notes' cash flow table lists "Withdrawal outgo" in the same block as death claims
+and surrender outgo, and it is tempting to fold it in as a third `kind` of `claims`.
+This model does not: a partial withdrawal is a payment made on the **owner's election**,
+not on a contingency, and the annuity models in this library already treat it that way.
+So
+
+- `withdrawals(t) = W(t) × pols_if(t)` is a cells of its own, weighted by the in force
+  at the beginning of the month because that is when a withdrawal is taken — not by a
+  decrement, as death and surrender payments are;
+- the `result_cf()` column is `withdrawals`;
+- `"WITHDRAWAL"` is **not** a `kind` accepted by `claims(t, kind)` or `claim_pp(t, kind)`,
+  and is not in the `kind is None` total, so nothing double-counts it.
+
+The consequence to hold on to when reading a formula: `claims(t)` with no `kind` is the
+death and surrender total *only*, so `net_cf` subtracts `withdrawals(t)` as a separate
+term, and so does `check_av_roll_fwd()`. The per-policy amount is still `wd_pp(t)`, the
+notes' `W(t)`; the $25 fee is retained by the insurer, so it is `wd_fees(t)` inside
+`margin_expense()` and never part of the payment.
+
+The surrender column is named to match the `kind` that produces it: `claims(t, "LAPSE")`
+lands in `claims_lapse`.
+
+## The NAAR convention is the specimen's, and it is not the obvious one
+
+`NAAR(t) = DB(t) / (1 + i_gm) − AV'(t)`. Two choices in that line are the specimen's,
+and the notes list both among the modelling pitfalls:
+
+- the death benefit is discounted one month at the **guaranteed** rate, never at the
+  credited rate — 1.0016516 at the composite 2% guarantee, where the specimen itself
+  prints 1.0024663 = 1.03^(1/12) at its own 3% guarantee [S3];
+- the account value is measured **before** the monthly deduction, not after. Measuring
+  it after makes the COI charge depend on itself and forces an iteration, and produces
+  small but systematic COI errors.
+
+`test_pitfall_naar_uses_guaranteed_rate_and_pre_deduction_av` asserts the formula and
+then asserts that each of the two wrong readings moves the answer by more than a dollar
+in the issue month, so neither can creep back in unnoticed.
+
+Measuring the account value before the deduction is also what removes the Option B
+circularity the notes warn about: under Option B the death benefit depends on the
+account value and the net amount at risk depends on the death benefit, but with this BOM
+ordering neither depends on the deduction, so nothing is simultaneous. Model point 2
+exercises it.
+
+## The surrender-charge run-off counts the current month
+
+The surrender charge amortizes as `SC(t) = max(0, (9.00 − (d(t) + 1)/12) × U)`, and the
+month count there **includes the current month**: in the issue month `t = 0` it is 1,
+giving $8.916667 per $1,000, not $9.00. `duration_mth(t)` in this model is *completed*
+months, following `CashValue_SE`, so it is 0 in the issue month. `surr_charge_rate`
+therefore uses `duration_mth(t) + 1`, and says so in its docstring. Using
+`duration_mth(t)` alone shifts the entire nine-year run-off by a month; the test pins
+the issue month (`t = 0`), the last month of policy year 1 (`t = 11`, $8.00), the last
+non-zero month (`t = 106`) and the first zero month (`t = 107`).
+
+## `surr_charge_pp` is the schedule; `surr_charge` is what is collected
+
+The notes write `CSV(t) = AV(t) − SC(t)` with no floor. Taken literally that is negative
+for the first eight policy years of the anchor cell — the scheduled charge is $891.67 in
+the issue month against an account value of $101.80 — and a negative cash surrender
+value would be a payment *from* the surrendering policyholder. `csv_pp` and `ncsv_pp`
+are floored at zero **[std]**, so:
+
+- `surr_charge_pp(t)` is the charge the schedule *says*;
+- `surr_charge(t)` is the charge actually *collected*, `(AV(t) − CSV(t)) × pols_lapse(t)`,
+  capped by the account value.
+
+Early surrenders therefore forfeit the whole fund and pay nothing, which is what the
+contract means, and `check_margin()` still closes because the collected figure is the one
+in the margin.
+
+## The grace cascade is shipped as diagnostics, not as a decrement
+
+This is the one module the technical notes describe and do not specify completely enough
+to project, and it is worth being explicit rather than quietly approximating.
+
+What *is* complete, and is implemented: the trigger, `AV'(t) − L(t−1) < MD(t)`
+(`is_shortfall`), and the required cure payment, three times the monthly deduction
+grossed up for the premium load (`cure_premium_pp`).
+
+What is not: during the 61-day grace, "deductions accrue as due-and-unpaid" — the notes
+do not say what happens to the account value meanwhile, and death in grace pays
+`DB − L − overdue deductions`, which needs a state the notes do not define. The cure
+test, "planned-premium payers are assumed to cure if `pp(y) × planned >= cure`", compares
+an *annual* planned premium with a cure derived from a *monthly* deduction; the
+dimensions do not line up, and guessing which side to rescale would be inventing the
+answer.
+
+So no policy is terminated for insufficiency in this model. That is a real limitation
+for an underfunded model point, and it is named in the model docstring as well as here.
+
+**It is not inert.** Two of the three shipped model points never trigger it, and one
+does:
+
+| Model point | Months projected | Months in shortfall | First trigger |
+|---|---|---|---|
+| 1 — anchor, Option A | 1,032 (`t = 0 … 1,031`) | 0 | — |
+| 2 — Option B | 1,032 (`t = 0 … 1,031`) | **356** | `t = 676`, policy year 57, attained age 91 |
+| 3 — in force, Option A | 912 (`t = 0 … 911`) | 0 | — |
+
+The anchor cell's $150 a month comfortably covers a $39.54 deduction and the account
+value grows from there, and point 3 opens with $15,000 already in the fund. Point 2 is
+different: under Option B the death benefit is face *plus* account value, so the net
+amount at risk never runs down the way it does under Option A, and by attained age 91
+the monthly deduction is $1,096.87 against an account value of $407.74. From that month
+on the policy is in permanent shortfall — and because nothing terminates it, deductions
+keep coming out of a fund that is empty. Its account value ends the projection about
+**$1.84 m overdrawn**.
+
+**Treat cash flows for a model point in shortfall as not meaningful past the trigger
+month.** `test_shortfall_trigger_is_live_on_point_2_and_inert_on_1_and_3` pins exactly
+that table, over the whole projection rather than the first ten years, so the claim and
+the assertion cannot drift apart again.
+
+## The death benefit is floored at the face amount, because the account value is not
+
+A negative account value has one consequence that must not be allowed through. The notes
+set the Option B death benefit to `F + AV'(t)` (processing order, step 4) and measure the
+net amount at risk against the same `AV'(t)` (step 5), both on the premise that `AV'` is
+a real account balance. For point 2 past `t = 676` it is not one, and taken literally
+that formula gives a death benefit *below* the face amount, then a negative one:
+`db_pp(746)` was −$1,643.45 and `db_pp(799)` was −$131,817.63 — death claims paid **by**
+the beneficiary. Before this was fixed, 263 rows of `result_cf()` carried negative
+`claims_death`, which netted $2,944.78 off the death claims and inflated `net_cf` by the
+same amount.
+
+So the account value that the death benefit and the net amount at risk are measured
+against is a cells of its own, `av_pp_db_basis(t) = max(0, AV'(t))`, floored at zero
+**[std]** — the same floor `csv_pp` already carries, for the same reason: a negative
+account balance is an artifact of the missing termination, not a contract state.
+`av_pp_at(t, "BEF_FEE")` stays signed, because that is the balance the deduction really
+comes out of and the roll-forward has to close against it.
+
+Two things follow. The Option B death benefit is never below the face amount, so no
+death claim is ever negative. And the net amount at risk stops growing with the
+shortfall, so the model does not charge an ever-larger COI on a fund that is not there.
+Wherever `AV'(t) ≥ 0` — every month of points 1 and 3, and the first 677 of point 2's
+1,032 months — the floored and unfloored values are identical, so the worked example is
+untouched and `check_av_roll_fwd()` and `check_margin()` still close on all three points.
+
+## `check_margin` needs three more terms here than in `CashValue_SE`
+
+`CashValue_SE.net_cf` is a profit measure: it already nets the change in account value
+and the investment income, so its margin identity is just
+`net_cf = margin_expense + margin_mortality`. This library projects **gross liability
+cash flows**, so `net_cf` here is
+`premiums − claims − withdrawals − expenses − premium_taxes` and the
+identity becomes
+
+```
+net_cf(t) = margin_expense(t) + margin_mortality(t)
+            + av_change(t) − inv_income(t)
+            + loan_bal_pp(t) × pols_lapse(t)
+```
+
+The last term is the policy debt extinguished against the account value when a policy
+carrying a loan surrenders; it is zero for the two new-business model points and live
+for point 3. `check_margin()` verifies this month by month, and together with
+`check_av_roll_fwd()` it is the strongest single guard in the model: it fails if a charge
+is double-counted, if a weighting uses the wrong in-force basis, or if the
+deduction/interest order is reversed.
+
+## Where the projection stops when the contract never matures
+
+Universal life has no maturity date. At attained age 121 monthly deductions cease,
+premiums are no longer accepted, and coverage continues for life [S2] [S3]. So there is
+no contractual event to project to, and `pols_maturity(t)` is identically zero — the
+cells is kept only so the in-force roll-forward has the same shape as in the term and
+annuity models of this library, where it is not zero.
+
+What ends the projection instead is mortality. `omega_age` is 120, the last age of
+`mort_table.csv`, where the annual rate is 1.0, and
+`proj_len() = 12 × (omega_age − age_at_entry() + 1) − duration_mth_init()` — 1,032
+policy months for the anchor cell, `t = 0 … 1,031`, the last of them the last month at
+attained age 120. `proj_len()` is the number of months projected and the exclusive end
+of the frame, not a row of it. The charge-cessation rule at age 121 is implemented
+anyway (`premium_pp`, `coi_pp` and `maint_fee_pp` all return zero from there) so that a
+longer mortality table does not silently keep charging.
+
+## The free withdrawal allowance is annual, and that needs state
+
+The notes' step 3 says "apply free-amount rule (10% of AV per policy year **[std]**)",
+and their state variables table carries `wd_used_year`, "free-withdrawal usage in current
+policy year, updated on withdrawal". The **per policy year** is the whole content of the
+rule: grant the 10% afresh every month and a policyholder withdrawing 10% of the account
+value monthly consumes twelve full annual allowances in a policy year, so
+`face_reduction_pp` never fires and an Option A face amount never moves — which is not a
+simplification of the rule, it is its deletion.
+
+So `wd_used_year(t)` is a cells: zero on each policy anniversary, and increased month by
+month by the free part of each withdrawal taken since, `min(W(t−1), wd_free_pp(t−1))`.
+`wd_free_pp(t)` is then what is *left* of the allowance, `max(0, 10% × AV −
+wd_used_year(t))`. In the first withdrawal month of a policy year nothing is used yet and
+it is the full 10%; a second 10% withdrawal in the same policy year is fully chargeable
+and cuts the face. `test_free_withdrawal_allowance_is_annual_not_monthly` drives a model
+point at 10% a month and asserts exactly that, including the reset at the anniversary.
+
+## Standardizations used
+
+Everything in this list is **[std]**: the 2.00% guaranteed and 4.00% current credited
+rates; the 60% current-to-guaranteed COI factor; the 6% current premium load; the $9.00
+per $1,000 initial surrender charge; the log-linear interpolation between the specimen's
+printed COI anchor years; the illustrative mortality table and the 100% A/E factor with
+no improvement; the rate-class factors; the base lapse vector and its 35% cap; the 2.0×
+surrender-charge-expiry shock; the dynamic-lapse formula (neutral in the base run,
+because `comp_rate_ann` returns the credited rate exactly as the notes prescribe); the
+premium persistency scale; $75 per policy per year of maintenance expense inflating at
+2.5%; the 2.5% percent-of-premium expense; monthly rather than daily compounding; the
+floor at zero on `csv_pp` and `ncsv_pp`; taking "cumulative premiums less **a portion**
+of withdrawals" as the whole withdrawal; the free-withdrawal base of 10% of account
+value (the specimen's own carve-out is 10% of *net cash surrender value*, capped at
+$10,000, first withdrawal of each of the first 15 policy years [S3] — the notes
+standardize it away and this model follows the notes); and the floor at zero on the
+account value the death benefit is measured against.
+
+Withdrawals and loans are otherwise **off by data, not by code**: the mechanics are
+implemented, and every shipped model point carries `wd_pp = 0`, while only point 3
+carries a loan balance. Rider charges are the notes' placeholder term, zero.
+
+Not implemented at all, and named in the model docstring for the same reason: the grace
+cascade (above), reinstatement, NGE revision, new loans and repayments, face increases
+and decreases, option changes and surrender-charge layering, and CVAT.
+
+## Tests
+
+`tests/test_universal_life_us.py` asserts all three rows of the worked example column by
+column to the cent, the full-precision trace printed under it (`i_m`, the NAAR factor,
+the discounted death benefit, the guaranteed and current COI rates, the COI charge, the
+monthly deduction, the non-binding corridor minimum), the contractual policy-date rule
+`AV = net premium − first monthly deduction`, **one test per entry in the notes' "Known
+modeling pitfalls" list**, the account value and in-force roll-forwards, the margin
+identity, the surrender-charge month index, the year-10 lapse shock, the per-unit
+step-down after year 10, the loan roll-forward, the in-force model point's duration
+offset, the cash-surrender floor, that withdrawals are wired but off, the result table
+shapes and frame (`t = 0 … proj_len() − 1`, `proj_len()` rows, the worked example in
+rows 0–2), that unknown `timing` and `kind` strings raise, and that every model point in
+the table projects. Every month literal in the test module is a 0-based `t`; policy
+year `y` starts at `t = 12 × (y − 1)`.
+
+Three tests pin the library-wide cash flow conventions: `test_a_withdrawal_is_not_a_claim`
+(on the withdrawing model point, where the amounts are non-zero, so a double count would
+show), `test_the_cash_flow_columns_sum_to_net_cf` (income-positive `net_cf`, all three
+model points) and `test_pols_if_is_the_start_of_month_weight`
+(`premiums(t) / premium_pp(t) == pols_if(t)`, so the in-force column of `result_cf()`
+reconciles with the row it sits on).
+
+Four more tests exist because a review found the model wrong:
+
+| Test | What it pins |
+|---|---|
+| `test_death_benefit_never_falls_below_the_face_amount` | `db_pp(t) >= sum_assured_at(t)`, `claim_pp(t, "DEATH") >= 0` and `claims(t, "DEATH") >= 0` for **every** month of **every** model point. Point 2 used to produce a death benefit below the face amount in 355 of its 1,032 months, and negative death claims in 263 rows of `result_cf()` |
+| `test_shortfall_trigger_is_live_on_point_2_and_inert_on_1_and_3` | The shortfall table above, over the whole projection: 0 months for points 1 and 3, 356 contiguous months for point 2 starting at `t = 676`. The old test looked at point 1 only, and only at its first 120 months, while this README claimed the trigger was inert everywhere |
+| `test_free_withdrawal_allowance_is_annual_not_monthly` | A 10%-of-account-value monthly withdrawal exhausts the policy year's allowance in its first month, cuts the face in every month after that, and gets a fresh allowance at the anniversary. The allowance used to be granted afresh every month, so the face never moved |
+| `test_mec_flag_latches_once_the_seven_pay_test_fails` | `is_mec` stays `True` from the month the 7-pay test fails to the end of the projection. It used to revert to `False` in policy year 8, when the in-year test stops applying — the moment the failure becomes permanent under 7702A |
+
+```bash
+python -m pytest tests/test_universal_life_us.py -q
+```
+
+<!-- BEGIN generated: tools/gen_scaffolding.py -->
+## Verifying this copy
+
+`tests/test_universal_life_us.py` asserts this model against the worked example in
+[technical-notes.md](technical-notes.md), and it ships **inside this library** — so it runs
+against the copy you are holding, including any changes you have made to it:
+
+```bash
+python -m pytest tests/test_universal_life_us.py -q
+```
+
+The whole suite, all twelve models and the shared conventions, is `python -m pytest tests -q`.
+If you change an assumption and a test goes red, the worked example in the notes and the
+model have parted company — which is the question this library exists to let you ask.
+<!-- END generated -->
+
+<!-- BEGIN generated citation links -- regenerate with tools/gen_citation_links.py -->
+[R2]: #uslib-universal_life-r2
+[R7]: #uslib-universal_life-r7
+[REG-R20]: #uslib-reg-r20
+[std]: #uslib-std
+<!-- END generated citation links -->
+
+
+--- product docs technical-notes.md ---
+# Technical Notes
+
+**Status:** Draft, 2026-08-03 (all cited sources accessed 2026-08-03).
+
+**Scope note.** These notes specify a reference liability cash-flow projection model
+for the standardized composite product defined in `product-spec.md` (same directory).
+This is not any single insurer's product. [S#]/[R#] tags refer to the source list in
+`_research/universal-life.md`; [REG-R#] tags refer to the cross-product reference
+library `references/regulatory-and-actuarial-references.md` (its own R-numbering;
+research provenance in `_research/regulatory-actuarial.md`). **[std]** marks
+standardizations introduced for the reference implementation. Parameter values are
+identical to those in `product-spec.md`; the implementation anchor for mechanics is
+one carrier's specimen policy [S3].
+
+**Revision note, 2026-08-06.** The reserve material under "Valuation and reserve
+pointers" was revised when the AP&P Manual appendix items were read at first hand from
+the free *As of March 2026* download: **A-585** (universal life) [REG-R155], **A-820**
+with A-821 and A-822 [REG-R153] and **A-830** [REG-R154]. The shared reference
+numbering now runs **R1–R157**, with most of the **R73–R149** block unused.
+Nothing outside those paragraphs was re-dated, and **no [std] or [unverified] marker
+elsewhere in this file was upgraded**: every standardization here is a
+product-parameter choice made because insurers do not publish current scales [S3] [S5],
+a limit the appendix reading does not touch.
+
+---
+
+## Model scope and conventions
+
+- **Purpose.** Project gross liability cash flows (premiums, death claims, surrender
+  and withdrawal payments, expenses, loan flows optional) for a single-policy model
+  point of current-assumption fixed UL, on a monthly grid. Reserves are not computed
+  (see Valuation and reserve pointers).
+- **Projection frequency.** Monthly. The contract credits interest daily on a 365-day
+  year [S3]; the model discretizes to monthly compounding **[std]**: one month of
+  interest is applied at the end of each policy month to the post-deduction balance.
+- **Time index.** The policy month index `t` is 0-based: `t = 0` is the first projected
+  month — the issue month of a model point projected from issue, and for an in-force
+  point the month `policy_month_offset` completed months after issue. Policy month `t`
+  runs from the monthiversary at time `t` to the next, and the frame is
+  `t = 0, 1, …, proj_len − 1`. The policy year is the 1-based contractual label
+  `y = floor(d(t) / 12) + 1`, with `d(t) = policy_month_offset + t` the completed policy
+  months at the start of month `t` (`d(t) = t` from issue); tables keyed by policy year
+  are read through `y`, never through `t` directly.
+- **Timing / monthiversary processing.** All policy transactions are processed on the
+  monthiversary (the monthly payment date — the same day each month as the policy
+  date [S3]), at the beginning of the policy month (BOM); interest accrues over the
+  month and is credited at end of month (EOM) **[std]**. The monthly deduction taken
+  at BOM pays for that policy month's coverage (the specimen states the deduction
+  provides coverage for the following policy month [S3]; with BOM indexing the
+  deduction at the start of month t covers month t).
+- **Age basis.** Age nearest birthday (ANB) **[std]**. Rationale: the specimen's
+  nonforfeiture basis is 2001 CSO ANB [S3], the SOA/LIMRA UL study methodology is ANB
+  [R7], and the 2017 CSO/2015 VBT families provide ANB variants [R4] [REG-R18].
+- **Model points.** Single-policy model points, projected on an expected
+  (probability-weighted) basis: survivorship factors multiply per-policy cash flows.
+  No aggregation logic is specified here.
+- **Decrement order within a month.** Contractual transactions first (BOM), then
+  decrements (death, lapse) treated as EOM events **[std]** (see processing order).
+- **Rounding.** Intermediate values carried at full precision; cash flows reported to
+  cents **[std]**. (Production admin systems round per-transaction; the specimen is
+  silent on model rounding.)
+
+---
+
+## Model point attributes
+
+| Attribute | Type | Example (anchor cell [S3]) |
+|---|---|---|
+| `issue_age` | int (ANB) | 35 |
+| `sex` | enum {M, F} | M |
+| `risk_class` | enum (6 classes, spec table) | Standard NT |
+| `face_amount` | currency | 100,000 |
+| `db_option` | enum {A, B} | A |
+| `qual_test` | enum {GPT} (CVAT out of scope) | GPT |
+| `issue_date` / `policy_month_offset` | date / int (completed months at `t = 0`) | 0 (projected from issue) |
+| `planned_premium_annual` | currency | 1,800 **[std]** |
+| `premium_pattern` | enum {level, single, target} | level **[std]** |
+| `premium_mode` | enum {monthly, annual} | monthly **[std]** |
+| `av_initial` | currency (0 at issue; >0 for in-force cells) | 0 |
+| `loan_balance_initial` | currency | 0 |
+| `sc_layer_table` | schedule per $1,000 | $9.00 initial, 9-yr **[std]** |
+| `guideline_single_premium` | currency (compliance input) | 34,138.15 [S3, incl. riders] |
+| `guideline_level_premium` | currency (compliance input) | 2,825.52 [S3, incl. riders] |
+| `seven_pay_premium` | currency (compliance input) | 6,702.10 [S3, incl. riders] |
+
+---
+
+## State variables
+
+| Variable | Description | Updated |
+|---|---|---|
+| `AV(t)` | Account value (the specimen's "accumulated value") at end of policy month t | monthly recursion |
+| `F(t)` | Total face amount (after any option changes/withdrawal-driven reductions) | on events |
+| `DB(t)` | Death benefit in month t after corridor test | monthly |
+| `NAAR(t)` | Net amount at risk for COI in month t | monthly |
+| `SC(t)` | Surrender charge in month t | monthly amortization |
+| `L(t)` | Policy loan balance (with capitalized interest) | monthly |
+| `CumPrem(t)` | Cumulative premiums less withdrawal offsets (GPT/7-pay tracking) | monthly |
+| `l(t)` | In-force probability at the start of month t, before that month's decrements (survivorship); `l(0) = 1` | monthly decrements |
+| `grace_flag(t)` | In-grace indicator and months-in-grace counter | monthly |
+| `wd_used_year` | Free-withdrawal usage in current policy year | on withdrawal |
+
+---
+
+## Assumption inputs
+
+Three classes are distinguished explicitly. Class (a) is contractual and cannot be
+changed by the insurer; class (b) is the insurer-declared current scale (an NGE under
+ASOP 2 [R8]); class (c) is the modeler's view of policyholder/insurer experience.
+
+### (a) Contractual / guaranteed elements (from the spec)
+
+| Input | Value | Basis |
+|---|---|---|
+| Guaranteed minimum annual interest `i_guar` | 2.00% | pick from 2%–3% range [S1] [S2] [S3]; **[std]** |
+| Guaranteed max COI rates `q_coi_guar(s)` per $1,000/month | specimen table by policy year s (spec, charges table) | [S3]; interpolation **[std]** |
+| Guaranteed max premium load | 9% | [S1]; composite **[std]** |
+| Per-policy charge (guaranteed = current) | $7.50/month to age 121 | [S3]; composite **[std]** |
+| Per-unit charge | $0.26/$1,000/mo yrs 1–10; $0.156 to age 121 | [S3]; composite **[std]** |
+| Surrender charge schedule | $9.00/$1,000 initial, linear monthly runoff, 0 from the last month of policy year 9 (`t = 107`) | pattern [S1] [S2], mechanics [S3], amount **[std]** |
+| Corridor factors (GPT) | specimen table 250% (ages 0–40) → 101% (94+) | [S3] [R2] |
+| Loan spread (charged − credited on loaned AV) | 0.75% | [S3]; level **[std]** |
+| Grace | 61 days; required payment 3xMD + load | 61 days [S2] [S3]; required payment [S3] |
+| Charges cease / premiums stop | attained age 121 | [S2] [S3] |
+
+### (b) Current non-guaranteed scales (snapshot; revisable NGEs [R8])
+
+| Input | Value | Basis |
+|---|---|---|
+| Current credited annual rate `i_cr` | 4.00% | **[std]** — current declared rates are not public; the one rates page attempted returned HTTP 403 [S5] |
+| Current COI scale | 60% x guaranteed max, all durations | **[std]** — current COI scales are not public; only guaranteed maxima appear in the specimen [S3] |
+| Current premium load | 6% | [S1]; composite **[std]** |
+| Current per-policy charge | $7.50/month | [S3]; composite **[std]** |
+
+NGE revision logic (optional module): under ASOP 2, scales are revised only on changes
+in anticipated experience factors, with no recouping of past losses and prospective
+profitability not materially greater than original [R8]. A simple reference rule:
+`i_cr(t) = max(i_guar, earned_rate(t) − spread)` with a constant spread **[std]**;
+the base projection holds the snapshot scales level.
+
+### (c) Behavioral / experience assumptions (modeler's view)
+
+| Input | Recommended public basis | Basis tags |
+|---|---|---|
+| Best-estimate mortality | 2015 VBT (sex/smoker-distinct, ANB) x 100% A/E **[std]** factor; monitor against ILEC 2012–2019 A/E experience | [REG-R18] [REG-R19]; factor **[std]** |
+| Mortality improvement | None in base **[std]** | — |
+| Guaranteed-element mortality reference | 2017 CSO (cap for guaranteed COI; valuation/nonforfeiture basis for new issues) | [R4] [REG-R17]; COI-cap role [unverified — search-result context] |
+| Base lapse/surrender | SOA/LIMRA UL studies (2015–2021 UL persistency & lapse; 2009–2013 all-product persistency); detailed tables are behind the paid package, so the reference table below is **[std]** | [R7] [REG-R21] [REG-R20] |
+| Premium persistency | SOA/LIMRA 2015–2021 UL study: premium persistency (paid/planned) highest in year 1 (dump-ins); current-assumption products highest ongoing persistency | [R7]; reference factors **[std]** |
+| Maintenance expense | $75/policy/year, inflating 2.5%/year | **[std]** |
+| Premium tax / percent-of-premium expense | 2.5% of premium | **[std]** |
+
+Reference base lapse table **[std]** (annual rates, all calibration to be replaced by
+the user's experience; shape informed qualitatively by [R7] [REG-R20]):
+
+| Policy year | 1 | 2 | 3–9 | 10 | 11+ |
+|---|---|---|---|---|---|
+| Annual lapse `w_base` | 6% | 5% | 4% | 4% x shock (below) | 3% |
+
+Reference premium persistency factors `pp(y)` **[std]** (fraction of planned premium
+actually paid, level-pay pattern): 100% in year 1, declining 2 percentage points per
+year to a 70% floor (year 2: 98%, year 3: 96%, ..., floor from year 16).
+
+---
+
+## Cash flow components and recursions
+
+### Notation (defined once, used throughout)
+
+| Symbol | Meaning |
+|---|---|
+| t | policy month index, 0-based: t = 0, 1, …, proj_len − 1 (t = 0 is the issue month of a point projected from issue); month t runs from the monthiversary at time t to the next |
+| `d(t)` | completed policy months at the start of month t = policy_month_offset + t (= t from issue) |
+| y | policy year, the 1-based contractual label = floor(d(t)/12) + 1 (y = 1 for t = 0, …, 11 from issue); x = issue age; attained age = x + y − 1 = x + floor(d(t)/12) (ANB) |
+| `AV(t−1)`, `L(t−1)`, `CumPrem(t−1)` | the opening values of month t: the previous month's closing values, and at t = 0 the model point's `av_initial`, `loan_balance_initial` and 0 |
+| `F` | total face amount (per policy) |
+| `U` | units of face = F / 1000 |
+| `GP(t)` | gross premium received at BOM of month t |
+| `pl` | current premium load rate (0.06) |
+| `NP(t)` | net premium = GP(t) x (1 − pl) |
+| `W(t)` | partial withdrawal amount at BOM of month t (plus fee `wf` = $25 when W>0) |
+| `e_pol` | per-policy charge ($7.50/month) |
+| `e_unit(y)` | per-unit charge per $1,000/month (0.26 yrs 1–10; 0.156 yrs 11 to age 121; 0 after) |
+| `rc(t)` | rider charges (0 in base model) |
+| `q_coi(s)` | current monthly COI rate per $1,000 NAAR at policy year s = 0.60 x q_coi_guar(s) |
+| `i_guar` | guaranteed annual effective rate (0.02) |
+| `i_cr` | current credited annual effective rate (0.04) |
+| `i_m` | monthly credited rate = (1 + i_cr)^(1/12) − 1 = 0.0032737 (derived) |
+| `i_gm` | monthly guaranteed rate = (1 + i_guar)^(1/12) − 1 = 0.0016516 (derived) |
+| `cf(a)` | GPT corridor factor at attained age a (spec table) [S3] [R2] |
+| `AV'(t)` | AV after premium and withdrawal, before monthly deduction |
+| `MD(t)` | monthly deduction |
+| `NAAR(t)` | net amount at risk |
+| `DB(t)` | death benefit after corridor test |
+| `SC(t)` | surrender charge; `CSV(t) = AV(t) − SC(t)`; `NCSV(t) = CSV(t) − L(t)` |
+| `L(t)` | loan balance; `r_L` charged loan rate (0.0275); loaned AV credited at i_guar |
+| `q_m(t)` | best-estimate monthly mortality rate; `w_m(t)` monthly lapse rate |
+| `l(t)` | in-force probability at the start of month t, before its decrements; l(0) = 1 |
+
+Dimensional check: `q_coi` is per $1,000 per month, so COI charge = q_coi/1000 x NAAR
+is in currency; `e_unit x U` is currency; all MD components are currency/month.
+
+### Monthly processing order (monthiversary, per the specimen [S3]; discretization [std])
+
+At BOM of month t (skip steps 2–7 from attained age 121: charges cease, premiums not
+accepted [S2] [S3]):
+
+1. Set policy year y, attained age a. Amortize surrender charge:
+   `SC(t) = max(0, (9.00 − (d(t) + 1)/12) x U)` (per-layer if face increases are
+   modeled) **[std amount; mechanics [S3]]**. The run-off counts the current month:
+   one twelfth of a year is already amortized in the issue month t = 0, giving $8.916667
+   per $1,000 rather than $9.00, and the charge is zero from t = 107, the last month of
+   policy year 9.
+2. Premium: `GP(t)` per the premium pattern and persistency assumption; check GPT
+   guideline limit and 7-pay limit (compliance side-calculation — see below); deduct
+   load; credit `NP(t)` to AV. (If L(t−1) > 0, unallocated payments repay the loan
+   first unless designated premium [S3] — base model designates all as premium.)
+3. Withdrawal: deduct `W(t) + wf`; apply free-amount rule (10% of AV per policy year
+   **[std]**); under Option A reduce F if the withdrawal would otherwise increase
+   NAAR beyond the free amount [S3].
+   After steps 2–3: `AV'(t) = AV(t−1) + NP(t) − W(t) − wf x 1{W>0}`, where `AV(t−1)`
+   is the opening balance of month t — `av_initial` at t = 0.
+4. Death benefit and corridor:
+   `DB(t) = max(optionDB(t), cf(a) x AV'(t))` where `optionDB = F` (Option A) or
+   `F + AV'(t)` (Option B) [S1] [S3]; corridor per GPT [S3] [R2].
+5. NAAR (specimen discounting convention — DB discounted one month at the guaranteed
+   rate; AV measured before the deduction [S3]):
+   `NAAR(t) = DB(t) / (1 + i_gm) − AV'(t)`, floored at 0.
+   (The specimen states this as DB / NAAR-factor with factor 1.03^(1/12) = 1.0024663
+   at its 3% guarantee [S3]; at the composite 2% guarantee the factor is
+   1.02^(1/12) = 1.0016516, derived.)
+6. Monthly deduction:
+   `MD(t) = e_pol + e_unit(y) x U + rc(t) + q_coi(y)/1000 x NAAR(t)` [S3].
+7. Shortfall test: if `AV'(t) − L(t−1) < MD(t)`, enter grace [S2] [S3] (see grace
+   logic); otherwise deduct: AV after deduction = `AV'(t) − MD(t)`.
+8. Interest (EOM): credit one month at the current rate on unloaned AV and at the
+   guaranteed rate on the loaned portion; accrue loan interest at r_L **[std
+   discretization of daily crediting [S3]]**:
+   `AV(t) = (AV'(t) − MD(t) − L(t−1)) x (1 + i_m) + L(t−1) x (1 + i_gm)`
+   `L(t) = L(t−1) x (1 + r_L)^(1/12)` (capitalized annually per contract [S3];
+   monthly compounding **[std]**).
+9. Decrements (EOM): deaths at `q_m(t)`, lapses/surrenders at `w_m(t)` applied to
+   survivors; update `l(t+1) = l(t) x (1 − q_m(t)) x (1 − w_m(t))`, the probability in
+   force at the start of the next month, from `l(0) = 1` **[std order: death before
+   lapse]**.
+
+With no loans and no withdrawals, steps 2–8 collapse to the core recursion:
+
+    AV(t) = [ AV(t−1) + NP(t) − MD(t) ] x (1 + i_m)
+
+with `NP(t) = GP(t) x (1 − pl)`, matching the contractual roll-forward in which the
+policy-date AV equals net premium minus the first monthly deduction [S3].
+
+### Grace and lapse-for-insufficiency logic
+
+- Trigger (month t): `AV'(t) − L(t−1) < MD(t)` on a monthiversary [S2] [S3]. (Model 585
+  default defines lapse at NCSV = 0 with >= 30-day grace [R1]; the composite follows
+  the specimen trigger.)
+- During grace (61 days ≈ 2 policy months **[std]**): coverage continues; deductions
+  accrue as due-and-unpaid; if death occurs, claim = DB − L − overdue deductions [S3].
+- Required cure payment: >= 3 x MD due plus premium load [S3]. In the deterministic
+  base model, planned-premium payers are assumed to cure if `pp(y) x planned >= cure`
+  **[std]**; otherwise the policy lapses at the end of the second month in grace with
+  zero payment (terminates without value [S3]).
+- Reinstatement is not modeled (contractual provision only [S3]) **[std scope]**.
+
+### Cash flow outputs (per policy, month t, before survivorship weighting)
+
+| Cash flow | Formula | Sign |
+|---|---|---|
+| Premium income | GP(t) | + |
+| Death claims | DB(t) − L(t−1) − overdue deductions (in grace) [S3] | − |
+| Surrender outgo | NCSV(t) = AV(t) − SC(t) − L(t) | − |
+| Withdrawal outgo | W(t) (fee wf retained by insurer) | − |
+| Maintenance expense | 75/12 x (1.025)^(y−1) **[std]** | − |
+| Percent-of-premium expense | 0.025 x GP(t) **[std]** | − |
+| Loan flows (optional) | new loans −, repayments + | +/− |
+
+Aggregate expected cash flows multiply each row by the appropriate in-force factor,
+`l(t)` being the probability in force at the start of month t: premiums/expenses by
+l(t); death claims by l(t) x q_m(t); surrenders by l(t) x (1 − q_m(t)) x w_m(t)
+**[std timing]**.
+
+### MEC / 7-pay and guideline premium tests (compliance side-calculations)
+
+The GPT limit (cumulative premiums less a portion of withdrawals may not exceed
+max(GSP, cumulative GLP)) and the 7-pay MEC test are tracked as compliance
+side-calculations that cap or refuse premiums [S3] [R2] [R3] [REG-R13] [REG-R14]; they
+generate no cash flow of their own — a refused premium simply never enters the model,
+and MEC status changes policyholder taxation, not insurer liability cash flows [R3
+consequence detail beyond the statutory cross-reference](#uslib-universal_life-r3) [unverified]. The base model
+verifies `CumPrem(t) <= max(GSP, GLP x years elapsed)` and flags (does not project)
+7-pay failures.
+
+---
+
+## Policyholder behavior modeling
+
+All dynamic formulas are **[std]** reference constructions; calibration sources are
+cited where they exist.
+
+- **Premium patterns [std].** `level`: GP(t) = planned/12 x pp(y) each month (pp per
+  the persistency table); `single`: one premium at issue capped at GSP, no further
+  premiums; `target`: GP as level but capped so CumPrem stays within the GPT limit.
+  Qualitative anchors: year-1 premium persistency is highest (dump-ins), and
+  current-assumption products show the highest ongoing paid-to-planned ratios after
+  early years [R7].
+- **Base lapse [std].** Annual `w_base(y)` per the table above, converted monthly:
+  `w_m = 1 − (1 − w_annual)^(1/12)`.
+- **Surrender-charge-expiry shock [std].** During policy year 10 (the first policy year
+  with no surrender charge in any month; the charge already reaches zero in the last
+  month of policy year 9): `M_sc = 2.0`; else 1.0. Rationale: the surrender charge suppresses
+  surrender while it is positive; its expiry is a known industry lapse-shock point
+  (product-specific studies are proprietary; shape assumption).
+- **Interest-sensitive (dynamic) lapse [std].**
+  `M_rate(t) = min(3.0, 1 + 5 x max(0, r_comp(t) − i_cr(t) − 0.01))`
+  where `r_comp` is a competitor/market new-money rate input. Base deterministic run:
+  `r_comp = i_cr`, so M_rate = 1.
+- **Total lapse.** `w_annual(y,t) = min(0.35, w_base(y) x M_sc(y) x M_rate(t))`
+  **[std cap]**.
+- **Premium suspension [std].** Implicit in pp(y) < 1; no separate paid-up state is
+  modeled.
+
+---
+
+## Worked example
+
+Anchor cell: Male 35 Standard NT, F = $100,000 (U = 100), Option A, GPT; GP = $150/mo;
+pl = 6% → NP = $141.00; e_pol = $7.50; e_unit = 0.26 → $26.00/mo; guaranteed COI year
+1 = 0.10090 [S3], current = 60% → q_coi = 0.060540 per $1,000/mo **[std]**;
+i_m = 0.0032737 (from i_cr = 4.00% **[std]**); 1 + i_gm = 1.0016516 (from i_guar =
+2.00% **[std]**); DB/(1+i_gm) = 100,000 x 0.9983511 = 99,835.11; corridor 250% x AV'
+never binds at these AV levels [S3]. No withdrawals or loans. All figures in dollars,
+rounded to cents for display (full precision carried). The rows are the first three
+policy months, t = 0 (the issue month), 1 and 2 — the first three rows of the model's
+`result_av()`.
+
+| Month t | AV(t−1) | NP | AV' | DB | NAAR = 99,835.11 − AV' | COI = 0.06054xNAAR/1000 | MD = 7.50+26.00+COI | AV'−MD | Interest (x i_m) | AV(t) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 0 | 0.00 | 141.00 | 141.00 | 100,000 | 99,694.11 | 6.04 | 39.54 | 101.46 | 0.33 | 101.80 |
+| 1 | 101.80 | 141.00 | 242.80 | 100,000 | 99,592.32 | 6.03 | 39.53 | 203.27 | 0.67 | 203.93 |
+| 2 | 203.93 | 141.00 | 344.93 | 100,000 | 99,490.18 | 6.02 | 39.52 | 305.41 | 1.00 | 306.41 |
+
+Trace, month t = 0 (the issue month; the opening balance is av_initial = 0): AV' = 0 +
+141.00; corridor min = 2.50 x 141.00 = 352.50 < 100,000 so DB = 100,000; NAAR =
+99,835.11 − 141.00 = 99,694.11; COI = 0.060540/1000 x 99,694.11 = 6.0355 (displayed
+6.04); MD = 7.50 + 26.00 + 6.0355 = 39.5355 (displayed 39.54); AV(0) = (141.00 −
+39.5355) x 1.0032737 = 101.80, the closing balance of the issue month. Issue-month
+shortfall test: AV' (141.00) >= MD (39.54), no grace. This reproduces the contractual
+policy-date rule AV = net premium − first monthly deduction [S3], followed by one
+month's interest.
+
+---
+
+## Valuation and reserve pointers
+
+This library projects gross liability cash flows; reserve layers consume them and are
+NOT reproduced here:
+
+- **Statutory (pre-PBR / formulaic).** The UL CRVM adaptation as printed at AP&P
+  Appendix **A-585**: Guaranteed Maturity Premium / Guaranteed Maturity Fund
+  construction, the funding ratio — `r = min(1, policy value/GMF)` here **only because
+  this chassis is flexible premium**, `r ≡ 1` unconditionally for a fixed premium UL —
+  and the ¶¶12–13 alternative minimum reserve, with every rate, table and factor
+  delegated to A-820 by year of issue [REG-R155 ¶¶8, 12–13](#uslib-reg-r155) [REG-R153]. Nonforfeiture
+  floor: **Model 585 Section 6A** retrospective minimum CSV — A-585 carries no
+  nonforfeiture provisions at all, so that floor stays with the model regulation
+  [R1] [REG-R5] [REG-R155].
+- **Statutory (PBR).** VM-20 minimum reserve for life products (net premium reserve
+  plus deterministic/stochastic excess subject to exclusion tests), per the Valuation
+  Manual (operative 2017-01-01; accreditation standard 2020-01-01 — both verbatim at
+  [R5], now also the shared [REG-R150]) [REG-R3];
+  implementation guidance in the AAA VM-20 practice note [REG-R23]. Prescribed NPR
+  mortality: 2017 CSO family via VM-M [REG-R3] [REG-R17; exact table mapping](#uslib-reg-r17) [unverified].
+- **Tax.** IRC 807: greater of net surrender value and 92.81% of the NAIC-method
+  reserve, capped at statutory [REG-R16].
+- **Standards for the modeling work itself.** ASOP 7 (life cash flow analysis)
+  [REG-R27]; ASOP 52 (PBR reserves) [REG-R31]; ASOP 56 (modeling: validation,
+  documentation, model risk) [REG-R32]; NGE determination under ASOP 2 [R8].
+
+---
+
+## Key sensitivities and model risks
+
+Dominant assumptions (in rough order for a cash-value-oriented block):
+
+1. **Credited-rate spread and current COI scale (the NGE pair).** They set the AV
+   growth net of charges and hence funding adequacy, surrender values, and the
+   grace/lapse cascade. Both are [std] snapshots here because insurers do not publish
+   them [S3] [S5]; sensitivity-test the 60% COI factor and the 4.00% credited rate
+   first.
+2. **Premium persistency.** UL cash flows are premium-behavior-driven; paid/planned
+   ratios vary by product focus and duration [R7]. Underfunding accelerates
+   shortfall-driven lapse; dump-ins interact with GPT/7-pay limits.
+3. **Lapse/surrender, especially at surrender-charge expiry.** Current-assumption UL
+   charge structures can be lapse-supported; the year-10 shock multiplier materially
+   moves the value of later-duration COI margins.
+4. **Mortality at high attained ages.** COI rates grade to 1000/12 at ages 112–120
+   and to zero at 121+ while coverage continues [S3]; late-age mortality assumptions
+   drive the cost of the post-121 charge-free period.
+
+Known modeling pitfalls:
+
+- **Deduction/interest ordering.** The recursion applies interest to the
+  post-deduction balance; reversing the order overstates AV by roughly one month's
+  interest on MD each month and compounds over decades.
+- **NAAR convention.** The specimen discounts DB one month at the *guaranteed* rate
+  and measures AV *before* the deduction [S3]. Using the current rate in the
+  discount, or AV after deduction (which makes COI implicit and requires iteration),
+  produces small but systematic COI errors.
+- **Corridor circularity under Option B.** DB depends on AV' and NAAR depends on DB;
+  with the BOM ordering above there is no simultaneity, but corridor-active cells
+  (heavily funded, older ages) are sensitive to where in the order AV is measured.
+- **Daily-vs-monthly interest.** The contract credits daily on a 365-day year [S3];
+  monthly discretization is a [std] approximation — do not also compound daily, and
+  document the convention when reconciling to admin-system values.
+- **ANB vs ALB mismatch.** Mortality/corridor lookups must match the [std] ANB basis;
+  the 2017 CSO/2015 VBT families ship both variants [R4] [REG-R18].
+- **Era mixing.** The guaranteed COI table is a 2001 CSO-era specimen table [S3]
+  paired here with a 2%-guarantee-era interest assumption **[std]**; a production
+  model for post-2020 issues should substitute a 2017 CSO-capped guaranteed table
+  (not publicly obtained — research gap) [R4] [unverified].
+- **Grace-period timing.** The 61-day grace spans two monthiversaries; skipping the
+  due-and-unpaid deduction accrual understates death claims in grace [S3].
+- **MEC/GPT are not cash flows.** Modeling them as charges or refunds distorts
+  premium income; they are caps/flags only [S3] [R2] [R3].
+
+<!-- BEGIN generated citation links -- regenerate with tools/gen_citation_links.py -->
+[R1]: #uslib-universal_life-r1
+[R2]: #uslib-universal_life-r2
+[R3]: #uslib-universal_life-r3
+[R4]: #uslib-universal_life-r4
+[R5]: #uslib-universal_life-r5
+[R7]: #uslib-universal_life-r7
+[R8]: #uslib-universal_life-r8
+[REG-R13]: #uslib-reg-r13
+[REG-R14]: #uslib-reg-r14
+[REG-R150]: #uslib-reg-r150
+[REG-R153]: #uslib-reg-r153
+[REG-R154]: #uslib-reg-r154
+[REG-R155]: #uslib-reg-r155
+[REG-R16]: #uslib-reg-r16
+[REG-R17]: #uslib-reg-r17
+[REG-R18]: #uslib-reg-r18
+[REG-R19]: #uslib-reg-r19
+[REG-R20]: #uslib-reg-r20
+[REG-R21]: #uslib-reg-r21
+[REG-R23]: #uslib-reg-r23
+[REG-R27]: #uslib-reg-r27
+[REG-R3]: #uslib-reg-r3
+[REG-R31]: #uslib-reg-r31
+[REG-R32]: #uslib-reg-r32
+[REG-R5]: #uslib-reg-r5
+[std]: #uslib-std
+[unverified]: #uslib-unverified
+<!-- END generated citation links -->
+
+
+=== FORMULA CODE ===
+--- code: space Data (with cell docstrings and comments) ---
+# modelx: pseudo-python
+# This file is part of a modelx model.
+# It can be imported as a Python module, but functions defined herein
+# are model formulas and may not be executable as standard Python.
+
+
+from modelx.serialize.jsonvalues import *
+
+_formula = None
+
+_bases = []
+
+_allow_none = None
+
+_spaces = []
+
+# ---------------------------------------------------------------------------
+# Cells
+
+def input_dir():
+    """The directory holding the input CSVs: the model folder's parent.
+
+    Inputs are *external* files, not data stored inside the model, so the model
+    folder is pure formulas.  The path is resolved at run time from where the model
+    was read, following ``annuallife.TradLife_A``.
+    """
+    return _model.path.parent                                        # noqa: F821
+
+
+def model_point_table():
+    """The model point table, read from *model_point_table.csv*."""
+    return pd.read_csv(input_dir() / model_point_file, index_col="point_id")  # noqa: F821
+
+
+def coi_rates():
+    """Guaranteed maximum monthly COI rates, read from *coi_rates.csv*.
+
+    Per $1,000 of net amount at risk, keyed by issue-age cell and policy year.
+    """
+    return pd.read_csv(                                              # noqa: F821
+        input_dir() / coi_rates_file,                                # noqa: F821
+        index_col=["sex", "rate_class", "age_at_entry", "policy_year"])
+
+
+def corridor_factors():
+    """The GPT corridor factor table by attained age, read from *corridor_factors.csv*."""
+    return pd.read_csv(input_dir() / corridor_file, index_col="age")  # noqa: F821
+
+
+def mort_table():
+    """The best-estimate annual mortality table by age, read from *mort_table.csv*."""
+    return pd.read_csv(input_dir() / mort_table_file, index_col="age")  # noqa: F821
+
+
+def class_factor_table():
+    """The underwriting-class factors, read from *class_factor_table.csv*."""
+    return pd.read_csv(input_dir() / class_factor_file, index_col="rate_class")  # noqa: F821
+
+
+def lapse_table():
+    """The base annual lapse rates by policy year, read from *lapse_table.csv*."""
+    return pd.read_csv(input_dir() / lapse_table_file, index_col="policy_year")  # noqa: F821
+
+
+def prem_persistency_table():
+    """Premium persistency (paid/planned) by policy year, read from *prem_persistency.csv*."""
+    return pd.read_csv(input_dir() / prem_persistency_file, index_col="policy_year")  # noqa: F821
+
+
+def surr_charge_table():
+    """The surrender charge schedules, read from *surr_charge_table.csv*.
+
+    One row per ``surr_charge_id``, giving the initial charge per $1,000 of initial
+    face and the number of years over which it runs off linearly.
+    """
+    return pd.read_csv(input_dir() / surr_charge_file, index_col="surr_charge_id")  # noqa: F821
+
+
+# ---------------------------------------------------------------------------
+# References
+
+model_point_file = "model_point_table.csv"
+
+coi_rates_file = "coi_rates.csv"
+
+corridor_file = "corridor_factors.csv"
+
+mort_table_file = "mort_table.csv"
+
+class_factor_file = "class_factor_table.csv"
+
+lapse_table_file = "lapse_table.csv"
+
+prem_persistency_file = "prem_persistency.csv"
+
+surr_charge_file = "surr_charge_table.csv"
+
+pd = ("Module", "pandas")
+
+--- code: space Projection (with cell docstrings and comments) ---
+# modelx: pseudo-python
+# This file is part of a modelx model.
+# It can be imported as a Python module, but functions defined herein
+# are model formulas and may not be executable as standard Python.
+
+
+from modelx.serialize.jsonvalues import *
+
+_formula = lambda point_id: None
+
+_bases = []
+
+_allow_none = None
+
+_spaces = []
+
+# ---------------------------------------------------------------------------
+# Cells
+
+def model_point():
+    """The selected model point as a Series."""
+    return data.model_point_table().loc[point_id]                    # noqa: F821
+
+
+def age_at_entry():
+    """The issue age (ANB) of the selected model point."""
+    return int(model_point()["age_at_entry"])
+
+
+def sex():
+    """The sex of the selected model point."""
+    return model_point()["sex"]
+
+
+def rate_class():
+    """The underwriting class of the selected model point (one of six)."""
+    return model_point()["rate_class"]
+
+
+def sum_assured():
+    """The initial total face amount F of the selected model point."""
+    return float(model_point()["sum_assured"])
+
+
+def db_option():
+    """The death benefit option: ``"A"`` (level) or ``"B"`` (face plus account value).
+
+    Option C (return of premium) is out of scope in the product spec.
+    """
+    return model_point()["db_option"]
+
+
+def qual_test():
+    """The IRC 7702 qualification test elected at issue; only ``"GPT"`` is modeled.
+
+    CVAT is out of scope in the product spec, so :func:`corridor_factor` raises on
+    anything else rather than silently applying GPT corridor factors.
+    """
+    return model_point()["qual_test"]
+
+
+def premium_type():
+    """The premium pattern: ``"LEVEL"``, ``"SINGLE"`` or ``"TARGET"`` **[std]**."""
+    return model_point()["premium_type"]
+
+
+def premium_pp_ann():
+    """The planned annual premium per policy; a billing target only [S3]."""
+    return float(model_point()["premium_pp_ann"])
+
+
+def load_prem_rate():
+    """The current premium load rate, 6% **[std]** (guaranteed maximum 9%) [S1].
+
+    The load is itself a non-guaranteed element in the source design, which is why it
+    sits in the model point table rather than in a Reference.
+    """
+    return float(model_point()["load_prem_rate"])
+
+
+def av_pp_init():
+    """The account value per policy at the start of the projection, 0 at issue.
+
+    The notes' ``av_initial``: the opening balance of the first projected month,
+    ``av_pp_at(0, "BEF_PREM")``.
+    """
+    return float(model_point()["av_pp_init"])
+
+
+def loan_bal_init():
+    """The policy loan balance per policy at the start of the projection, 0 at issue.
+
+    The notes' ``loan_balance_initial``: the opening balance of the first projected
+    month, ``loan_bal_pp_bom(0)``.
+    """
+    return float(model_point()["loan_bal_init"])
+
+
+def pols_if_init():
+    """l(0): the in-force probability at the outset, 1 for a single-policy point."""
+    return float(model_point()["pols_if_init"])
+
+
+def duration_mth_init():
+    """Completed policy months already elapsed when the projection starts.
+
+    0 for a new-business model point, so that ``t = 0`` is the issue month; positive
+    for an in-force cell.  This is the notes' ``policy_month_offset``, and it is an
+    elapsed count, already 0-based.
+    """
+    return int(model_point()["duration_mth"])
+
+
+def has_surr_charge():
+    """Whether a surrender charge schedule applies to this model point."""
+    return bool(model_point()["has_surr_charge"])
+
+
+def surr_charge_id():
+    """The surrender charge schedule ID, a row label of *surr_charge_table.csv*."""
+    return model_point()["surr_charge_id"]
+
+
+def gsp():
+    """The guideline single premium (GPT compliance input) [S3]."""
+    return float(model_point()["gsp"])
+
+
+def glp():
+    """The guideline level premium (GPT compliance input) [S3]."""
+    return float(model_point()["glp"])
+
+
+def seven_pay_prem():
+    """The 7-pay premium (IRC 7702A compliance input) [S3]."""
+    return float(model_point()["seven_pay_prem"])
+
+
+def duration_mth(t):
+    """d(t): completed policy months at the beginning of policy month t.
+
+    ``duration_mth_init() + t``, so it is 0 in the issue month of a new-business model
+    point and equal to ``t`` itself for any point projected from issue.  This is the
+    elapsed count in lifelib's sense (``CashValue_SE.duration_mth``); the surrender
+    charge run-off counts the current month as well, ``duration_mth(t) + 1`` -- see
+    :func:`surr_charge_rate`.
+    """
+    return duration_mth_init() + t
+
+
+def duration(t):
+    """Completed policy years at the beginning of policy month t, ``duration_mth(t) // 12``.
+
+    0 throughout the first policy year of a point projected from issue.
+    """
+    return duration_mth(t) // 12
+
+
+def policy_year(t):
+    """y: the policy year containing policy month t, the 1-based contractual label.
+
+    ``duration(t) + 1``: derived from ``t``, and the key every policy-year table
+    (*coi_rates.csv*, *lapse_table.csv*, *prem_persistency.csv*) is read with.
+    """
+    return duration(t) + 1
+
+
+def age(t):
+    """The attained age (ANB) in policy month t: ``age_at_entry() + duration(t)``.
+
+    This is the notes' ``x + y - 1``.  Age changes on the policy anniversary, not on
+    the birthday, which is the ANB convention the whole model is built on **[std]**.
+    """
+    return age_at_entry() + duration(t)
+
+
+def proj_len():
+    """The number of policy months projected: the frame is ``t = 0 .. proj_len() - 1``.
+
+    ``12 * (omega_age - age_at_entry() + 1) - duration_mth_init()``: the projection
+    runs through the policy year in which the insured attains ``omega_age`` (120), the
+    last age of *mort_table.csv*, where the annual rate is 1.0, so the last projected
+    month ``proj_len() - 1`` is the last month at attained age 120.  The contract has
+    no maturity date [S2][S3]; the projection is truncated by mortality, not by the
+    policy.  ``proj_len()`` is the exclusive end of the frame, not a row of it.
+    """
+    return 12 * (omega_age - age_at_entry() + 1) - duration_mth_init()  # noqa: F821
+
+
+def crediting_rate_ann(t):
+    """i_cr: the current declared annual effective credited rate, 4.00% **[std]**.
+
+    A non-guaranteed element under ASOP 2 [R8].  The base deterministic run holds the
+    snapshot scale level, as the notes prescribe.  The notes' optional revision rule
+    ``i_cr(t) = max(i_guar, earned_rate(t) - spread)`` needs an earned-rate input the
+    notes do not supply and is not implemented.
+    """
+    return crediting_rate_curr                                       # noqa: F821
+
+
+def inv_return_mth(t):
+    """i_m: the monthly credited rate, ``(1 + i_cr)^(1/12) - 1``.
+
+    0.0032737 at the **[std]** 4.00% current rate.  The contract credits daily on a
+    365-day year [S3]; monthly compounding is the model's discretization **[std]** --
+    do not also compound daily.
+    """
+    return (1 + crediting_rate_ann(t)) ** (1 / 12) - 1
+
+
+def guar_rate_mth():
+    """i_gm: the monthly guaranteed rate, ``(1 + i_guar)^(1/12) - 1`` = 0.0016516."""
+    return (1 + guar_rate_ann) ** (1 / 12) - 1                       # noqa: F821
+
+
+def naar_factor():
+    """The specimen's NAAR factor, ``1 + i_gm`` = 1.0016516 **[std]** at 2% [S3].
+
+    The death benefit is discounted one month at the **guaranteed** rate, never the
+    credited rate; the specimen prints 1.0024663 = 1.03^(1/12) at its own 3%
+    guarantee [S3].
+    """
+    return 1 + guar_rate_mth()
+
+
+def loan_rate_mth():
+    """The monthly charged loan rate, ``(1 + r_L)^(1/12) - 1`` at r_L = 2.75%.
+
+    The contract accrues daily and capitalizes annually [S3]; monthly compounding is
+    the model's discretization **[std]**.
+    """
+    return (1 + loan_rate_ann) ** (1 / 12) - 1                       # noqa: F821
+
+
+def prem_persistency(t):
+    """pp(y): the fraction of the planned premium actually paid in policy year y **[std]**.
+
+    100% in year 1, declining 2 percentage points a year to a 70% floor from year 16,
+    read from *prem_persistency.csv*.  Policy years beyond the table take its last
+    row.  The shape is informed qualitatively by the SOA/LIMRA UL study [R7]; the
+    levels are a standardization.
+    """
+    tbl = data.prem_persistency_table()                              # noqa: F821
+    y = min(policy_year(t), int(tbl.index.max()))
+    return float(tbl.loc[y, "prem_persistency"])
+
+
+def premium_pp(t):
+    """GP(t): the gross premium per policy received at BOM of policy month t.
+
+    ``LEVEL``  planned annual premium / 12, times :func:`prem_persistency`.
+    ``SINGLE`` one premium in the issue month, capped at the guideline single premium.
+    ``TARGET`` as ``LEVEL`` but capped so cumulative premium stays inside the GPT
+    limit **[std]**; the cap looks at the cumulative premium *before* this month's,
+    ``cum_prem_pp(t - 1)`` (zero at ``t = 0``), so there is no circularity.
+
+    Zero from attained age 121, when premiums are no longer accepted [S2][S3].
+    """
+    if age(t) >= charges_cease_age:                                  # noqa: F821
+        return 0.0
+    if premium_type() == "SINGLE":
+        return min(premium_pp_ann(), gsp()) if duration_mth(t) == 0 else 0.0
+    elif premium_type() == "LEVEL":
+        return premium_pp_ann() / 12 * prem_persistency(t)
+    elif premium_type() == "TARGET":
+        level = premium_pp_ann() / 12 * prem_persistency(t)
+        paid = cum_prem_pp(t - 1) if t > 0 else 0.0
+        return min(level, max(0.0, gpt_limit(t) - paid))
+    else:
+        raise ValueError("invalid premium type")
+
+
+def prem_to_av_pp(t):
+    """NP(t): the net premium credited to the account value, ``GP(t) x (1 - pl)``."""
+    return premium_pp(t) * (1 - load_prem_rate())
+
+
+def prem_to_av(t):
+    """Net premium credited to account value, for the policies in force."""
+    return prem_to_av_pp(t) * pols_if(t)
+
+
+def premiums(t):
+    """Premium income at BOM of policy month t, weighted by the in force at BOM."""
+    return premium_pp(t) * pols_if(t)
+
+
+def wd_pp(t):
+    """W(t): the partial withdrawal per policy at BOM of policy month t.
+
+    Withdrawals are allowed on and after the first policy anniversary and not after
+    attained age 121 [S3].  The amount is the constant monthly figure in the model
+    point's ``wd_pp`` column, **0 in every shipped model point**: the notes give no
+    withdrawal utilization pattern, so the mechanics are implemented and the behaviour
+    is left to the data **[std]**.
+    """
+    if duration_mth(t) < 12 * wd_first_year:                         # noqa: F821
+        return 0.0
+    if age(t) >= charges_cease_age:                                  # noqa: F821
+        return 0.0
+    return float(model_point()["wd_pp"])
+
+
+def wd_used_year(t):
+    """The free-withdrawal allowance already consumed in the current policy year.
+
+    The notes' ``wd_used_year`` state variable, "free-withdrawal usage in current
+    policy year, updated on withdrawal": reset to zero on each policy anniversary and
+    increased month by month by the free part of each withdrawal taken since,
+    ``min(W(t-1), wd_free_pp(t-1))``.
+
+    This is what makes the notes' allowance an **annual** one.  Without it the 10% is
+    granted afresh every month, and a policyholder withdrawing 10% of the account value
+    every month takes twelve full annual allowances in a policy year and never triggers
+    the Option A face reduction of :func:`face_reduction_pp`.
+
+    Zero at ``t = 0`` for an in-force model point as well: the notes give no opening
+    withdrawal-usage attribute, so the first projected policy year starts unused
+    **[std]**.
+    """
+    if t <= 0 or duration_mth(t) % 12 == 0:
+        return 0.0
+    return wd_used_year(t - 1) + min(wd_pp(t - 1), wd_free_pp(t - 1))
+
+
+def wd_free_pp(t):
+    """The free partial withdrawal allowance still available in policy month t **[std]**.
+
+    ``max(0, 10% of AV - wd_used_year(t))``: the allowance is 10% of the account value
+    measured after the premium and before the withdrawal, less the part of it already
+    taken earlier in the same policy year, and it resets on each policy anniversary --
+    the notes' "free-amount rule (10% of AV per policy year)" with its ``wd_used_year``
+    state (:func:`wd_used_year`).  In the first withdrawal month of a policy year
+    nothing is used yet and this is the full 10%.
+
+    The specimen's carve-out is the lesser of $10,000 and 10% of net cash surrender
+    value, on the first withdrawal of each of the first 15 policy years [S3]; the
+    composite simplifies to 10% of the account value, with no dollar cap and no
+    15-year limit **[std]**.
+    """
+    allowance = wd_free_rate * av_pp_at(t, "BEF_WD")                 # noqa: F821
+    return max(0.0, allowance - wd_used_year(t))
+
+
+def wd_fee_pp(t):
+    """wf: the $25 withdrawal fee, charged only in a month with a withdrawal [S2][S3].
+
+    The fee is retained by the insurer, so it is account-value outgo but not a
+    liability cash flow; it appears in :func:`margin_expense`, not in :func:`claims`.
+    """
+    return wd_fee if wd_pp(t) > 0 else 0.0                           # noqa: F821
+
+
+def face_reduction_pp(t):
+    """The total face reduction forced by a withdrawal under Option A [S3].
+
+    Under Option A a withdrawal beyond the free amount would otherwise increase the
+    net amount at risk, so the face is cut by the excess.  The free amount is whatever
+    is left of the policy year's allowance (:func:`wd_free_pp`), not a fresh 10% each
+    month.  Under Option B the withdrawal reduces the account value only, and this is
+    zero.
+    """
+    if db_option() != "A" or wd_pp(t) <= 0:
+        return 0.0
+    return max(0.0, wd_pp(t) - wd_free_pp(t))
+
+
+def sum_assured_at(t):
+    """F(t): the total face amount in force in policy month t, after any reductions.
+
+    The face at issue is ``sum_assured()``, and the face in month ``t`` is the previous
+    month's less the reduction forced by this month's withdrawal, so ``F(t)`` already
+    reflects a reduction taken at BOM of month ``t``.  Face increases, elective
+    decreases and option changes are not modeled, so the only movement is the Option A
+    withdrawal reduction.
+    """
+    prev = sum_assured() if t == 0 else sum_assured_at(t - 1)
+    return max(0.0, prev - face_reduction_pp(t))
+
+
+def units(t):
+    """U: the total face amount in $1,000 units, ``sum_assured_at(t) / 1000``.
+
+    The per-unit charge is quoted per $1,000 of face per month, so it is multiplied by
+    this.  The surrender charge is quoted per $1,000 of **initial** face, because face
+    decreases do not reduce it [S3]; see :func:`surr_charge_pp`.
+    """
+    return sum_assured_at(t) / 1000
+
+
+def corridor_factor(t):
+    """cf(a): the GPT corridor factor at the attained age [S3][R2].
+
+    250% to age 40, grading to 101% above age 93.  Ages beyond the table take its last
+    row.  Only the Guideline Premium Test is modeled; CVAT is out of scope in the
+    product spec, so any other ``qual_test`` raises rather than being treated as GPT.
+    """
+    if qual_test() != "GPT":
+        raise ValueError("invalid qual_test")
+    tbl = data.corridor_factors()                                    # noqa: F821
+    a = min(max(age(t), int(tbl.index.min())), int(tbl.index.max()))
+    return float(tbl.loc[a, "corridor_factor"])
+
+
+def av_pp_db_basis(t):
+    """AV'(t) floored at zero: the balance the death benefit is measured against.
+
+    The notes' step 4 sets the Option B death benefit to ``F + AV'(t)`` and step 5
+    measures the net amount at risk against the same ``AV'(t)``, both on the premise
+    that ``AV'`` is a real account balance.  It stops being one as soon as a policy in
+    permanent shortfall keeps being projected: the grace and lapse-for-insufficiency
+    cascade is not implemented (see :func:`is_shortfall`), so nothing terminates such a
+    policy and its account value runs deeply negative.  Fed to ``F + AV'`` unfloored
+    that gives an Option B death benefit **below the face amount**, and in the end a
+    negative one -- a death claim paid *by* the beneficiary, which no universal life
+    contract can produce.
+
+    Flooring the balance at zero here is **[std]**, and is the same floor
+    :func:`csv_pp` already carries for the same reason: a negative account balance is
+    an artifact of the missing termination, not a contract state.  It holds the Option
+    B death benefit at or above the face amount, and it stops the net amount at risk
+    from growing with the shortfall and charging COI on a fund that is not there.
+
+    Wherever ``AV'(t) >= 0`` -- every month of model points 1 and 3, and the first 677
+    of point 2's 1,032 months -- this is exactly ``av_pp_at(t, "BEF_FEE")`` and changes
+    nothing, so the worked example is untouched.
+    """
+    return max(0.0, av_pp_at(t, "BEF_FEE"))
+
+
+def db_pp(t):
+    """DB(t): the death benefit per policy after the corridor test [S1][S3].
+
+    ``max(option_db, cf(a) x AV'(t))`` where ``option_db`` is the face amount under
+    Option A and face plus account value under Option B, and ``AV'(t)`` is the account
+    value after premium and withdrawal and **before** the monthly deduction.  Taking
+    the account value at that point is what removes the circularity the notes warn
+    about: under Option B the death benefit depends on the account value and the net
+    amount at risk depends on the death benefit, but with this BOM ordering neither
+    depends on the deduction.
+
+    The ``AV'(t)`` used here is :func:`av_pp_db_basis`, floored at zero **[std]**, so
+    the death benefit is never less than the face amount; see that cells for why the
+    floor is needed at all.
+    """
+    av = av_pp_db_basis(t)
+    if db_option() == "A":
+        opt = sum_assured_at(t)
+    elif db_option() == "B":
+        opt = sum_assured_at(t) + av
+    else:
+        raise ValueError("invalid db_option")
+    return max(opt, corridor_factor(t) * av)
+
+
+def net_amt_at_risk(t):
+    """NAAR(t): ``DB(t) / (1 + i_gm) - AV'(t)``, floored at zero [S3].
+
+    Two conventions here are the specimen's, not conveniences: the death benefit is
+    discounted one month at the **guaranteed** rate (:func:`naar_factor`), and the
+    account value is measured **before** the monthly deduction.  Using the credited
+    rate in the discount, or the post-deduction account value, makes the COI charge
+    implicit and requires iteration, and produces small systematic COI errors.
+
+    The ``AV'(t)`` subtracted is :func:`av_pp_db_basis`, the same floored balance the
+    death benefit is measured on, so the two sides of the subtraction stay consistent.
+    """
+    return max(0.0, db_pp(t) / naar_factor() - av_pp_db_basis(t))
+
+
+def coi_rate_scale():
+    """The guaranteed maximum monthly COI scale for this model point's cell.
+
+    A Series indexed by policy year, per $1,000 of net amount at risk, sliced once
+    from *coi_rates.csv* for this ``sex`` / ``rate_class`` / ``age_at_entry``.  The
+    shipped table covers the specimen anchor cell M / StdNT / 35 only; a model point
+    on any other cell needs the table extended first.
+    """
+    return data.coi_rates().loc[                                     # noqa: F821
+        (sex(), rate_class(), age_at_entry())]["coi_rate_guar"]
+
+
+def coi_rate_guar(t):
+    """q_coi_guar(s): the guaranteed maximum monthly COI rate per $1,000 NAAR [S3].
+
+    A 2001 CSO-era specimen table, log-linearly interpolated between the printed
+    anchor years **[std]**; it grades to 1000/12 at attained ages 112-120 and to zero
+    from attained age 121.  Policy years beyond the table take its last row.
+    """
+    scale = coi_rate_scale()
+    y = min(policy_year(t), int(scale.index.max()))
+    return float(scale[y])
+
+
+def coi_rate(t):
+    """q_coi(s): the current monthly COI rate, ``coi_curr_factor`` x guaranteed **[std]**.
+
+    60% of the guaranteed maximum at every duration.  Current COI scales are not
+    published -- only guaranteed maxima appear in the specimen [S3] -- so this factor
+    is a pure modeling assumption and one of the two assumptions to sensitivity-test
+    first.
+
+    Note the units: this is per $1,000 of net amount at risk per **month**, so it is
+    divided by 1,000 in :func:`coi_pp`.  It is not comparable with
+    ``CashValue_SE.coi_rate``, which is a rate per unit of account value.
+    """
+    return coi_curr_factor * coi_rate_guar(t)                        # noqa: F821
+
+
+def coi_pp(t):
+    """The cost of insurance charge per policy, ``q_coi(y) / 1000 x NAAR(t)`` [S3].
+
+    Zero from attained age 121, when monthly deductions cease [S2][S3].
+    """
+    if age(t) >= charges_cease_age:                                  # noqa: F821
+        return 0.0
+    return coi_rate(t) / 1000 * net_amt_at_risk(t)
+
+
+def coi(t):
+    """Cost of insurance charges deducted from account values, for the policies in force."""
+    return coi_pp(t) * pols_if(t)
+
+
+def rider_charge_pp(t):
+    """rc(t): rider charges, 0 in the base model **[std]**.
+
+    The notes carry this term in the monthly deduction so that rider modules can be
+    added without changing the recursion [S3].
+    """
+    return 0.0
+
+
+def maint_fee_pp(t):
+    """The non-COI part of the monthly deduction per policy [S3].
+
+    ``e_pol + e_unit(y) x U + rc(t)``: the $7.50 per-policy administrative charge, the
+    per-unit coverage charge of $0.26 per $1,000 of face per month in policy years
+    1-10 and $0.156 thereafter, and rider charges.  Zero from attained age 121, when
+    charges cease [S2][S3].
+
+    The name follows ``CashValue_SE.maint_fee``: this is a *charge* against the
+    account value and therefore insurer income.  It is not :func:`expenses`, which is
+    the insurer's own outgo.
+    """
+    if age(t) >= charges_cease_age:                                  # noqa: F821
+        return 0.0
+    if policy_year(t) <= expense_unit_step_year:                     # noqa: F821
+        e_unit = expense_unit_mth_1                                  # noqa: F821
+    else:
+        e_unit = expense_unit_mth_2                                  # noqa: F821
+    return expense_pol_mth + e_unit * units(t) + rider_charge_pp(t)  # noqa: F821
+
+
+def maint_fee(t):
+    """Non-COI monthly charges deducted from account values, for the policies in force."""
+    return maint_fee_pp(t) * pols_if(t)
+
+
+def mth_deduction_pp(t):
+    """MD(t): the monthly deduction per policy, taken at BOM [S3].
+
+    ``e_pol + e_unit(y) x U + rc(t) + q_coi(y) / 1000 x NAAR(t)``, i.e.
+    :func:`maint_fee_pp` plus :func:`coi_pp`.  The deduction at the start of month t
+    pays for month t's coverage: the specimen says the deduction provides coverage for
+    the following policy month, which with BOM indexing is the month it is taken in.
+    """
+    return maint_fee_pp(t) + coi_pp(t)
+
+
+def mth_deduction(t):
+    """Monthly deductions taken from account values, for the policies in force."""
+    return mth_deduction_pp(t) * pols_if(t)
+
+
+def av_pp_at(t, timing):
+    """Account value per policy at an intra-month point of policy month t.
+
+    The BOM events change the balance in this order, and ``timing`` names the point
+    just before each of them:
+
+    ``"BEF_PREM"``
+        Before the premium: the closing balance of the previous month, ``AV(t-1)``, or
+        the model point's opening balance :func:`av_pp_init` in the first projected
+        month ``t = 0``.  This is where the opening state enters the recursion, as in
+        ``CashValue_SE``; :func:`av_pp` itself has no ``t == 0`` branch.
+
+    ``"BEF_WD"``
+        After the net premium, before the withdrawal.
+
+    ``"BEF_FEE"``
+        After the withdrawal and its fee, before the monthly deduction.  This is the
+        notes' ``AV'(t)``, and the balance the death benefit, corridor test and net
+        amount at risk are all measured against.
+
+    ``"BEF_INV"``
+        After the monthly deduction, before interest.  Interest is credited on this
+        post-deduction balance; reversing the two overstates the account value by
+        about one month's interest on the deduction every month.
+
+    The end-of-month balance ``AV(t)`` is :func:`av_pp`.
+    """
+    if timing == "BEF_PREM":
+        return av_pp_init() if t == 0 else av_pp(t - 1)
+    elif timing == "BEF_WD":
+        return av_pp_at(t, "BEF_PREM") + prem_to_av_pp(t)
+    elif timing == "BEF_FEE":
+        return av_pp_at(t, "BEF_WD") - wd_pp(t) - wd_fee_pp(t)
+    elif timing == "BEF_INV":
+        return av_pp_at(t, "BEF_FEE") - mth_deduction_pp(t)
+    else:
+        raise ValueError("invalid timing")
+
+
+def inv_income_pp(t):
+    """Interest credited to the account value per policy at EOM of policy month t.
+
+    The unloaned part of the post-deduction balance earns the current monthly rate and
+    the loaned part earns the guaranteed monthly rate [S2][S3]::
+
+        (AV'(t) - MD(t) - L(t-1)) x i_m + L(t-1) x i_gm
+
+    which is the notes' step 8 rearranged.  The loaned portion is taken as the opening
+    loan balance :func:`loan_bal_pp_bom` exactly, as the notes write it, without capping
+    it at the account value.
+    """
+    loaned = loan_bal_pp_bom(t)
+    unloaned = av_pp_at(t, "BEF_INV") - loaned
+    return unloaned * inv_return_mth(t) + loaned * guar_rate_mth()
+
+
+def av_pp(t):
+    """AV(t): the account value per policy at the end of policy month t.
+
+    The post-deduction balance plus one month's interest, for every month of the frame
+    including ``t = 0``: the opening balance ``av_pp_init()`` enters through
+    ``av_pp_at(t, "BEF_PREM")``, not through a base case here.  With no loans and no
+    withdrawals this collapses to the notes' core recursion
+    ``AV(t) = [AV(t-1) + NP(t) - MD(t)] x (1 + i_m)``, which at ``t = 0`` reproduces
+    the contractual policy-date rule that the account value equals the net premium
+    less the first monthly deduction [S3].
+    """
+    return av_pp_at(t, "BEF_INV") + inv_income_pp(t)
+
+
+def loan_bal_pp_bom(t):
+    """L(t-1): the policy loan balance per policy at the beginning of policy month t.
+
+    The previous month's closing balance :func:`loan_bal_pp`, or the model point's
+    opening balance :func:`loan_bal_init` in the first projected month ``t = 0``.  This
+    is the loaned portion the interest credit, the shortfall test and the death claim
+    all read; it plays for the loan the part ``av_pp_at(t, "BEF_PREM")`` plays for the
+    account value.
+    """
+    return loan_bal_init() if t == 0 else loan_bal_pp(t - 1)
+
+
+def loan_bal_pp(t):
+    """L(t): the policy loan balance per policy at the end of policy month t.
+
+    ``L(t-1) x (1 + r_L)^(1/12)`` on the opening balance :func:`loan_bal_pp_bom`, for
+    every month including ``t = 0``.  Interest accrues daily and is capitalized
+    annually under the contract [S3]; monthly compounding is the model's
+    discretization **[std]**.  New loans and repayments are not modeled -- the notes
+    give no utilization pattern -- so this only rolls the model point's opening
+    balance forward.
+    """
+    return loan_bal_pp_bom(t) * (1 + loan_rate_mth())
+
+
+def av_at(t, timing):
+    """Account value in force at an intra-month point of policy month t.
+
+    :func:`av_pp_at` times the number of policies in force, which is constant through
+    the month because decrements are end-of-month events.  ``timing`` takes the same
+    values as :func:`av_pp_at`, plus ``"EOM"`` for the closing balance before
+    decrements.
+    """
+    if timing == "EOM":
+        return av_pp(t) * pols_if(t)
+    return av_pp_at(t, timing) * pols_if(t)
+
+
+def inv_income(t):
+    """Interest credited to account values, for the policies in force.
+
+    Decrements fall after the credit, so every policy in force at BOM earns a full
+    month's interest.
+    """
+    return inv_income_pp(t) * pols_if(t)
+
+
+def av_change(t):
+    """Change in the account value in force over policy month t.
+
+    ``av_at(t + 1, "BEF_PREM") - av_at(t, "BEF_PREM")``, following ``CashValue_SE``.
+    """
+    return av_at(t + 1, "BEF_PREM") - av_at(t, "BEF_PREM")
+
+
+def surr_charge_rate(t):
+    """SC per $1,000 of initial face in policy month t **[std amount; mechanics [S3]]**.
+
+    ``max(0, sc_init - (sc_init / runoff_years) x m / 12)`` where ``m`` is the number
+    of months amortized **including the current one**, ``duration_mth(t) + 1``.  With
+    the shipped schedule of $9.00 per $1,000 running off over 9 years this is the
+    notes' ``max(0, 9.00 - (d(t) + 1)/12)``: $8.916667 in the issue month ``t = 0``,
+    $8.00 at ``t = 11``, and zero from ``t = 107``, the last month of policy year 9,
+    onward.  Using ``duration_mth(t)`` alone would shift the entire run-off by a month.
+    """
+    if not has_surr_charge():
+        return 0.0
+    row = data.surr_charge_table().loc[surr_charge_id()]             # noqa: F821
+    init = float(row["sc_per_1000_init"])
+    yrs = float(row["runoff_years"])
+    m = duration_mth(t) + 1
+    return max(0.0, init - (init / yrs) * (m / 12))
+
+
+def surr_charge_pp(t):
+    """SC(t): the surrender charge scheduled per policy in policy month t.
+
+    Quoted on the **initial** face amount, because face decreases do not reduce the
+    surrender charge [S3].  This is the schedule, not the amount collected: see
+    :func:`surr_charge`.
+    """
+    return surr_charge_rate(t) * sum_assured() / 1000
+
+
+def csv_pp(t):
+    """CSV(t): the cash surrender value per policy, ``AV(t) - SC(t)``, floored at zero.
+
+    The floor is **[std]**: the notes write ``CSV = AV - SC`` without one, but a
+    negative cash surrender value would be a payment *from* the policyholder.  In the
+    early policy years the scheduled surrender charge exceeds the account value and
+    the floor binds, so the charge actually collected is the whole account value.
+    """
+    return max(0.0, av_pp(t) - surr_charge_pp(t))
+
+
+def ncsv_pp(t):
+    """NCSV(t): the net cash surrender value, ``CSV(t) - L(t)``, floored at zero.
+
+    This is what a surrendering policyholder is paid, and the notes' surrender outgo.
+    """
+    return max(0.0, csv_pp(t) - loan_bal_pp(t))
+
+
+def surr_charge(t):
+    """Surrender charge actually collected from the policies lapsing in month t.
+
+    ``(AV(t) - CSV(t)) x pols_lapse(t)``, so it is capped by the account value where
+    the :func:`csv_pp` floor binds.  Insurer income, and part of
+    :func:`margin_expense`.
+    """
+    return (av_pp(t) - csv_pp(t)) * pols_lapse(t)
+
+
+def is_shortfall(t):
+    """The grace trigger: ``AV'(t) - L(t-1) < MD(t)`` on a monthiversary [S2][S3].
+
+    A diagnostic.  The full grace and lapse-for-insufficiency cascade is **not
+    implemented**: the notes leave the in-grace account value treatment (deductions
+    accrue as due and unpaid) and the cash flow of a cure payment undetermined, so no
+    policy is terminated for insufficiency here.
+
+    It is not inert.  Of the three shipped model points:
+
+    * point 1, the worked-example anchor, is never in shortfall in any of its 1,032
+      months -- ``$150`` a month comfortably covers the ``$39.54`` issue-month
+      deduction, and the account value grows from there;
+    * point 3, the in-force cell, is never in shortfall in any of its 912 months;
+    * point 2, the Option B cell, **is** in shortfall from ``t = 676`` (policy year 57,
+      attained age 91) to the end of the projection, 356 months.  Level $150 premiums
+      stop covering a COI charge on a ~$100,000 net amount at risk at those ages.
+
+    Because nothing terminates point 2, its deductions keep coming out of an account
+    value that is already empty and it ends the projection about $1.84m overdrawn.
+    That is an artifact of the missing cascade, and it is why the death benefit is
+    measured on the floored :func:`av_pp_db_basis` rather than on a signed ``AV'``.
+    Treat cash flows for a model point in shortfall as **not meaningful** past the
+    trigger month; the README says so too.
+    """
+    return av_pp_at(t, "BEF_FEE") - loan_bal_pp_bom(t) < mth_deduction_pp(t)
+
+
+def cure_premium_pp(t):
+    """The payment required to cure a grace: ``3 x MD(t)`` grossed up for the load [S3].
+
+    The specimen requires at least three times the monthly deduction due plus the
+    premium load, so the gross payment is ``3 x MD / (1 - pl)``.  A diagnostic; see
+    :func:`is_shortfall`.
+    """
+    return 3 * mth_deduction_pp(t) / (1 - load_prem_rate())
+
+
+def cum_prem_pp(t):
+    """CumPrem(t): cumulative premiums less withdrawals through policy month t.
+
+    The running total for the GPT and 7-pay tests, including month ``t``'s own premium
+    and withdrawal.  It opens at zero even for an in-force model point, because the
+    notes give no opening cumulative-premium attribute **[std]**; the GPT and 7-pay
+    flags are therefore only meaningful for points projected from issue.  The notes'
+    "less a portion of withdrawals" is taken as the whole withdrawal **[std]**.
+    """
+    prev = cum_prem_pp(t - 1) if t > 0 else 0.0
+    return prev + premium_pp(t) - wd_pp(t)
+
+
+def gpt_limit(t):
+    """The guideline premium limit, ``max(GSP, GLP x policy years elapsed)`` [S3][R2]."""
+    return max(gsp(), glp() * policy_year(t))
+
+
+def gpt_ok(t):
+    """Whether cumulative premium is still inside the guideline premium limit.
+
+    A compliance side-calculation with no cash flow of its own: a refused premium
+    simply never enters the model [S3][R2][R3].
+    """
+    return cum_prem_pp(t) <= gpt_limit(t)
+
+
+def seven_pay_limit(t):
+    """The 7-pay limit, ``seven_pay_prem x min(7, policy years elapsed)`` [R3][REG-R14]."""
+    return seven_pay_prem() * min(7, policy_year(t))
+
+
+def is_mec(t):
+    """Whether the 7-pay test has failed by policy month t -- once true, true for good.
+
+    ``CumPrem(t) > 7-pay limit`` in any of the first seven policy years, **latched**:
+    the flag stays set for the rest of the projection.  The latch is not decoration.
+    Under IRC 7702A the contract *is* a modified endowment contract once the 7-pay test
+    fails, permanently and for every later year [R3][REG-R14]; and the in-year test
+    itself stops applying in policy year 8, so an unlatched flag would quietly switch
+    itself off exactly when the failure becomes permanent.  The notes ask the base
+    model to "flag (does not project) 7-pay failures", which a flag that turns itself
+    off does not do.
+
+    A flag, not a cash flow: MEC status changes policyholder taxation, not insurer
+    liability cash flows, and modeling it as a charge or refund would distort premium
+    income [S3][R2][R3].
+    """
+    if policy_year(t) <= 7 and cum_prem_pp(t) > seven_pay_limit(t):
+        return True
+    return t > 0 and is_mec(t - 1)
+
+
+def class_factor():
+    """The underwriting-class multiplier on the base mortality table **[std]**."""
+    return float(data.class_factor_table().loc[rate_class(), "factor"])  # noqa: F821
+
+
+def mort_rate(t):
+    """The annual best-estimate mortality rate in policy month t.
+
+    Base table times :func:`class_factor` times the A/E factor, which is 100% in the
+    base run **[std]** with no mortality improvement.  The shipped table is a small
+    illustrative one **[std]**, *not* the 2015 VBT the notes recommend -- that family
+    is licensed and may not be reproduced here.  Ages beyond the table take its last
+    row, where the rate is 1.0.
+
+    The product is capped at 1, written ``min(q, 1.0)``: a class factor above 1 carries
+    the oldest ages' rates past 1, where the monthly rate ``1 - (1 - q)^(1/12)`` has no
+    real value, and with the bound second a missing input, a NaN, stays NaN, where
+    ``min(1.0, q)`` would read it as 1.  On every shipped point the product reaches 1.0, at
+    attained age 119, and never passes it, so the cap changes no shipped number.
+    """
+    tbl = data.mort_table()                                          # noqa: F821
+    a = min(max(age(t), int(tbl.index.min())), int(tbl.index.max()))
+    q = float(tbl.loc[a, "mort_rate"]) * class_factor() * mort_ae_factor  # noqa: F821
+    return min(q, 1.0)
+
+
+def mort_rate_mth(t):
+    """q_m(t): the monthly mortality rate, ``1 - (1 - q)^(1/12)``."""
+    return 1 - (1 - mort_rate(t)) ** (1 / 12)
+
+
+def lapse_rate_base(t):
+    """w_base(y): the base annual lapse rate by policy year **[std]**.
+
+    6% in year 1, 5% in year 2, 4% in years 3-10, 3% thereafter, read from
+    *lapse_table.csv*; policy years beyond the table take its last row.  The shape is
+    informed qualitatively by the SOA/LIMRA UL persistency studies [R7][REG-R20],
+    whose detailed tables are behind a paid package, so the levels are a
+    standardization.
+    """
+    tbl = data.lapse_table()                                         # noqa: F821
+    y = min(policy_year(t), int(tbl.index.max()))
+    return float(tbl.loc[y, "lapse_rate_ann"])
+
+
+def lapse_shock_year():
+    """The policy year of the surrender-charge-expiry lapse shock.
+
+    The first policy year with no surrender charge in any month, i.e. the run-off length
+    plus one; because the run-off counts the current month the charge already reaches
+    zero at ``t = 107``, the last month of policy year 9.  Derived from
+    *surr_charge_table.csv* rather than hard-coded, so a different
+    schedule moves the shock with it.  Zero when the model point carries no surrender
+    charge, which no policy year can equal.
+    """
+    if not has_surr_charge():
+        return 0
+    return int(data.surr_charge_table().loc[surr_charge_id(), "runoff_years"]) + 1  # noqa: F821
+
+
+def lapse_rate_sc_mult(t):
+    """M_sc: the surrender-charge-expiry lapse shock multiplier, 2.0 **[std]**.
+
+    Applied in :func:`lapse_shock_year` only.  The surrender charge suppresses
+    surrender while it is positive and its expiry is a known industry shock point;
+    product-specific studies are proprietary, so the size is a shape assumption.
+    """
+    return lapse_shock_mult if policy_year(t) == lapse_shock_year() else 1.0  # noqa: F821
+
+
+def comp_rate_ann(t):
+    """r_comp(t): the competitor / market new-money rate driving dynamic lapse **[std]**.
+
+    The base deterministic run sets it equal to the current credited rate, exactly as
+    the notes prescribe, so :func:`lapse_rate_dyn_mult` is 1.  Override this cells to
+    switch interest-sensitive lapse on.
+    """
+    return crediting_rate_ann(t)
+
+
+def lapse_rate_dyn_mult(t):
+    """M_rate(t): the interest-sensitive lapse multiplier **[std]**.
+
+    ``min(3.0, 1 + 5 x max(0, r_comp(t) - i_cr(t) - 0.01))``: no effect until the
+    competitor rate exceeds the credited rate by more than 100 basis points.  Equal to
+    1 throughout the base run.
+    """
+    excess = max(0.0, comp_rate_ann(t) - crediting_rate_ann(t) - lapse_dyn_threshold)  # noqa: F821
+    return min(lapse_dyn_cap, 1 + lapse_dyn_slope * excess)          # noqa: F821
+
+
+def lapse_rate(t):
+    """w_annual(y, t): the total annual lapse rate **[std]**.
+
+    ``min(0.35, w_base(y) x M_sc(y) x M_rate(t))`` -- the base rate, the
+    surrender-charge-expiry shock and the dynamic multiplier, capped **[std]**.
+    """
+    rate = lapse_rate_base(t) * lapse_rate_sc_mult(t) * lapse_rate_dyn_mult(t)
+    return min(lapse_rate_cap, rate)                                 # noqa: F821
+
+
+def lapse_rate_mth(t):
+    """w_m(t): the monthly lapse rate, ``1 - (1 - w_annual)^(1/12)``."""
+    return 1 - (1 - lapse_rate(t)) ** (1 / 12)
+
+
+def pols_if(t):
+    """Number of policies in force at the beginning of policy month t.
+
+    This is the notes' ``l(t)``: decrements are end-of-month events, so the number in
+    force is constant through the month and every BOM cash flow is weighted by it.
+    ``pols_if(0) = l(0) = pols_if_init()``, and thereafter the previous month's count
+    less its deaths and lapses.
+    """
+    if t == 0:
+        return pols_if_init()
+    return pols_if(t - 1) - pols_death(t - 1) - pols_lapse(t - 1)
+
+
+def pols_if_at(t, timing):
+    """Number of policies in force at time t, by ``timing``.
+
+    All three ``CashValue_SE`` timings coincide for this product, and all equal
+    :func:`pols_if`: there is no new business inside a projection, and the contract
+    has no maturity date, so nothing changes the policy count between BOM and the
+    end-of-month decrements.  The cells exists so that products built on this chassis
+    which *do* have a maturity or new business can specialize it without moving every
+    caller.
+    """
+    if timing in ("BEF_MAT", "BEF_NB", "BEF_DECR"):
+        return pols_if(t)
+    else:
+        raise ValueError("invalid timing")
+
+
+def pols_death(t):
+    """Number of deaths at the end of policy month t, ``pols_if(t) x q_m(t)``."""
+    return pols_if(t) * mort_rate_mth(t)
+
+
+def pols_lapse(t):
+    """Number of lapses at the end of policy month t.
+
+    ``pols_if(t) x (1 - q_m(t)) x w_m(t)``: death is applied before lapse **[std
+    order]**, matching the notes' ``l(t+1) = l(t)(1 - q_m(t))(1 - w_m(t))``.
+    """
+    return pols_if(t) * (1 - mort_rate_mth(t)) * lapse_rate_mth(t)
+
+
+def pols_maturity(t):
+    """Number of maturing policies: always zero.
+
+    Universal life has no maturity date -- at attained age 121 charges cease, premiums
+    stop and coverage continues for life [S2][S3].  The cells is kept so the in-force
+    roll-forward identity has the same shape as in the term and annuity models of this
+    library, where it is not zero.
+    """
+    return 0.0
+
+
+def claim_pp(t, kind):
+    """The claim amount per policy by ``kind``.
+
+    ``"DEATH"``
+        ``DB(t) - L(t-1)``: the death benefit less the policy debt at the start of the
+        month, :func:`loan_bal_pp_bom` [S3].  Due and unpaid deductions during grace
+        would also be subtracted, but the grace cascade is not implemented.
+
+    ``"LAPSE"``
+        ``NCSV(t)``, the net cash surrender value.
+
+    A partial withdrawal is **not** a claim -- it is a payment on the owner's election
+    rather than on a contingency -- so ``"WITHDRAWAL"`` is not a ``kind`` here.  Its
+    per-policy amount is :func:`wd_pp` and its cash flow is :func:`withdrawals`; the
+    $25 fee is retained by the insurer and is not part of the payment.
+    """
+    if kind == "DEATH":
+        return db_pp(t) - loan_bal_pp_bom(t)
+    elif kind == "LAPSE":
+        return ncsv_pp(t)
+    else:
+        raise ValueError("invalid kind")
+
+
+def claims_from_av(t, kind):
+    """The part of a claim paid out of the account value, by ``kind``.
+
+    Death and lapse both release the end-of-month account value ``AV(t)``, because
+    decrements follow the interest credit.  ``"MATURITY"`` is zero: the contract has
+    no maturity date.
+    """
+    if kind == "DEATH":
+        return av_pp(t) * pols_death(t)
+    elif kind == "LAPSE":
+        return av_pp(t) * pols_lapse(t)
+    elif kind == "MATURITY":
+        return 0.0
+    else:
+        raise ValueError("invalid kind")
+
+
+def claims_over_av(t):
+    """Death claims in excess of the account value released.
+
+    ``(claim_pp(t, "DEATH") - AV(t)) x pols_death(t)``.  The cost of insurance charge
+    net of this is the mortality margin.
+    """
+    return (claim_pp(t, "DEATH") - av_pp(t)) * pols_death(t)
+
+
+def claims(t, kind=None):
+    """Claim outgo in policy month t, optionally by ``kind``.
+
+    ``kind`` is ``"DEATH"`` or ``"LAPSE"``, or ``None`` for the total.  Death claims
+    are weighted by :func:`pols_death` and surrenders by :func:`pols_lapse`, both
+    end-of-month events.
+
+    Partial withdrawals are **not** here, neither as a ``kind`` nor in the ``None``
+    total: a withdrawal is a payment on the owner's election rather than a claim, and
+    is :func:`withdrawals`.  So ``claims(t)`` is the death and surrender total only,
+    and :func:`net_cf` subtracts the withdrawal row separately.
+    """
+    if kind == "DEATH":
+        return claim_pp(t, "DEATH") * pols_death(t)
+    elif kind == "LAPSE":
+        return claim_pp(t, "LAPSE") * pols_lapse(t)
+    elif kind is None:
+        return sum(claims(t, k) for k in ("DEATH", "LAPSE"))
+    else:
+        raise ValueError("invalid kind")
+
+
+def withdrawals(t):
+    """Partial withdrawal payments at BOM of policy month t.
+
+    ``W(t) x pols_if(t)``: a withdrawal is taken at the beginning of the month by the
+    policies still in force, so it is weighted by :func:`pols_if` and not by a
+    decrement.
+
+    It is a cash flow line of its own -- the ``withdrawals`` column of
+    :func:`result_cf` -- and not a ``kind`` of :func:`claims`, because a withdrawal is
+    a payment the owner elects rather than a claim on a contingency.  The $25
+    withdrawal fee is retained by the insurer and is not part of the payment; see
+    :func:`wd_fees`.
+
+    Zero in every shipped model point: the mechanics are implemented and the
+    utilization is left to the data **[std]**, as :func:`wd_pp` explains.
+    """
+    return wd_pp(t) * pols_if(t)
+
+
+def wd_fees(t):
+    """Withdrawal fees retained by the insurer, for the policies in force.
+
+    Account-value outgo but not a liability cash flow, so this appears in
+    :func:`margin_expense` and not in :func:`claims`.
+    """
+    return wd_fee_pp(t) * pols_if(t)
+
+
+def inflation_factor(t):
+    """The expense inflation factor, ``(1 + inflation_rate)^(y - 1)`` **[std]**.
+
+    Expenses inflate by policy year, not by month, which is how the notes write the
+    $75 per policy per year maintenance expense.
+    """
+    return (1 + inflation_rate) ** (policy_year(t) - 1)              # noqa: F821
+
+
+def expenses(t):
+    """The insurer's own expenses in policy month t **[std]**.
+
+    ``expense_maint / 12`` inflating at 2.5% a year, plus ``expense_acq`` in the issue
+    month.  The notes specify no acquisition expense for this product -- the higher
+    per-unit charge in policy years 1-10 is the contractual acquisition-cost recovery,
+    which is income, not outgo -- so ``expense_acq`` is zero and the term is carried
+    only so products built on this chassis can switch it on.
+
+    Not to be confused with :func:`maint_fee`, which is the charge *against the
+    account value*.
+    """
+    acq = expense_acq if duration_mth(t) == 0 else 0.0               # noqa: F821
+    return (acq + expense_maint / 12 * inflation_factor(t)) * pols_if(t)  # noqa: F821
+
+
+def premium_taxes(t):
+    """Premium tax and other percent-of-premium expense, 2.5% of premium **[std]**."""
+    return premium_tax_rate * premiums(t)                            # noqa: F821
+
+
+def margin_expense(t):
+    """Expense margin: the charges the insurer keeps, net of its own outgo.
+
+    ``load x GP + withdrawal fees + maint_fee + surrender charges - expenses
+    - premium taxes``.  Follows ``CashValue_SE.margin_expense``; see
+    :func:`check_margin` for the identity it takes part in.
+    """
+    return (load_prem_rate() * premium_pp(t) * pols_if(t)
+            + wd_fees(t)
+            + maint_fee(t)
+            + surr_charge(t)
+            - expenses(t)
+            - premium_taxes(t))
+
+
+def margin_mortality(t):
+    """Mortality margin: :func:`coi` net of :func:`claims_over_av`."""
+    return coi(t) - claims_over_av(t)
+
+
+def net_cf(t):
+    """Net liability cash flow in policy month t, **undiscounted**.
+
+    ``premiums - death claims - surrender payments - withdrawals - expenses
+    - premium taxes``, **income-positive** as in every model of this library.
+    :func:`claims` carries the death and surrender rows only, so the withdrawal row is
+    subtracted as its own term.  Like the rest of this library the model projects
+    *gross liability cash flows*: there is no discounting and no change in account
+    value in this figure, because reserves are a separate layer that consumes these
+    flows.  Investment income on the account value is a credit to the policyholder,
+    not an insurer cash flow, so it does not appear either -- see :func:`check_margin`
+    for how it reconciles.
+    """
+    return (premiums(t) - claims(t) - withdrawals(t)
+            - expenses(t) - premium_taxes(t))
+
+
+def check_av_roll_fwd():
+    """Check the account value roll-forward.
+
+    Returns ``True`` when, for every projected month, the opening account value in
+    force of month ``t + 1`` equals::
+
+        av_at(t, "BEF_PREM")
+            + prem_to_av(t)
+            - withdrawals(t)
+            - wd_fees(t)
+            - mth_deduction(t)
+            + inv_income(t)
+            - claims_from_av(t, "DEATH")
+            - claims_from_av(t, "LAPSE")
+
+    This pins the notes' processing order, in particular that interest is credited on
+    the *post-deduction* balance and that decrements come after the credit.
+    """
+    res = []
+    for t in range(proj_len()):
+        av = (av_at(t, "BEF_PREM")
+              + prem_to_av(t)
+              - withdrawals(t)
+              - wd_fees(t)
+              - mth_deduction(t)
+              + inv_income(t)
+              - claims_from_av(t, "DEATH")
+              - claims_from_av(t, "LAPSE"))
+        res.append(math.isclose(av_at(t + 1, "BEF_PREM"), av,        # noqa: F821
+                                rel_tol=1e-9, abs_tol=1e-9))
+    return all(res)
+
+
+def check_margin():
+    """Check the net cash flow against the expense and mortality margins.
+
+    Returns ``True`` when, for every projected month::
+
+        net_cf(t) == margin_expense(t) + margin_mortality(t)
+                     + av_change(t) - inv_income(t)
+                     + loan_bal_pp(t) * pols_lapse(t)
+
+    The last three terms are what separates a *gross liability cash flow* model from
+    ``CashValue_SE``, whose ``net_cf`` already nets the change in account value and
+    the investment income; the loan term is the debt extinguished against the account
+    value when a policy with a loan surrenders.  The identity holds while neither the
+    :func:`csv_pp` nor the :func:`ncsv_pp` floor binds against a policy loan, which is
+    the case for every shipped model point.
+    """
+    res = []
+    for t in range(proj_len()):
+        rhs = (margin_expense(t) + margin_mortality(t)
+               + av_change(t) - inv_income(t)
+               + loan_bal_pp(t) * pols_lapse(t))
+        res.append(math.isclose(net_cf(t), rhs,                      # noqa: F821
+                                rel_tol=1e-9, abs_tol=1e-9))
+    return all(res)
+
+
+def result_cf():
+    """Result table of cashflows, a DataFrame indexed by policy month ``t``.
+
+    The surrender column is ``claims_lapse``, matching the ``"LAPSE"`` ``kind`` that
+    produces it, and partial withdrawals sit in their own ``withdrawals`` column rather
+    than among the claims.  The cash flow columns sum to ``net_cf`` under the
+    income-positive sign convention: ``premiums`` less every other flow.  The index
+    runs ``t = 0 .. proj_len() - 1``, one row per projected month.
+    """
+    ts = list(range(proj_len()))
+    return pd.DataFrame(                                             # noqa: F821
+        {
+            "pols_if": [pols_if(t) for t in ts],
+            "premiums": [premiums(t) for t in ts],
+            "claims_death": [claims(t, "DEATH") for t in ts],
+            "claims_lapse": [claims(t, "LAPSE") for t in ts],
+            "withdrawals": [withdrawals(t) for t in ts],
+            "expenses": [expenses(t) for t in ts],
+            "premium_taxes": [premium_taxes(t) for t in ts],
+            "net_cf": [net_cf(t) for t in ts],
+        },
+        index=pd.Index(ts, name="t"),                                # noqa: F821
+    )
+
+
+def result_pols():
+    """Result table of policy decrements, a DataFrame indexed by policy month ``t``.
+
+    The index runs ``t = 0 .. proj_len() - 1``, as in :func:`result_cf`.
+    """
+    ts = list(range(proj_len()))
+    return pd.DataFrame(                                             # noqa: F821
+        {
+            "pols_if": [pols_if(t) for t in ts],
+            "pols_death": [pols_death(t) for t in ts],
+            "pols_lapse": [pols_lapse(t) for t in ts],
+            "pols_maturity": [pols_maturity(t) for t in ts],
+            "mort_rate_mth": [mort_rate_mth(t) for t in ts],
+            "lapse_rate_mth": [lapse_rate_mth(t) for t in ts],
+        },
+        index=pd.Index(ts, name="t"),                                # noqa: F821
+    )
+
+
+def result_av():
+    """Result table of the per-policy account value roll-forward.
+
+    The columns are the columns of the worked example in the technical notes, in the
+    notes' own order: ``AV(t-1)``, ``NP``, ``AV'``, ``DB``, ``NAAR``, ``COI``, ``MD``,
+    ``AV' - MD``, interest, ``AV(t)``, followed by the surrender and loan values.  The
+    index runs ``t = 0 .. proj_len() - 1``; row ``t = 0`` is the notes' issue-month
+    row, and the ``loan_bal_pp`` column is the end-of-month balance ``L(t)``.
+    """
+    ts = list(range(proj_len()))
+    return pd.DataFrame(                                             # noqa: F821
+        {
+            "av_pp_bef_prem": [av_pp_at(t, "BEF_PREM") for t in ts],
+            "prem_to_av_pp": [prem_to_av_pp(t) for t in ts],
+            "av_pp_bef_fee": [av_pp_at(t, "BEF_FEE") for t in ts],
+            "db_pp": [db_pp(t) for t in ts],
+            "net_amt_at_risk": [net_amt_at_risk(t) for t in ts],
+            "coi_pp": [coi_pp(t) for t in ts],
+            "mth_deduction_pp": [mth_deduction_pp(t) for t in ts],
+            "av_pp_bef_inv": [av_pp_at(t, "BEF_INV") for t in ts],
+            "inv_income_pp": [inv_income_pp(t) for t in ts],
+            "av_pp": [av_pp(t) for t in ts],
+            "surr_charge_pp": [surr_charge_pp(t) for t in ts],
+            "ncsv_pp": [ncsv_pp(t) for t in ts],
+            "loan_bal_pp": [loan_bal_pp(t) for t in ts],
+        },
+        index=pd.Index(ts, name="t"),                                # noqa: F821
+    )
+
+
+# ---------------------------------------------------------------------------
+# References
+
+data = ("Interface", ("..", "Data"), "auto")
+
+point_id = 1
+
+omega_age = 120
+
+charges_cease_age = 121
+
+guar_rate_ann = 0.02
+
+crediting_rate_curr = 0.04
+
+coi_curr_factor = 0.6
+
+expense_pol_mth = 7.5
+
+expense_unit_mth_1 = 0.26
+
+expense_unit_mth_2 = 0.156
+
+expense_unit_step_year = 10
+
+loan_rate_ann = 0.0275
+
+wd_fee = 25.0
+
+wd_free_rate = 0.1
+
+wd_first_year = 1
+
+mort_ae_factor = 1.0
+
+lapse_shock_mult = 2.0
+
+lapse_dyn_slope = 5.0
+
+lapse_dyn_threshold = 0.01
+
+lapse_dyn_cap = 3.0
+
+lapse_rate_cap = 0.35
+
+expense_acq = 0.0
+
+expense_maint = 75.0
+
+inflation_rate = 0.025
+
+premium_tax_rate = 0.025
+
+pd = ("Module", "pandas")
+
+math = ("Module", "math")
+
+--- code: model UL_US_S (with cell docstrings and comments) ---
+# modelx: pseudo-python
+# This file is part of a modelx model.
+# It can be imported as a Python module, but functions defined herein
+# are model formulas and may not be executable as standard Python.
+
+
+from modelx.serialize.jsonvalues import *
+
+_name = "UL_US_S"
+
+_allow_none = False
+
+_spaces = [
+    "Data",
+    "Projection"
+]

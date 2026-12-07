@@ -15,7 +15,7 @@ A lifelib (actuarial model) explorer with two front-ends over one engine:
 | Web (Pyodide/WASM, static) | `web/{index.html,app.js,styles.css,worker.js}` → built into `web/dist/` | Same `engine_core.py` in a **module** web worker. Hand-rolled SVG charts, DOM cards. Vendored runtime; no CDN needed. |
 | Model packaging | `web/build_models.py` | Zips 92 supported models (via `engine_core.zip_model_dir`) + manifest (lifelib's taxonomy, **lifelib version + per-release change log** from `lifelib_info.py`) + vendors Pyodide/wheels (incl. scipy, loaded on demand). |
 | lifelib version / change log | `lifelib_explorer/lifelib_info.py` | `lifelib_version()` (VERSION tuple + git short sha/tag) and `model_changes()` (git log between the last 6 release tags → `{tag,date,models:{key:{status,notes}}}`), `model_badges()`. **Not** shipped to Pyodide; desktop calls it at start-up, the web reads it from `manifest.json`. |
-| Model page catalogue | `lifelib_explorer/model_catalog.py`, `tools/model_docs.py`, `web/catalog/details/` | Build-time (not in Pyodide). `static_entry` (market, product type, product title, lifelib's own summary, docs URLs, docs images), `profile_models` (runs each model once in a spawn pool → points/steps/PV/timing/in-force/stochastic/thumbnail; cached in `web/.catalog-cache/`), `read_detail`. LLM descriptions: drafts in `web/catalog/drafts/` (gitignored) → **only `review`/`accept` publish** to `details/`. Key in `secrets.toml` (gitignored). |
+| Model page catalogue | `lifelib_explorer/model_catalog.py`, `tools/model_docs.py`, `web/catalog/details/` | Build-time (not in Pyodide). `static_entry` (market, product type, product title, lifelib's own summary, docs URLs, docs images), `profile_models` (runs each model once in a spawn pool → points/steps/PV/timing/in-force/stochastic/thumbnail; cached in `web/.catalog-cache/`), `read_detail`. LLM descriptions are written straight to `details/` and shown **labelled "LLM generated · not reviewed"**; `review` / `mark-reviewed` add a `reviewed:` date (→ `detail.verified`), `unreview` removes it. Key in `secrets.toml` (gitignored). |
 | Vendored lifelib | `lifelib/` | **Git submodule** (v0.17.6, `5de8cd6`). **Read-only. Never edit.** Verified unmodified (`find lifelib -newer …` = 0). |
 
 Docs: `README.md` (architecture, execution model, options considered — keep
@@ -264,15 +264,34 @@ page. The `#model` select is now names only (supported models), and
 - Summaries are never generated: docstring → docs Overview → library index
   line. All 158 docs URLs were verified live (lifelib.io mirrors
   `doc/source/<path>.html`).
-- `generate` refuses to overwrite: models with a draft or a reviewed detail
-  are skipped unless named / `--force` / `--stale`. Default model
-  `anthropic/claude-sonnet-5.5` (~3.3 M prompt tokens for all 92).
+- Review is **optional** (2026-12-07: changed from review-before-publish).
+  `generate` writes to `details/` with no `reviewed:` key; the page shows
+  every unstamped description with an amber "LLM generated · not reviewed"
+  pill and left rule, naming the LLM (`llm:` in the front matter). Plain
+  `generate` = missing + stale (docs/code hash changed) only; named models
+  or `--all` regenerate regardless (unreviewed again).
+- **Prompts are recorded**: `web/catalog/prompts/<model>.txt` (header with
+  LLM/temperature/max_tokens/time, then SYSTEM and USER), committed (~11 MB
+  for 76; up to ~150 KB each for the US/UK reference models). The build
+  copies them to `dist/catalog/prompts/` with a UTF-8 BOM (text/plain charset
+  guessing mangles the CJK product names) and sets `detail.prompt`; the page
+  links "View the prompt sent ↗". `delete` removes both files.
+  `record-prompts` rebuilt the 76 written before recording existed — only
+  where `sources_sha` still matched, marked "reconstructed" in the header.
+- Default model `anthropic/claude-sonnet-5.5` (~4.7 M prompt tokens for all
+  92 with docstrings + comments, ≈ $10; Opus ≈ $20); `--dry-run` prints the
+  estimate from OpenRouter's live prices; `secrets.toml` sets the model.
 - Prompt = docs (`llm_sources`, ≤ 140 k chars: model docstring → docs page
   → space docstrings → product spec / model(-sec) / technical notes, later
   ones truncated) + **formula code** (`code_sources`: every space's
-  `__init__.py` with docstrings stripped via `ast.unparse`, own ≤ 70 k
-  budget) + measured facts from `web/dist/manifest.json` profiles (run a
-  build first). Staleness hashes docs **and** code.
+  `__init__.py` verbatim — cell docstrings and comments kept, only the
+  module docstring cut by line range since the docs part has it; own ≤ 300 k
+  budget, the US *_SEC models are ~250 k). History: it first stripped all
+  docstrings via `ast.unparse`, wrongly assuming the docs part had them —
+  lifelib's pages use `autofunction`, which `llm_sources` doesn't expand, so
+  cell docstrings were absent, and `unparse` dropped every comment too)
+  + measured facts from `web/dist/manifest.json` profiles (run a build
+  first). Staleness hashes docs **and** code.
 - Gotcha: the Read tool can return a *cached* PNG when a path is
   overwritten — screenshot to a new filename each time.
 

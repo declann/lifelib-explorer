@@ -1,0 +1,3398 @@
+# Prompt sent to generate the lifelib Explorer description of LTC_JP_S
+# model: anthropic/claude-opus-5.5 via OpenRouter (https://openrouter.ai/api/v1/chat/completions)
+# temperature: 0.2, max_tokens: 1400
+# sent: 2026-12-07T16:36:30; written by tools/model_docs.py
+
+======== SYSTEM ========
+You write short, accurate catalogue descriptions of actuarial models from lifelib, an open-source library of Python life-insurance models. You use ONLY the documentation and formula code you are given: if they don't say something, leave it out. Never invent numbers, regulations, formulas, features or limitations. Keep the sources' terminology. Output GitHub-flavoured Markdown only.
+
+======== USER ========
+Write the catalogue entry for the lifelib model `LTC_JP_S` (Nursing Care (介護保険)).
+Library: jplib (Reference Liability Models). Market: JP.
+
+Readers are actuaries deciding which model to explore. Aim for 150-260 words. Use these `###` sections, in this order, and leave a section out only if the sources say nothing for it:
+
+### What it models
+### How it projects
+(time step and horizon, new business or in-force, one model point at a time or vectorised over all points, deterministic or stochastic)
+### Key inputs and assumptions
+### Outputs
+### Worth knowing
+(simplifications, limitations, how it relates to other lifelib models)
+
+Short bullet points are fine. Put cell, space and file names in `backticks`, and only if they appear in the sources. No title, no preamble, no closing remarks, no links.
+
+Facts measured by running the model in the explorer (reliable, use if relevant):
+- 8 sample model points, 20 fields each
+- 684 projection steps in result_cf
+- present-value results: no (cash flows only)
+- one model point per projection
+
+The documentation says what the model is meant to do; the formula code (modelx cells, with their docstrings and comments) is what it actually computes. Describe from the documentation and use the code to confirm and make specifics concrete (time step, horizon, which cells produce the results). If the two disagree, describe what the code does and say so in "Worth knowing".
+
+=== DOCUMENTATION (lifelib docs for this model) ===
+--- LTC_JP_S model docstring ---
+Reference liability cash flow model for Japanese private nursing-care insurance.
+
+:mod:`~.LTC_JP_S` is the executable counterpart of
+``products/nursing_care/technical-notes.md`` in the lifelib-products library. It
+projects gross best-estimate liability cash flows for a single-policy model point of
+介護保険 (*kaigo hoken*) on the 公的介護保険連動型 (public-scheme-linked) design: office
+premiums, a 介護一時金 (care lump sum) on first satisfaction of a 要介護 threshold, a
+介護年金 (care annuity) paid annually in advance from a higher threshold and capped at a
+stated number of instalments, a 保険料払込免除 (premium waiver) from a *lower* threshold
+than either, maintenance and claim expenses, and commission.
+
+The structural difference from ``Medical_JP_S``, the third-sector chassis these
+notes state their deltas against, is what the model has to represent. ``medical`` is
+**frequency x severity x limit** — a daily amount times paid days, capped per
+hospitalization and again in aggregate. Nursing care is **incidence into an absorbing
+state**: a three-state chain (healthy, in care, dead) whose entry is certified by a
+municipality, whose exit in the base run is only death, and whose payment counter
+genuinely binds. There is no day ledger of any kind here, no 支払限度日数 machinery, and
+no ``agg_days_*`` cells. Four further absences are product facts rather than gaps:
+**no surrender value**, so ``cv_pp`` does not exist and a lapse pays nothing; **no
+自動振替貸付**, because there is nothing to lend against; **no death benefit**, so
+``claims_death`` does not exist; and **no maturity**, because the cover is whole of
+life.
+
+**Spaces.** The model contains two:
+
+:mod:`~.LTC_JP_S.Data`
+    Reads the five input CSVs and holds their filename References. It takes no
+    parameters, so each file is read **once per model**.
+
+:mod:`~.LTC_JP_S.Projection`
+    The by-policy projection, parameterized by ``point_id``: ``Projection[1]`` is an
+    ItemSpace projecting model point 1. It reaches the input tables through its
+    ``data`` Reference, which resolves to the single :mod:`~.LTC_JP_S.Data` Space.
+
+The split matters for more than tidiness. Because ``Projection`` is parameterized,
+every ``Projection[N]`` is a separate ItemSpace with its own cells cache; readers
+placed there would re-read every file for every policy. In ``Data`` they are evaluated
+once, however many policies are projected.
+
+Input data is **external**: CSVs in the model folder's parent directory, read at run
+time rather than stored inside the model. The model folder itself holds no data, so
+the model and its inputs must travel together.
+
+**Projection basis.** Monthly steps on the library-wide **0-based** time index. ``t`` is
+the policy month, ``t = 0, 1, ..., proj_len() - 1``, and month ``t`` runs from ``t`` to
+``t + 1`` months after the 契約日. The frame is ``range(proj_len())``, so ``proj_len()``
+is a row count and ``len(result_cf()) == proj_len()``. Every model point is new business
+at ``t = 0``: ``age(0)`` is the 契約年齢 and ``pols_if(0) = 1``. The **policy year** is the
+contractual 1-based label derived from the index, ``policy_year(t) = t // 12 + 1``, and
+is what the ``policy_year`` key of ``lapse_table.csv`` is read at.
+Office premium and maintenance expense fall at the start of the month, the lump sum,
+the annuity instalment and the claim-handling expense at the end; then care incidence,
+then mortality, then lapse, then the benefit-driven termination on the last permitted
+annuity instalment. Acquisition expense and initial commission fall at ``t = 0``. The
+annuity is paid **in advance**: its first instalment falls on the entry month itself.
+Cover is whole of life, so the projection runs to the terminal age of the mortality
+table — 116 for males and 118 for females.
+
+**What is sourced and what is not.** The contractual mechanics are sourced: the
+either/or public-certification and company-basis trigger, the once-only lump sum that
+does not terminate the contract, the survival-tested annuity in advance with its
+ten-instalment cap and retroactive extinction, the waiver firing one grade below the
+lump sum and two below the annuity, and the outright nil surrender value. Everything
+quantitative is a standardization. **No carrier publishes 予定発生率, 予定利率 or
+予定死亡率 for this product, and the regulator confirms there is nothing standard to
+publish for 第三分野 business**, so the office premium is a model point input rather
+than a computed quantity, and the incidence basis shipped here is constructed in
+public from the 認定率 and grade composition of 介護保険事業状況報告. The mortality table is
+likewise a **[std] construction**: 第三分野標準生命表2018 is free to read but its
+publisher's site terms prohibit reproduction, so ``mort_table.csv`` is a log-linear
+graduation through the rates the library quotes and attributes, never a copy. **This model is a
+mechanics demonstration, not a pricing or reserving result.** Replace the assumption
+tables with company data before drawing any conclusion from the output.
+
+**Model points.** Eight, covering both sexes, issue ages 40 to 79, the sub-65 特定疾病
+gate with and without the company-basis limb, the state-tested annuity with a non-zero
+recovery rate, the 認知症一時金特約, the simplified-underwriting 1-year 不担保期間, a
+five-instalment annuity, a lower pair of benefit thresholds, and the anti-selective
+lapse module switched on. Model point 1 is the anchor cell of the worked example in
+the technical notes and reproduces it to the precision the notes display.
+
+**Verification.** ``tests/test_nursing_care_jp.py`` asserts the notes' four-row worked
+example and its policy-year-1 aggregate, the roll-forward and nesting identities, and
+each of the notes' known modelling pitfalls.
+
+Example:
+
+    >>> import modelx as mx
+    >>> model = mx.read_model("products/nursing_care/LTC_JP_S")
+    >>> model.Projection[1].result_cf()
+
+--- docs page libraries/jplib/products/nursing_care/LTC_JP_S/LTC_JP_S.rst ---
+The **LTC_JP_S** Model
+======================
+
+Reference liability cash flow model for Japanese private nursing-care insurance.
+
+:mod:`~.LTC_JP_S` is the executable counterpart of
+``products/nursing_care/technical-notes.md`` in the lifelib-products library. It
+projects gross best-estimate liability cash flows for a single-policy model point of
+介護保険 (*kaigo hoken*) on the 公的介護保険連動型 (public-scheme-linked) design: office
+premiums, a 介護一時金 (care lump sum) on first satisfaction of a 要介護 threshold, a
+介護年金 (care annuity) paid annually in advance from a higher threshold and capped at a
+stated number of instalments, a 保険料払込免除 (premium waiver) from a *lower* threshold
+than either, maintenance and claim expenses, and commission.
+
+The structural difference from ``Medical_JP_S``, the third-sector chassis these
+notes state their deltas against, is what the model has to represent. ``medical`` is
+**frequency x severity x limit** — a daily amount times paid days, capped per
+hospitalization and again in aggregate. Nursing care is **incidence into an absorbing
+state**: a three-state chain (healthy, in care, dead) whose entry is certified by a
+municipality, whose exit in the base run is only death, and whose payment counter
+genuinely binds. There is no day ledger of any kind here, no 支払限度日数 machinery, and
+no ``agg_days_*`` cells. Four further absences are product facts rather than gaps:
+**no surrender value**, so ``cv_pp`` does not exist and a lapse pays nothing; **no
+自動振替貸付**, because there is nothing to lend against; **no death benefit**, so
+``claims_death`` does not exist; and **no maturity**, because the cover is whole of
+life.
+
+**Spaces.** The model contains two:
+
+:mod:`~.LTC_JP_S.Data`
+    Reads the five input CSVs and holds their filename References. It takes no
+    parameters, so each file is read **once per model**.
+
+:mod:`~.LTC_JP_S.Projection`
+    The by-policy projection, parameterized by ``point_id``: ``Projection[1]`` is an
+    ItemSpace projecting model point 1. It reaches the input tables through its
+    ``data`` Reference, which resolves to the single :mod:`~.LTC_JP_S.Data` Space.
+
+The split matters for more than tidiness. Because ``Projection`` is parameterized,
+every ``Projection[N]`` is a separate ItemSpace with its own cells cache; readers
+placed there would re-read every file for every policy. In ``Data`` they are evaluated
+once, however many policies are projected.
+
+Input data is **external**: CSVs in the model folder's parent directory, read at run
+time rather than stored inside the model. The model folder itself holds no data, so
+the model and its inputs must travel together.
+
+**Projection basis.** Monthly steps on the library-wide **0-based** time index. ``t`` is
+the policy month, ``t = 0, 1, ..., proj_len() - 1``, and month ``t`` runs from ``t`` to
+``t + 1`` months after the 契約日. The frame is ``range(proj_len())``, so ``proj_len()``
+is a row count and ``len(result_cf()) == proj_len()``. Every model point is new business
+at ``t = 0``: ``age(0)`` is the 契約年齢 and ``pols_if(0) = 1``. The **policy year** is the
+contractual 1-based label derived from the index, ``policy_year(t) = t // 12 + 1``, and
+is what the ``policy_year`` key of ``lapse_table.csv`` is read at.
+Office premium and maintenance expense fall at the start of the month, the lump sum,
+the annuity instalment and the claim-handling expense at the end; then care incidence,
+then mortality, then lapse, then the benefit-driven termination on the last permitted
+annuity instalment. Acquisition expense and initial commission fall at ``t = 0``. The
+annuity is paid **in advance**: its first instalment falls on the entry month itself.
+Cover is whole of life, so the projection runs to the terminal age of the mortality
+table — 116 for males and 118 for females.
+
+**What is sourced and what is not.** The contractual mechanics are sourced: the
+either/or public-certification and company-basis trigger, the once-only lump sum that
+does not terminate the contract, the survival-tested annuity in advance with its
+ten-instalment cap and retroactive extinction, the waiver firing one grade below the
+lump sum and two below the annuity, and the outright nil surrender value. Everything
+quantitative is a standardization. **No carrier publishes 予定発生率, 予定利率 or
+予定死亡率 for this product, and the regulator confirms there is nothing standard to
+publish for 第三分野 business**, so the office premium is a model point input rather
+than a computed quantity, and the incidence basis shipped here is constructed in
+public from the 認定率 and grade composition of 介護保険事業状況報告. The mortality table is
+likewise a **[std] construction**: 第三分野標準生命表2018 is free to read but its
+publisher's site terms prohibit reproduction, so ``mort_table.csv`` is a log-linear
+graduation through the rates the library quotes and attributes, never a copy. **This model is a
+mechanics demonstration, not a pricing or reserving result.** Replace the assumption
+tables with company data before drawing any conclusion from the output.
+
+**Model points.** Eight, covering both sexes, issue ages 40 to 79, the sub-65 特定疾病
+gate with and without the company-basis limb, the state-tested annuity with a non-zero
+recovery rate, the 認知症一時金特約, the simplified-underwriting 1-year 不担保期間, a
+five-instalment annuity, a lower pair of benefit thresholds, and the anti-selective
+lapse module switched on. Model point 1 is the anchor cell of the worked example in
+the technical notes and reproduces it to the precision the notes display.
+
+**Verification.** ``tests/test_nursing_care_jp.py`` asserts the notes' four-row worked
+example and its policy-year-1 aggregate, the roll-forward and nesting identities, and
+each of the notes' known modelling pitfalls.
+
+Example:
+
+    >>> import modelx as mx
+    >>> model = mx.read_model("products/nursing_care/LTC_JP_S")
+    >>> model.Projection[1].result_cf()
+
+.. toctree::
+   :hidden:
+   :maxdepth: 1
+
+   Data
+   Projection
+
+
+--- space Data docstring ---
+Input data shared by every by-policy projection.
+
+The five input CSVs are read here, **once per model**, and referenced from
+:mod:`~.LTC_JP_S.Projection` as ``data``. :mod:`~.LTC_JP_S.Projection` is parameterized
+by ``point_id``, so each ``Projection[N]`` is a separate ItemSpace with its own cells
+cache; if the readers lived there, every model point would re-read every file. Holding
+them in an unparameterized Space reads each file once no matter how many policies are
+projected.
+
+Inputs are **external files**: plain CSVs in the model folder's parent directory,
+``products/nursing_care/``, rather than data stored inside the model. The model folder
+therefore holds nothing but formulas — no ``_data/``, no IOSpec, no embedded values —
+so a diff of the model shows logic changes only. This follows ``annuallife.TradLife_A``;
+contrast ``basiclife.BasicTerm_S``, which keeps its inputs *inside* the model through
+modelx's IOSpec machinery.
+
+The consequence worth knowing: **the model is not portable on its own.** Copying the
+``LTC_JP_S`` folder without its parent's CSVs produces a model that reads and then
+fails on first evaluation.
+
+:func:`input_dir` resolves the directory from ``_model.path.parent`` at run time, so
+the model works wherever the repository is checked out. Each table has a filename
+Reference and a reader Cells:
+
+======================  ==============================  ==========================
+Reference               Cells                           File
+======================  ==============================  ==========================
+model_point_file        model_point_table()             model_point_table.csv
+mort_table_file         mort_table()                    mort_table.csv
+lapse_table_file        lapse_table()                   lapse_table.csv
+prevalence_file         prevalence_table()              prevalence_table.csv
+grade_share_file        grade_share_table()             grade_share_table.csv
+======================  ==============================  ==========================
+
+.. rubric:: The mortality table is a construction, not a copy
+
+第三分野標準生命表2018 (*dai-san bun'ya hyōjun seimeihyō 2018*, the third-sector standard
+table) is published by 日本アクチュアリー会 at a stable public URL, free and in full, so
+anyone can retrieve it and check a rate — a real contrast with the CMI tables ``uklib``
+has to work around. **But the publisher's site terms prohibit reproduction, alteration
+and transmission to third parties**, so this library must not ship a copy of it. What
+``mort_table.csv`` holds is a **[std] construction** built on the rates the library
+quotes and attributes: eighteen **anchor** rows — nine per sex, at ages 40, 60, 65, 75,
+80, 85, 90, 115 and the terminal age for males, and 40, 60, 65, 70, 75, 80, 85, 90 and
+the terminal age for females — each carrying a rate quoted from 第三分野標準生命表2018
+[REG-R18] [REG-R20], and between adjacent anchors a **piecewise log-linear (geometric)
+graduation**,
+
+    q(x) = q(a) (q(b) / q(a)) ** ((x - a) / (b - a))    for a <= x <= b
+
+The graduation reproduces **every anchor exactly by construction**, so nothing sourced
+is disturbed by the fitting, and it is locally the Gompertz family, which is the family
+the publisher's own table follows over this age range. Above the last female anchor at
+90 the female curve is continued at the male age-90-to-115 log-slope and closed on the
+sourced female terminal rate. The file is restricted to ages 40 and over, which is the
+whole of this product's issue-age range, and ``q = 1`` at the terminal ages 116 (male)
+and 118 (female).
+
+The same construction, at the same values, is shipped by every ``jplib`` product that
+reads this table, so a cell carries the same rate **and the same provenance string**
+wherever it appears. Every row carries that account in its ``provenance`` column, and
+no conclusion about Japanese insured mortality should be drawn from the file.
+
+Two further distinctions the ``provenance`` column keeps separate. First, even the real
+table is a **valuation** table carrying an explicit safety margin — its risk-theory
+adjustment is bounded 70% below and 85% above the unadjusted rate — so a best-estimate
+basis is a **[std]** adjustment of it either way; that adjustment lives in
+``Projection.mort_be_factor``, not in this file. Second, no impaired-life table for the 要介護
+state exists in any retrieved source, so the care-state mortality multiple is likewise
+a **[std]** Reference on ``Projection`` rather than a shipped table.
+
+The morbidity basis is public, which is unique in this library, and is split over two
+files rather than one. ``prevalence_table.csv`` carries the 認定率 (*nintei-ritsu*,
+certification rate) the government publishes by broad age band, together with the
+logistic that interpolates it; ``grade_share_table.csv`` carries the grade composition
+of certified persons. Both are **prevalences** — a point-in-time count of certified
+persons — and the conversion of a prevalence into an incidence is done in
+:mod:`~.LTC_JP_S.Projection`, where it belongs, because it needs the mortality basis.
+
+To swap in a company basis, replace the files with same-schema ones, or point the
+filename References at different names, then clear the cache. No formula changes.
+
+--- space Projection docstring ---
+The by-policy projection of the :mod:`~.LTC_JP_S` model.
+
+The Space is parameterized by ``point_id``, so ``Projection[1]`` is an ItemSpace
+projecting model point 1::
+
+    >>> Projection[1].result_cf()          # the worked example's anchor cell
+    >>> Projection.point_id = 5            # or switch the default
+
+``t`` counts **policy months**, 0-based, on the library-wide time-index convention:
+``t = 0`` is the first policy month, month ``t`` runs from ``t`` to ``t + 1`` months
+after the 契約日, and the frame is ``range(proj_len())`` — the last index is
+``proj_len() - 1`` and ``len(result_cf()) == proj_len()``. Every model point is new
+business at ``t = 0``, so there is no in-force offset to carry: ``age(0) =
+issue_age()`` and ``pols_if(0) = 1``. The **policy year** is the contractual, 1-based
+label derived from the index, ``policy_year(t) = t // 12 + 1``, and is what the
+1-based ``policy_year`` key of *lapse_table.csv* is read at; it is never the index
+itself.
+
+Cover is whole of life, so the last month is the last
+month of the mortality table's terminal age — 116 for males, 118 for females — and
+``proj_len() = 12 * (omega_age() - issue_age() + 1)``. There is no maturity and no
+maturity benefit; what ends the projection is the table, not the contract.
+
+.. rubric:: Input data
+
+Inputs are **external files**: plain CSVs living in the model folder's parent
+directory, ``products/nursing_care/``, read at run time rather than stored inside the
+model. The model folder therefore holds nothing but formulas — no ``_data/``, no
+IOSpec, no embedded values — so a diff of the model shows logic changes only, and an
+input can be edited or swapped without rewriting the model. This follows
+``annuallife.TradLife_A``; contrast ``basiclife.BasicTerm_S``, which keeps its inputs
+*inside* the model through modelx's IOSpec machinery.
+
+The consequence worth knowing: **the model is not portable on its own.** Copying the
+``LTC_JP_S`` folder without its parent's CSVs produces a model that reads and then
+fails on first evaluation.
+
+Each table has a filename Reference and a reader Cells, both on
+:mod:`~.LTC_JP_S.Data`, reached here through the ``data`` Reference:
+
+======================  ==============================  ==========================
+Reference               Cells                           File
+======================  ==============================  ==========================
+model_point_file        data.model_point_table()        model_point_table.csv
+mort_table_file         data.mort_table()               mort_table.csv
+lapse_table_file        data.lapse_table()              lapse_table.csv
+prevalence_file         data.prevalence_table()         prevalence_table.csv
+grade_share_file        data.grade_share_table()        grade_share_table.csv
+======================  ==============================  ==========================
+
+.. rubric:: Naming
+
+Cells names follow lifelib's ``basiclife.BasicTerm_S`` wherever that model has an
+analogue — ``pols_*`` for policy counts, plural nouns for cash flows, ``*_rate`` for
+annual rates with ``*_rate_mth`` for their monthly counterparts, ``*_pp`` for
+per-policy amounts, ``claims(t, kind)`` with an uppercase ``kind`` string,
+``pols_if_at(t, timing)`` for the within-month in-force reads. The technical notes use
+compact actuarial symbols instead. The mapping is:
+
+======================  =================================  ================================
+Notes symbol            Cells                              Meaning
+======================  =================================  ================================
+t                       (the cells argument)               Policy month, 0-based;
+                                                           t = 0 .. proj_len() - 1
+x                       issue_age()                        Issue age, 満年齢
+age(t)                  age(t)                             Attained age, x + floor(t/12)
+y(t)                    policy_year(t)                     Policy year label, 1-based,
+                                                           floor(t/12) + 1
+(none)                  omega_age()                        Terminal age of the table
+(none)                  proj_len()                         Number of projected months;
+                                                           the frame's exclusive end
+(none)                  model_point()                      The selected model point row
+A_L                     lump_amount()                      介護一時金額
+A_N                     annuity_amount()                   基準介護年金額 per instalment
+n_A                     annuity_max()                      Maximum annuity instalments
+G_L, G_N, G_W           grade_lump(), grade_annuity(),     Benefit and waiver thresholds
+                        grade_waiver()
+s_W, s_L, s_N           grade_share(grade)                 Grade shares of the certified
+prev(x)                 prev_rate(t)                       All-grade prevalence
+prev'(x)                prev_slope(t)                      Its derivative in age
+prev_G(x)               prev_grade(t, grade)               Grade-G prevalence
+beta, x_mid, prev_ceil  prev_param(name)                   Logistic parameters
+k                       care_mort_mult                     Care-state mortality multiple
+f_age(x)                f_age(t)                           Sub-65 特定疾病 gate
+i_W, i_L, i_N           inc_rate_w(t), inc_rate_l(t),      Annual entry rates
+                        inc_rate_n(t)
+i_W_m, i_L_m, i_N_m     inc_rate_w_mth(t), and so on       Monthly entry rates
+(table)                 mort_rate_base(t)                  Table rate before mort_be_factor
+(none)                  mort_rate(t)                       Best-estimate annual mortality
+q_H(t)                  mort_rate_mth(t)                   Monthly healthy mortality
+(none)                  mort_rate_care(t)                  Annual care-state mortality
+q_C(t)                  mort_rate_care_mth(t)              Monthly care-state mortality
+(table)                 lapse_rate(t)                      Annual lapse rate
+w(t)                    lapse_rate_mth(t)                  Monthly lapse rate
+w_cum(t)                lapse_cum(t)                       Cumulative lapse proportion
+lam, w_ref              sel_lapse_lambda(), sel_lapse_ref  Anti-selective lapse module
+rec_rate                rec_rate(), rec_rate_mth()         Recovery out of the care state
+act(t)                  pols_act(t)                        Active, premium-paying lives
+care_w(t)               care_w(t)                          Entered G_W: waiver running
+care_l(t)               care_l(t)                          Entered G_L: lump sum paid
+care_n(t)               care_n(t)                          Entered G_N: annuity running
+pols_if(t)              pols_if(t)                         act(t) + care_w(t)
+(none)                  pols_if_at(t, timing)              BEF_DECR, BEF_LAPSE, AFT_DECR
+n_W, n_L, n_N           pols_entry_w(t), and so on         Expected entrants of the month
+(none)                  pols_death(t)                      Deaths of the month
+(none)                  pols_lapse(t)                      Lapses of the month
+term(t)                 pols_term(t)                       Lives extinguished by the cap
+S_C(s, t)               care_surv(s, t)                    Care-state survival, s to t
+ann_count(t)            ann_count(t)                       Instalments due in month t
+(rider)                 pols_entry_dem(t)                  認知症一時金特約 first diagnoses
+P                       premium_mth_pp()                   Monthly office premium
+P x act(t)              premiums(t)                        Premium income
+A_L n_L, A_N ann_count  claims(t, kind)                    Benefit outgo by kind
+ec                      claim_expenses(t)                  Claim handling expense
+e(t), E0                expenses(t)                        Maintenance and acquisition
+(none)                  inflation_factor(t)                Expense inflation factor
+c0                      comm_init_pp()                     Initial commission per policy
+c_r                     comm_renewal_rate                  Renewal commission rate
+c0, c_r x premiums      commissions(t)                     Commission outgo
+net_cf(t)               net_cf(t)                          Net cash flow, income positive
+======================  =================================  ================================
+
+Three names needed care.
+
+The notes write ``act(t)`` for the active population. It is spelled :func:`pols_act`
+here, because ``act`` next to ``care_w`` reads as an abbreviation of "actual" rather
+than as a policy count, and because every other policy-count cells in the library
+starts ``pols_``. The three care ledgers keep the notes' own names, since ``care_w``,
+``care_l`` and ``care_n`` are already the right shape.
+
+The notes use ``i_G`` for both the annual entry rate and, with an ``_m`` subscript, the
+monthly one. The library convention is that a bare ``*_rate`` is annual and
+``*_rate_mth`` is monthly, so :func:`inc_rate_l` is the annual rate and
+:func:`inc_rate_l_mth` the monthly one, matching ``mort_rate`` / ``mort_rate_mth`` and
+``lapse_rate`` / ``lapse_rate_mth`` exactly.
+
+``term(t)`` is spelled :func:`pols_term`. It is a policy count, not a term of the
+contract, and the bare word in a life model reads as the policy term — which this
+product does not have, being whole of life.
+
+.. rubric:: The three-state chain, and why the ledgers are nested rather than disjoint
+
+Healthy, in care, dead, with the care state absorbing in the base run. The three care
+ledgers are **cumulative first-entry counters** riding on one survival ledger, not
+three disjoint compartments:
+
+    care_n(t) <= care_l(t) <= care_w(t) <= pols_if(t)   at every t
+
+so they must never be added together. :func:`check_nesting` asserts the ordering.
+:func:`pols_entry_w` is drawn from :func:`pols_act` alone, because a life already
+certified at ``G_W`` cannot enter it again; :func:`pols_entry_l` and
+:func:`pols_entry_n` are drawn from **everyone in force who has not yet reached that
+grade**, which includes lives already in a lower care grade, because progression up the
+ladder is the dominant route into the higher grades rather than direct entry from
+health.
+
+Only :func:`care_w` is a component of :func:`pols_if`. ``pols_if(t) = pols_act(t) +
+care_w(t)`` is the definition, and :func:`check_pols_roll_fwd` closes it against the
+month's decrements: deaths of the active population at ``q_H``, deaths of the care
+population at ``q_C``, lapses of the active population only, and the benefit-driven
+termination.
+
+.. rubric:: Premium rides on pols_act, and lapse applies to pols_act
+
+Two of the notes' pitfalls, and they are the same fact seen twice. The waiver fires at
+``G_W`` = 要介護1, one grade below the lump sum and two below the annuity, so there is a
+real band of lives for whom the contract has stopped collecting premium and has not yet
+paid anything. Charging premium to the whole in-force block overstates lifetime premium
+income by about 5.9% on the anchor cell — the 5.5% the waiver takes out of the
+in-force-weighted total, read against the smaller correct base. And with the premium waived and no 解約返戻金 to
+surrender for, a life on waiver has nothing to lapse: applying lapse to
+:func:`pols_if` rather than to :func:`pols_act` destroys the annuity liability it took
+thirty years to build. The ``whole_life`` 自動振替貸付 machinery must not be inherited
+here — there is no surrender value to lend against, so a missed premium lapses the
+contract outright.
+
+.. rubric:: 認定率 is a prevalence, and the conversion has two terms
+
+What the government publishes is a **point-in-time count of certified persons**, not a
+flow of new certifications. Multiplying it — or its 要介護2以上 share — by a benefit
+amount as if it were an annual claim frequency is the single commonest error in a
+Japanese nursing-care model. In an illness-death model with no recovery the conversion
+is an identity rather than an approximation:
+
+    i_G(x) = prev_G'(x) / (1 - prev_G(x)) + prev_G(x) (mu_C(x) - mu_H(x))
+
+and **the second term is not a refinement**. A rising prevalence understates incidence
+because the certified population is simultaneously being drained by its own excess
+mortality. Dropping it — which is what happens if the care-state mortality multiple is
+set to 1 "because there is no impaired-life table" — cuts lifetime lump-sum claims on
+the anchor cell by about 31%. :func:`inc_rate` carries both terms and
+:func:`prev_slope` is the analytic derivative of the logistic, not a difference
+quotient.
+
+The dimensional check that catches the error: ``prev`` and ``prev_G`` are dimensionless
+**proportions of a population**, ``beta`` carries units of 1/year, and both terms of the
+identity are therefore rates per year and can be added. A version of the formula that
+adds a prevalence to a rate is the commonest way to get this wrong.
+
+.. rubric:: The step in incidence at exactly age 65 belongs there
+
+Below 65 the public limb fires only where the care state arises from one of the 16
+特定疾病, and the company-basis limb that partly fills the hole is restricted to lives
+満65歳未満. :func:`f_age` is the resulting gate: 0.20 below 65 with the company-basis
+limb on, 0.05 with it off, 1.00 at 65 and over. Entry into 要介護2以上 jumps about 6.1x
+between age 64 and age 65 on the shipped basis. A smooth curve through 65 misprices
+every issue age in the lower half of the 40-79 issue range, which is most of it.
+
+.. rubric:: The annuity ledger, in advance, capped, and computed as a partial product
+
+Instalments fall on the annual anniversaries of the 介護年金支払基準日, so the cohort
+entering in month ``s`` is paid in months ``s, s+12, ..., s+12(n_A - 1)`` while it
+survives. The ``j = 0`` term of :func:`ann_count` is :func:`pols_entry_n` itself:
+**payment in advance, on the entry date**. Deferring the first instalment by a year
+removes roughly a tenth of the annuity liability and misdates all of it.
+
+:func:`care_surv` is computed as a **partial product** over the months from ``s`` to
+``t``, never as a ratio of cumulative products: the care-state mortality rate reaches 1
+at the terminal age, so a cumulative product underflows to zero and the ratio form
+divides by zero exactly where the tail of this liability lives.
+
+The cap **binds**, unlike every limit on the ``medical`` chassis: on the anchor cell
+entrants take about 4.6 instalments on average and about 15% of them reach the tenth.
+:func:`pols_term` is the cohort taking its last permitted instalment; it is removed
+from ``care_n``, ``care_l``, ``care_w`` and hence from ``pols_if``, which is the
+retroactive extinction of the contract expressed on a monthly grid.
+
+.. rubric:: Modules that are off in the base run
+
+Four of the notes' optional constructions are implemented and switched off on the
+anchor cell, so that the base run reproduces the worked example while the machinery
+stays visible and testable. Each is exercised by a shipped model point.
+
+- **The state-tested annuity and its recovery decrement.** Under ``annuity_test =
+  "state"`` an instalment additionally requires the care state to persist, so the
+  annuity cohort carries ``(1 - rec_rate_mth())`` alongside ``(1 - q_C)`` and
+  :func:`care_n` loses recoveries — which lets a recovered life re-enter and start
+  again from instalment 1 on a **new** 介護年金支払基準日, because
+  :func:`pols_entry_n` draws from ``pols_if - care_n``. The switch is a **no-op unless
+  ``rec_rate`` is moved off zero**, which is why the two must be tested together;
+  model point 5 carries the switch and the notes' suggested 5% p.a. placeholder
+  together. Recovery is deliberately scoped to the annuity: the lump sum, once paid,
+  cannot be unpaid, and the waiver ledger is left alone **[std scope]**. The known limit
+  of that scoping: ``rec_rate`` is the rate of falling below ``G_N`` = 要介護3, not of
+  returning to health, so a recovered life keeps its 保険料払込免除 for the rest of the
+  contract and never resumes premium. For the modelled step that is right, ``G_W`` =
+  要介護1 being two grades lower; recovery below ``G_W`` is not modelled at all, because no
+  source publishes a between-grade transition matrix. Premium income under that switch is
+  a **lower bound**. See :func:`rec_rate`.
+- **Anti-selective lapse.** ``inc_eff = inc_rate x [1 + lam max(0, w_cum - w_ref)]``
+  with ``lam = 0`` on every point but 8. Healthy lives lapse first, so the persisting
+  block is progressively impaired on the *incidence* basis rather than on mortality —
+  which is the opposite direction from a death-benefit product, and the reason the
+  loading sits on :func:`inc_rate_mth`.
+- **The 認知症一時金特約.** ``dementia_rider`` is false on every point but 6. There is no
+  published dementia incidence basis in any retrieved source, so the rider's incidence
+  is a **[std] placeholder**: ``dementia_share`` of the entry rate into the lump-sum
+  grade, after a ``dementia_wait_mths`` 認知症診断責任開始期. The MCI limb and the dementia
+  limb are both once-only and the composite pays both to any life reaching dementia, so
+  they are carried as one event at the dementia date paying ``(1 + mci_fraction) x
+  dementia_amount`` **[std]** — which gets the amount right and dates the 10% MCI limb
+  late.
+- **The 1-year 不担保期間** of the simplified-underwriting design, ``waiting_1y``, true
+  only on point 7. A state arising inside the 不担保期間 is excluded for good rather than
+  deferred, so the waiting period zeroes the entry rates rather than the claims.
+
+Note what the waiting period is **not**. "180日" names two different mechanisms in this
+market and a model must not implement one of them twice: a 不担保期間 or a
+認知症診断責任開始期 means cover has not started, while the 180-day (90-day for dementia)
+test inside the company-basis trigger means the care state must have *persisted*. The
+composite has the second and not the first on the care benefits, and the composite's
+claim date is the month the trigger is **met**, not the month it is notified — a
+certification takes effect retroactively to the application date, so a
+notification-dated projection is up to a month late.
+
+.. rubric:: Sign convention, and the zeros that are product facts
+
+The notes' ``net_cf(t)`` is already **income positive** — premiums less claims,
+expenses and commission — which is the library-wide sign of :func:`net_cf`, so there is
+no outgo-positive ``liability_cf`` companion to publish: one stream, one sign, one name.
+
+``claims(t, "LAPSE")`` exists and returns zero, and ``result_cf()`` carries the zero
+column, because there is no 解約返戻金 at any duration and the notes list a non-zero lapse
+row as a pitfall imported from products that have one. A column of zeros states the
+product fact where a missing column would only hide it. There is deliberately **no**
+``claims_death`` and **no** ``cv_pp``: the contract pays nothing on death and has no
+surrender value, and inventing either would misstate the liability in a direction the
+notes name.
+
+--- product docs product-spec.md ---
+# Product Specification
+
+**Status:** Draft, 2026-08-20 (all cited sources accessed 2026-08-20).
+
+**Scope note.** This is a *standardized composite specification* assembled for reference
+liability cash-flow modeling. It does not describe any single insurer's product. Facts
+carrying a source tag — [S#] (primary product documents: policy conditions (*yakkan*, 約款),
+policy booklet (*go-keiyaku no shiori*, ご契約のしおり), pre-contract disclosure (*keiyaku
+teiketsu-mae kōfu shomen*, 契約締結前交付書面), product brochure (商品パンフレット) and product pages) and [R#]
+(product-specific regulatory, statistical and actuarial references), both numbered per
+`_research/nursing-care.md` and resolved in `sources.md` (same directory; numbering frozen,
+never renumbered), and [REG-R#] (the cross-product reference library
+`references/regulatory-and-actuarial-references.md`, whose own R-numbering is distinct) —
+were extracted from the cited document. Values marked **[std]** are standardizations
+introduced for the reference implementation; each [std] table row carries a numbered
+footnote giving the rationale and the observed range across insurers. Facts the research
+file could not verify are flagged [unverified]. The composite is drawn from **seven
+carriers'** current retail nursing-care and dementia products: one carrier's three-tier
+contract, the only one for which both the pre-contract disclosure and the full 約款 were
+retrieved [S1] [S2] [S3]; a second carrier's five-型 elective chassis with its rider menu and
+a published rate table [S4] [S5] [S6]; a third carrier's annuity-only contract on simplified
+underwriting [S7]; a fourth carrier's three separate products — lump sum, 要支援 cover and
+annuity [S8] [S9] [S10]; a fifth carrier's 要支援1 contract [S11]; a sixth carrier's
+accelerated-benefit whole-life chassis [S12]; and a seventh carrier's stand-alone dementia
+product [S13]. Only [S1], [S2] and [S12] are contractual or pre-contractual documents; the
+other ten are consumer product pages, and where such a page is silent this specification
+says so rather than inferring.
+
+**This document states its deltas against
+[the medical product specification](../medical/product-spec.md), the `jplib` third-sector
+chassis.** It inherits that chassis's contract machinery — non-participating (*mu-haitō*,
+無配当) and 無解約返戻金型, carrying no surrender value (*kaiyaku-henreikin*, 解約返戻金)
+at any duration; no automatic premium loan (*jidō furikae kashitsuke*, 自動振替貸付); the
+grace/lapse/復活 sequence; the declaration (*kokuchi*, 告知) duty; the third-sector
+(*dai-san-bun'ya*, 第三分野) reserving overlay; and the 第三分野標準生命表2018 valuation
+mortality — and replaces its benefit structure entirely. Medical cover is **frequency ×
+severity × limit**: a daily amount multiplied by paid days, capped per hospitalization and
+again in aggregate. Nursing care is **incidence into a persistent state**: a lump sum on
+entering a defined care state, an annuity while the insured survives in it, and a premium
+waiver from a *lower* care state than either. There is no daily amount (*nichigaku*, 日額), no
+per-event day limit (支払限度日数), no 通算 aggregate day limit and no 181-day one-hospitalization
+rule anywhere in this product. What replaces them is a decrement into a state whose entry is
+certified by a municipality, not diagnosed by a physician.
+
+**And this is private cover written on top of the public scheme, not the public scheme.**
+The public long-term-care insurance scheme (*kōteki kaigo hoken*, 公的介護保険) is a compulsory
+social-insurance programme run under the Long-Term Care Insurance Act (*Kaigo Hoken-hō*,
+介護保険法) by municipalities; it pays for services in kind against a certification of need [R1].
+The product specified here is a private 第三分野 insurance
+contract that pays **cash** to the insured, and it borrows the public scheme only as a
+**benefit trigger**. Nothing in this document describes an entitlement under 公的介護保険.
+
+---
+
+## Product overview and market role
+
+Nursing-care insurance (*kaigo hoken*, 介護保険) in its private form is 第三分野 business, the class
+保険業法 第3条 makes writable under either a life or a non-life licence [REG-R1], and the 金融庁
+groups it with 医療保険 and がん保険 as the field paying "insurance money or benefits on disease or
+injury and for treatment" [R10]. The dominant design is public-scheme-linked (*kōteki kaigo
+hoken rendō-gata*, 公的介護保険連動型): the contract's payment trigger (支払事由) is written by
+reference to a grade of public certification, so the insurer outsources the adjudication of
+"is this person in a care state?" to a municipal administrative process it does not control.
+
+**The public scheme the trigger points at.** 介護保険法 第7条第1項 defines a state requiring nursing
+care (*yō-kaigo jōtai*, 要介護状態) as a state in which, because of a physical or mental
+impairment, the person is expected to require constant care for all or part of the basic
+daily-living actions — bathing, toileting, eating and the like — continuously over a period
+fixed by ministerial ordinance [R1] [REG-R42]. 要支援状態 is the parallel, milder definition for
+a state needing support to prevent deterioration [R1]. Two classes of insured exist:
+**第一号被保険者**, residents aged 65 and over, and **第二号被保険者**, residents aged 40 to 64 who belong
+to a public health-insurance scheme [R1]. The 40–64 class can be certified **only** where
+the care state arises from one of the **16 特定疾病** (*tokutei shippei*, specified diseases)
+listed exhaustively in 介護保険法施行令 第2条 — terminal cancer, ALS, early-onset dementia,
+cerebrovascular disease, Parkinson's disease and twelve others [R3] [R1]. One carrier states
+the restriction in plain terms on its own consumer page [S8]. That single statutory fact is
+why almost every company-basis alternative trigger in this product class is written for
+lives under 65 (see Contractual mechanics).
+
+Certification runs on seven grades — 要支援1, 要支援2 and 要介護1 through 要介護5 — and the grades are
+defined **quantitatively**, in the estimated minutes of care per day computed by a
+ministry-defined method from a 74-item assessment (*yō-kaigo nintei-tō kijun jikan*, 要介護認定等基準時間)
+[R2]:
+
+| Band | 要介護認定等基準時間 | Additional test |
+|---|---|---|
+| 要支援1 | 25–32 minutes | — |
+| 要支援2 | 32–50 minutes | support would materially reduce or prevent worsening |
+| 要介護1 | 32–50 minutes | (the 要支援2 case excluded) |
+| 要介護2 | 50–70 minutes | — |
+| 要介護3 | 70–90 minutes | — |
+| 要介護4 | 90–110 minutes | — |
+| 要介護5 | 110 minutes and over | — |
+
+**要支援2 and 要介護1 share the same 32–50 minute band** and are separated only by the
+improvement-potential test [R2]. The certification scale is therefore not a clean severity
+ladder, and it is not one at exactly the point where several carriers place their trigger.
+
+**The public incidence data is the sharp contrast with `uklib`, and with `medical`.** Where
+a UK long-term-care model has no public morbidity series at all, and where `medical` must
+construct incidence from 患者調査 prevalence, a Japanese nursing-care model can be calibrated
+from a **national census of certified persons**, published annually by 厚生労働省 and split by
+sex, six age bands and all seven grades. At 31 March 2024 there were **about 7.08 million**
+certified persons — 6,952 thousand 第一号被保険者 and 131 thousand 第二号被保険者 — against 35,890
+thousand 第一号被保険者, a certification rate (認定率) of **19.4%**, up from 19.0% a year earlier and
+from 13.9% in the scheme's first year [R4] [R5] [REG-R30]. The age gradient is the product:
+**4.3%** of the 65–74 population is certified against **31.1%** of the 75-and-over
+population [R4] [R5], and among 第一号被保険者 the counts run 200 thousand at 65–70 to 2,028
+thousand at 90 and over, with women outnumbering men **3.6 : 1** at 90+ [R4]. Certified
+persons have grown roughly **2.8-fold** in the 23 years since the scheme began [R16].
+
+The grade composition is what converts that prevalence into a benefit-triggering prevalence
+[R4] [REG-R30]:
+
+| Band | Certified (thousands) | Share |
+|---|---|---|
+| 要支援1 | 1,020 | 14.4% |
+| 要支援2 | 996 | 14.1% |
+| 要介護1 | 1,464 | 20.7% |
+| 要介護2 | 1,191 | 16.8% |
+| 要介護3 | 927 | 13.1% |
+| 要介護4 | 895 | 12.6% |
+| 要介護5 | 590 | 8.3% |
+| Total | 7,083 | 100.0% |
+
+From which **要介護2以上 = 50.8%**, **要介護3以上 = 34.0%** and **要介護1以上 = 71.5%** of all certified
+persons [R4] [REG-R30]. One carrier's own brochure quotes the same 50.8% for an earlier year
+[S12]. Two caveats travel with the arithmetic: the source rounds to thousands and warns that
+column sums need not match printed totals, and the 要介護5 share is derived as the residual
+rather than read, though it is consistent with the printed male 7.2% and female 8.9%
+sub-shares [R4]. Utilisation, as a sanity check rather than an incidence measure, ran to
+6,754.0 thousand distinct recipients in 令和6年度, drawn from every claim record in the
+介護保険総合データベース [R6].
+
+**Market position.** Private nursing-care cover is a growing minority line, not a saturated
+one. Among households insured with a private-sector life insurer — the survey's own base,
+which excludes the postal insurer (*minpo kanyū setai*, 民保加入世帯), **20.1%** hold a 介護保険
+or a 介護特約 (a nursing-care 特約 — *tokuyaku*, rider), up from 16.7% at the previous survey, and **7.6%** hold a 認知症保険 or 認知症特約, up from 6.6%
+[R14]. Against that, 医療保険・医療特約 stands at 95.1% and ガン保険・ガン特約 at 68.2% [R14]. The 20.1% is a
+**floor rather than a point estimate**: 31.4% of respondents answered 不明 to the nursing-care
+question [REG-R32]. Average enrolled 介護給付金月額 is ¥92,000 for the household head and ¥65,000
+for a spouse [R14]. The benefit-adequacy backdrop is the same survey's account of care
+actually given: an average duration of **55.0 months (4 years 7 months)**, with 27.9% of
+cases at 4–10 years and 14.8% at ten years or more, at a monthly cost averaging **¥90,000**
+plus a one-off average of **¥472,000** [R14]. The most common grade among those being cared
+for was 要介護3, then 要介護2, then 要介護4 [R14].
+
+Two honest limits on that duration figure, because a model will be tempted to use it as a
+termination basis. It surveys people who *provided* care, not certified persons; and it is
+truncated, since respondents still caring are counted at elapsed duration [R14]. No official
+statistic for the duration of the certified state was found in any register.
+
+---
+
+## Representative specification
+
+### Product identity and issue rules
+
+| Parameter | Representative value | Basis |
+|---|---|---|
+| Design type | 介護保険, 公的介護保険連動型, 無配当 and 無解約返戻金型; stand-alone main contract (*shu-keiyaku*, 主契約) paying 介護一時金 and 介護年金, with 特約 attached | [S1] [S4] [S7] [S8] [S11] |
+| Regulatory class | 第三分野 (保険業法 第3条第4項第2号 / 第5項第2号) | [REG-R1] [R10] |
+| Chassis | Stand-alone third-sector cover, no death benefit and no surrender value; the accelerated-benefit whole-life chassis is out of scope | five of seven carriers [S1] [S4] [S7] [S8] [S11] against [S12]; **[std]** (1) |
+| Issue age (契約年齢) range | 40–79 | observed 15–80; **[std]** (2) |
+| Age basis | Attained age at 契約日 with the fraction discarded (*man-nenrei*, 満年齢), incremented at each 年単位の契約応当日 | [S1] |
+| Policy term (保険期間) | Whole of life (*shūshin*, 終身), to the terminal age of the mortality table | [S1] [S4] [S7] [S8] [S10] [S11] |
+| Premium-paying period (保険料払込期間) | Pay for life (終身払) | [S1] [S4] [S7] [S8] [S10] [S11] |
+| Lives basis | Single life only | [S1] [S4] [S7] [S8] [S11] |
+| Death benefit (死亡保険金) | None; the contract terminates on death with nothing payable | [S11] explicit, [S1] [S7] by absence; **[std]** (3) |
+| Lump-sum amount (介護一時金額) menu | ¥500,000–¥3,000,000 in ¥100,000 steps; composite default **¥3,000,000** | [S1] [S8]; **[std]** (4) |
+| Annuity base amount (基準介護年金額) menu | ¥200,000–¥1,200,000 in ¥100,000 steps; composite default **¥600,000** per year | [S1] [S6] [S7]; **[std]** (5) |
+| Underwriting | Written declaration (告知扱い), no medical examination; anyone who holds, has ever held, or has applied for a 要支援 or 要介護 certification is declined, as is anyone resident in a 高齢者向け施設 | [S1] [S7] [S11] |
+| **Anchor model cell** | Male, 契約年齢 60, 終身 / 終身払, 介護一時金 ¥3,000,000 on 要介護2以上, 介護年金 ¥600,000 per year from 要介護3以上 capped at 10 payments, 保険料払込免除 from 要介護1以上, 認知症一時金特約 off, level 月払 premium **¥11,500** | **[std]** (6) |
+
+Footnotes to [std] rows:
+
+1. Two chassis are in the market and they are different products, not variants. Five of the
+   seven carriers write stand-alone third-sector cover with no death benefit and (usually)
+   no surrender value [S1] [S4] [S7] [S8] [S11]; one writes nursing care as an **accelerated
+   death benefit** on a 低解約返戻金型 whole-life contract — 介護保険金 equal to 50% of the sum insured,
+   after which the sum insured is reduced by the same amount, premiums are waived and death
+   cover continues for life [S12]; one sells dementia cover only [S13]. The composite takes
+   the stand-alone chassis: it is the majority design, it is the one whose benefit trigger
+   is the interesting mechanic, and the accelerated design already has a `jplib` home — it
+   is `whole_life` with a benefit acceleration, not a third-sector product.
+2. Observed: 満18歳–満79歳 [S1]; 15–69 on one direct channel, 70 and over face-to-face [S6];
+   40–79 across all three products at one carrier, 40–75 on its 定期 variant [S8] [S9] [S10];
+   a published premium table spanning 30–80 with the envelope itself unstated [S7]
+   [unverified]; not published at two carriers [S11] [S13] [unverified]. The composite takes
+   40–79: 40 is the age at which public cover itself begins [R1], so it is the age below
+   which the 公的介護保険連動型 trigger cannot fire at all, and 79 is the modal upper bound. The 15
+   and 18 lower bounds are outliers on products whose company-basis limb does the work at
+   young ages.
+3. No stand-alone product observed carries a death benefit; one carrier says so in terms —
+   死亡保障はありません [S11]. Two conditional forms exist and are excluded: a 死亡給付金 equal to the
+   first annuity instalment where the insured dies having never received one [S10], and a
+   死亡時返戻金 equal to the (5%) surrender value [S4]. The composite pays nothing on death, which
+   makes death a pure decrement with no cash flow — the same position as `medical`, and the
+   opposite of `whole_life`.
+4. Observed lump-sum ranges: 要介護1一時金額 and 要介護2一時金額 each ¥100,000–¥1,000,000 in ¥10,000 steps
+   [S1]; ¥500,000–¥3,000,000 on one postal plan [S8]; a fixed ¥3,000,000 in the only
+   published rate table [S6]; up to ¥2,000,000 [S9] [S10]; ¥500,000 maximum where the
+   insured is 65 or over at issue [S11]; 介護一時金特約 and 認知症一時金特約 capped at ¥2,000,000
+   **combined** [S7]. ¥3,000,000 is the default because it is the amount at which **two**
+   independent carriers publish rates on nearly the same specification [S6] [S8], so the
+   anchor cell's premium and its benefit are consistent with each other.
+5. Observed annuity ranges: 基準介護年金額 ¥300,000–¥1,200,000 in ¥60,000 steps [S1]; 介護年金額
+   ¥200,000–¥1,000,000 in ¥100,000 steps for issue ages 20–60, ¥200,000–¥500,000 for 61–80
+   [S7]; up to ¥2,000,000 [S10]; a fixed ¥600,000 in the published rate table [S6]. The
+   composite takes the union range on the ¥100,000 step, which is the majority step, and
+   ¥600,000 as the default for the same reason as footnote 4.
+6. **No carrier publishes 予定発生率, assumed interest rate (*yotei riritsu*, 予定利率) or 予定死亡率
+   for this product**, and the regulator
+   confirms there is nothing standard to publish [R10]; the 算出方法書 is a 基礎書類 filed with the
+   金融庁 and is not public [REG-R2]. The office premium is therefore a model-point input, not
+   a computed quantity. The ¥11,500 anchor is built from two published scales at male 60,
+   月払, 終身/終身払: **¥5,820** for a ¥3,000,000 要介護2 lump sum [S6] and **¥5,817** for a
+   ¥3,000,000 要介護3 lump sum at a second carrier [S8] — an agreement to three yen that is
+   itself worth recording — plus **¥5,730** for a ¥600,000 要介護2 annuity on the 5年確定 basis
+   [S6]. The lump-sum and annuity rates sum to ¥11,550, rounded to ¥11,500: a modeling
+   value, not a quote. The composite's annuity sits at the higher 要介護3 trigger (cheaper)
+   but runs to ten payments rather than five (dearer), and the two effects are treated as
+   offsetting. Age 60 is one of the three ages — 40, 50 and 60 — at which all three of those
+   carriers publish a rate [S6] [S7] [S8], and is the one in the middle of the composite's
+   40–79 issue range.
+
+### Premiums
+
+| Parameter | Representative value | Basis |
+|---|---|---|
+| Premium basis | Level 平準払 for the whole of life, 無配当 — no dividend, no premium review, no renewal repricing | [S1] [S4] [S7] [S8] |
+| Rating factors | Sex and 契約日における満年齢 only — no smoker, occupation or amount band was disclosed by any carrier | [S1] |
+| Frequency (払込回数) | Monthly (月払) default; 半年払 and 年払 available, with a refund of the unexpired whole months where premiums cease mid-period | [S1]; default **[std]** (7) |
+| Payment route (払込経路) | 口座振替 or クレジットカード扱 | [S1] [S6] |
+| Rate structure | Not published by any carrier; the office premium is a model-point input, backed by a **[std]** incidence basis constructed from 介護保険事業状況報告 in the technical notes | [R10]; **[std]** (8) |
+| Anchor premium | ¥11,500 per month | **[std]** (6) |
+| Sex differential | Female rates **exceed** male at every age on the lump-sum shapes, by about 1.09–1.16×; on the 終身年金 shape the female loading reaches 1.65× at age 40 and 1.79× at 69. The 要支援-level whole-life product runs the other way, female slightly below male | [S6] [S8]; counter-example [S9] |
+| Premium waiver (保険料払込免除) | On 要介護1以上 certification (or the company-basis limb at that level), and on 高度障害状態, and on a listed 身体障害状態 reached within 180 days of an accident; waived premiums are treated as paid on each 払込期月の契約応当日 | [S1] [S2] [S8]; threshold **[std]** (9) |
+
+7. Monthly is the dominant retail mode and the mode of every published rate table found [S6]
+   [S7] [S8] [S9] [S10] [S12]; the composite standardizes on it, which is also why the model
+   runs on a monthly grid. The unearned-premium refund on 半年払・年払 [S1] is treated as an
+   immaterial modal refinement and is not modeled.
+8. The absence of a published pricing basis is not a research gap, it is the regulatory
+   position: for 第三分野 business 「標準死亡率、参考純率といったスタンダードな指標が存在しておらず、
+   公的なデータや各社の実績等から給付事由ごとその発生率を見込まざるを得ない」 [R10]. Each insurer estimates incidence per benefit
+   trigger from public data and its own experience, and must disclose the model it used
+   [R10]. The reference implementation does the same thing in public: the incidence basis is
+   a **[std]** construction from the 認定率 and grade composition of [R4] and [R5], and every
+   value in it carries that provenance.
+9. Waiver triggering at a **lower** care state than the main benefit is the market pattern
+   and is the reverse of `medical`, where the base waiver is disability-triggered and
+   independent of the benefit. Observed: waiver on the 要介護1一時金 trigger against a 要介護3以上
+   annuity [S1]; waiver at 要介護1以上 against a 要介護3以上 lump sum [S8]; waiver on the **first
+   annuity payment**, so simultaneous with the benefit [S4]; waiver on the 介護年金 trigger,
+   carrying the riders' premiums too [S7]; waiver on payment of the 介護保険金 [S12]; not stated
+   at two carriers [S11] [S13] [unverified]. The composite takes 要介護1以上 — the lowest
+   observed threshold and the one two carriers publish [S1] [S8] — because a waiver that
+   fires strictly before the benefit is the case a model can get wrong, and a waiver
+   simultaneous with the benefit is the trivial special case of it.
+
+### Benefit provisions
+
+| Parameter | Representative value | Basis |
+|---|---|---|
+| Care lump sum (*kaigo ichijikin*, 介護一時金) | 介護一時金額 paid **once only** per contract, on first satisfaction of the 要介護2以上 trigger; does not terminate the contract | four of seven carriers [S1] [S4] [S7] [S12]; threshold **[std]** (10) |
+| Care annuity (*kaigo nenkin*, 介護年金) | 基準介護年金額 paid annually in advance, the first instalment on the date the 要介護3以上 trigger was first met (介護年金支払基準日) and later instalments on its annual anniversaries, **at most 10 payments** | [S1] [S7] [S10]; threshold and cap **[std]** (11) |
+| Annuity metering | **Survival-tested** — each instalment requires only that the insured be alive on the payment date; the **state-tested** variant, which additionally requires the care state to persist, is a switch | [S4] [S7] [S10] [S12] against [S1]; **[std]** (11) |
+| Unpaid lump sum at annuity start | Where the annuity triggers before the lump sum has been paid, the unpaid lump sum is paid together with the first annuity instalment | [S1] |
+| Company-basis limb — physical | Dependency in defined daily-living actions, physician-diagnosed (約款所定の要介護状態) that has **continued 180 days or more**; available only where the insured is 満65歳未満 | [S1] [S2] [S4] [S12]; **[std]** (12) |
+| Company-basis limb — dementia | Organic dementia (*kishitsusei ninchishō*, 器質性認知症) with disorientation (見当識障害) in the absence of clouded consciousness, **continued 90 days or more**; 満65歳未満 only | [S1] [S2] |
+| Both limbs satisfied | The public-certification limb governs and its amount is paid | [S1] |
+| Waiting period | **None** on the care benefits; a 180-day 認知症診断責任開始期 applies to the dementia rider only | [S1] against [S4] [S5] [S7] [S13]; **[std]** (13) |
+| Pre-inception (責任開始期前) rule | Nothing is paid where the certification, or the company-basis state, results from an illness contracted or an accident occurring before the 責任開始期 | [S1] [S2] |
+| Exclusions (免責事由) | 故意 or 重大な過失 of the policyholder or the insured; the insured's 犯罪行為; 戦争その他の変乱; 薬物依存. The war exclusion is qualified — where the number of lives affected would not materially change the insurer's liability the benefit may still be paid | [S2] |
+| Other refusal grounds | Certification at 要支援1, 要支援2 or 非該当（自立）where the contractual threshold is a 要介護 band; failure to meet the 約款 definition of a company-basis state; lapse; rescission for non-disclosure or for 重大事由 | [S1] |
+| Suicide | Nothing is paid where the care state results from an intentional act of the insured; no separate 免責期間 is stated for this product | [S2]; statutory frame [REG-R34] |
+| Contract termination | On the **10th annuity payment**, effective retroactively to the date that payment's trigger was met; otherwise on death, on lapse, or on rescission | [S1]; **[std]** (14) |
+
+10. The observed threshold range is the widest single spread in this product, running from
+    要支援1 to 要介護3: 要支援1以上 as a main-contract trigger at one carrier [S11] and as a 特則 at a
+    second [S5]; 要支援2以上 at a third [S9]; 要介護1以上 at three [S1] [S4] [S8]; **要介護2以上 at four**
+    [S1] [S4] [S7] [S12]; 要介護3以上 at three [S1] [S8] [S10]; and a graded payout across
+    要介護3/4/5 at two [S1] [S12]. The composite takes 要介護2以上 for the lump sum: it is the modal
+    single threshold, it is what 公的介護保険連動型 usually means in market copy, and it is the
+    threshold whose public base rate is best evidenced — 50.8% of all certified persons [R4]
+    [REG-R30], a figure a carrier quotes back in its own brochure [S12]. It is also the
+    threshold at which the 要支援2 / 要介護1 band overlap [R2] stops mattering, which removes the
+    single worst source of ambiguity in the certification scale.
+11. Annuity metering is the most model-relevant divergence in the product, and the two
+    designs need different machinery. **State-tested**: instalments fall on the annual
+    anniversaries of the 介護年金支払基準日 and each requires the insured to *still be* in the state
+    on that date; at most one payment a year and **at most 10 over the contract**; if the
+    state lapses and the insured later re-qualifies, a **new** 介護年金支払基準日 is set [S1] [S2].
+    **Survival-tested**: 5年確定年金 or 終身年金 elected at issue, tested only on 生存している限り, with the
+    remaining instalments commutable at present value [S4]; 5年有期 / 10年有期 / 終身年金 with the
+    carrier stating explicitly that recovery does **not** stop payment [S7]; 終身 or
+    5/10/15年有期 [S10]; 保証金額付 or 10年保証期間付 terminal annuities by conversion [S12]. The
+    composite takes **survival-tested, 10 annual payments**: survival-testing is four
+    carriers against one [S4] [S7] [S10] [S12], and ten payments is simultaneously the one
+    carrier's hard cap [S1] and one of another's published terms [S7], so the cap is
+    evidenced from both sides. The state-tested variant is retained as a switch because it
+    needs a recovery decrement that the base run does not — see
+    [`technical-notes.md`](technical-notes.md). The
+    composite's 要介護3以上 annuity threshold is the one written by two of the four carriers
+    selling a main-contract annuity [S1] [S10]; a third writes 要介護2以上 [S7] and the fourth
+    lets the buyer elect 要介護1以上 or 要介護2以上 at issue [S4]. Putting it one grade above the
+    lump sum makes the contract a **ladder of thresholds**, which three carriers write in
+    some form: one across waiver, two lump-sum tiers and the annuity [S1], a second splitting
+    a 要介護1以上 waiver from a 要介護3以上 lump sum [S8], and a third reserving its top annuity
+    tier for 要介護4 / 要介護5 [S12].
+12. Every carrier writes the trigger as an **either/or** — the public certification, or a
+    company-defined care state that has persisted for a stated number of days [S1] [S4] [S7]
+    [S11] [S12] [S13] [R15]. Observed durations: 180日以上 [S1] [S4] [S12]; 180日を**超えて**, a
+    strictly tighter form of the same test [S7]; 180日間継続, stated by that carrier to
+    correspond to 要介護2以上 [S11]; 90日以上 for the dementia-defined state [S1] [S2]; 180日
+    continuation for a dementia treatment annuity [S13]. Age restriction: 満65歳未満 at three
+    carriers [S1] [S4] [S12], **no age restriction stated** at two [S7] [S11]. The composite
+    takes 180 days (90 for dementia) with the 満65歳未満 restriction, the majority position and
+    the one the statute explains: below 65 the public limb can only fire on a 特定疾病 [R1]
+    [R3], so the company limb is filling a hole that closes at 65. One carrier grants a
+    **relief** the composite adopts: where the insured qualified under the company limb
+    while under 65, the age condition is not re-applied to instalments 2 onwards once the
+    insured passes 65, provided the state continues [S1].
+13. **Two mechanisms both appear in marketing copy as "180日" and they are not the same
+    thing.** A 不担保期間 or waiting period means cover has not started yet; a duration test
+    inside the trigger means the care state must have *persisted* before it counts. Observed
+    waiting periods: none stated on the care benefits at one carrier, which relies on the
+    責任開始期前 rule instead [S1] [S2]; none on the care benefits but a 認知症診断責任開始期 of
+    責任開始日から180日を経過した日の翌日（181日目）on the dementia and MCI benefits at a second [S4] [S5]; a
+    **1-year 不担保期間 on every benefit** at a third, the explicit price of three-question
+    simplified underwriting [S7]; **90 days** from the 契約日 at a fourth, on dementia benefits
+    [S13]; not stated at the remaining three. The composite takes no waiting period on the
+    care benefits — the position of the only carrier whose 約款 was read [S2] — and the
+    180-day 認知症診断責任開始期 on the dementia rider [S4] [S5]. The 1-year 不担保期間 belongs to a
+    simplified-underwriting product and is carried as a model-point flag, not as a composite
+    default.
+14. One carrier extinguishes the contract on the 10th annuity payment, retroactively to the
+    date that payment's trigger was met [S1]; one pays once only and extinguishes [S11]; one
+    extinguishes on payment of the 軽度介護保険金, the 死亡保険金 or the 高度障害保険金 [S9]. The composite
+    terminates on the last annuity payment. This gives the model a **benefit-driven
+    termination decrement**, as `medical` has on exhausting both aggregate limits — but here
+    it is a counter of ten annual payments, not a counter of days.
+
+### Options — 特約 and 特則
+
+| Parameter | Representative value | Basis |
+|---|---|---|
+| Dementia lump-sum rider (認知症一時金特約) | ¥1,000,000 on the first diagnosis of 約款所定の器質性認知症 after the 認知症診断責任開始期, once per contract; **10% of that amount** on the first diagnosis of MCI (*keido ninchi shōgai*, 軽度認知障害), once and extinguishing for that benefit line; where dementia is diagnosed first with no prior MCI claim, both are paid together | [S4] [S5] [S7] [S13]; **[std]** (15) |
+| Dementia diagnostic standard | 器質性認知症 requires an acquired organic brain lesion and a persistent, global loss of already-acquired intelligence caused by it; diagnosis must rest on cognitive testing and imaging, with a reasonable-grounds fallback where those cannot be performed. MCI is 日常生活動作は自立しているものの、認知機能が低下し、認知機能領域の障害が認められる状態 | [S2] [S4] [S5] |
+| Mild-care lump sum (軽度介護一時金給付特則) | A lump sum at 要支援1以上 or 要支援2以上; paying it extinguishes the 特則 and stops its premium but leaves the contract in force. **Out of the base run** | [S5] [S9] [S11]; scope **[std]** (16) |
+| 新保険料払込免除特約 | Extends the waiver to a listed disease range, priced separately. Out of scope | [S5] |
+| 健康祝金特則 | 10% of the 介護年金額 every five years while no claim has been made. Out of scope | [S7] |
+| 介護保険金割増年金支払特約 | Converts a lump sum into an enhanced annuity, with a 40-or-over commencement age and the top tier reserved for 要介護4 / 要介護5. Out of scope | [S12] |
+| 引受基準緩和型 / simplified underwriting | Out of scope — a different morbidity basis, not a rider | [S7]; scope **[std]** (16) |
+
+15. Dementia cover is sold in four architectures: as a **主契約の型** elected instead of a care
+    型, paying 認知症診断一時金 [S4], with MCI on a separate 特則 [S5]; as a rider splitting one amount
+    **10% MCI / 90% dementia**, with the 認知症一時金特約 and 介護一時金特約 capped at ¥2,000,000 combined
+    [S7]; as a **stand-alone product** with three layers — 軽度認知障害保険金 fixed at 10% of the
+    認知症診断保険金 (¥10,000–¥300,000), 認知症診断保険金 ¥100,000–¥3,000,000, and 認知症治療年金
+    ¥40,000–¥2,000,000 payable once the 所定の状態 has continued 180 days and annually thereafter
+    on survival [S13]; and as a **separate carrier product** at issue ages 40–75 [S8]. One
+    carrier sells no dementia benefit at all on this contract, letting dementia in only
+    through the 90-day 認知症による要介護状態 limb of the same three care benefits [S1] [S2]. The
+    composite takes the rider form with a ¥1,000,000 amount and the **10% MCI fraction,
+    which is uniform at both carriers that publish one** [S7] [S13] — one of the few
+    genuinely market-wide parameters here. Household penetration of dementia cover is 7.6%
+    against 20.1% for care cover [R14], so it is a rider, not the chassis.
+16. Scope exclusions rather than value standardizations. 要支援-level benefits are a real and
+    growing segment — one carrier's whole main contract triggers at 要支援1以上 [S11] — but they
+    roughly **double** the triggering population against the composite's lump-sum threshold
+    (要支援1以上 is 100% of certified persons against 50.8% at 要介護2以上 [R4]) and treble it
+    against the annuity threshold (34.0% at 要介護3以上 [R4]), and they change the product from
+    a severe-disability cover into a high-frequency one. They are carried as a threshold parameter, not as a base-run
+    benefit. Simplified underwriting is a different risk pool priced with a 1-year 不担保期間
+    [S7]; the composite is fully underwritten.
+
+### Termination and values
+
+| Parameter | Representative value | Basis |
+|---|---|---|
+| 解約返戻金 | **None at any duration** — 「この保険契約の解約払戻金はありません」 | [S1] [S2] [S7] [S8]; **[std]** (17) |
+| Policyholder dividend (配当金) | None — the chassis is 無配当; none of the four statutory surplus-distribution methods applies | [S1] [S2] [S4]; [REG-R9] |
+| 契約者貸付 / 自動振替貸付 | Neither is offered: there is no surrender value to lend against, so a missed premium lapses the contract | [S2]; [REG-R14]; **[std]** (17) |
+| Grace (払込猶予期間), 月払 | From the first day of the month following the 払込期月 to the **last day of that month** | [S2] |
+| 払込猶予期間, 半年払・年払 | From the first day of the month following the 払込期月 to the 月単位の契約応当日 in the month after that | [S2] |
+| Claims during grace | Unpaid premiums are deducted from the benefit; where the benefit is smaller than the arrears the balance must be paid by the end of grace, failing which the contract lapses and **no benefit is paid** | [S2] |
+| Lapse (*shikkō*, 失効) | From the day after the grace period expires | [S2] |
+| Reinstatement (*fukkatsu*, 復活) | Within **1 year** of the lapse date, on fresh 告知, payment of arrears and the insurer's consent; the 復活日 is the later of the arrears payment date and the 告知日, and the 責任開始期 resets to it | [S1] [S2]; **[std]** (18) |
+| Non-disclosure (告知義務違反) | Rescission where a material misstatement is found within **2 years** of the 責任開始日; the two-year bar does not protect the policyholder where the claim event fell inside those two years; rescission for fraud is not time-limited | [S1]; ceiling [REG-R35] |
+| クーリング・オフ | 8 days from the later of the 申込日 and the 告知日, full refund; out of scope | [S1]; [REG-R36]; scope **[std]** (18) |
+| Death of the insured | Contract terminates, nothing payable | [S1] [S11]; **[std]** (3) |
+
+17. **Four of the seven carriers publish an outright nil surrender value** [S1] [S2] [S7]
+    [S8], and one of them carries the fact in the formal product name itself — 介護保険〔無解約払戻金
+    2021〕 [S1]. The two designs that do produce a value are excluded: 5% of the elected
+    benefit amount, available only after a *short* premium-paying period completes and only
+    before the main benefit has triggered, with a 死亡時返戻金 equal to it [S4]; and the full
+    低解約返戻金型 whole-life progression, suppressed to **70% of the ordinary value** during the
+    premium-paying period and stepping to 100% at 払込満了 [S12], plus a 低解約返戻金型 form of the 要支援
+    product [S9]. The composite's nil value is what removes 自動振替貸付 from this product, and
+    with it the whole soft-landing mechanic that `whole_life` has and this chassis does not
+    [REG-R14]. The lapse is real and immediate.
+18. Reinstatement within one year is the only window found in a retrieved 約款 [S1] [S2], and
+    it is a caution rather than a market statement: the three-year window commonly quoted
+    for the Japanese market as a whole is **[unverified]** and this carrier's own window is
+    one year. No other carrier's grace, lapse or reinstatement terms were retrievable, so
+    the composite rests on one contract and says so. クーリング・オフ is the eight-day dispatch-rule
+    right of 保険業法 第309条 [REG-R36]; `jplib` models from the point cover is in force and
+    treats the window as a pre-inception matter it has no new-business funnel to represent.
+
+---
+
+## Contractual mechanics
+
+### The trigger, which is the product
+
+Write `g` for a certification grade on the ordered scale 要支援1 < 要支援2 ≈ 要介護1 < 要介護2 < 要介護3 <
+要介護4 < 要介護5, and `G_L`, `G_N`, `G_W` for the contractual thresholds of the lump sum, the
+annuity and the waiver — 要介護2, 要介護3 and 要介護1 in the composite. The trigger is a disjunction,
+evaluated separately for each of the three benefits:
+
+    trigger(G, t) = 1  if the insured holds a public certification at grade G or above,
+                       effective at or before t
+                  = 1  if the 約款-defined company-basis care state has persisted 180 days
+                       (90 days where dementia-defined) and the insured was under 65 at
+                       the date that state was diagnosed
+                  = 0  otherwise
+
+Where both limbs are satisfied the public limb governs and its amount is paid [S1]. The
+public limb is an **administrative act, not a clinical one**, and three of its properties
+belong in a model rather than in a footnote [R1]:
+
+- **The decision is due within 30 days of application and takes effect retroactively to the
+  application date.** The claim date is therefore the application date, not the decision
+  date, and a projection that dates claims at notification is systematically late by up to a
+  month.
+- **The certification has a finite 有効期間 and must be renewed** (要介護更新認定). The grade can move
+  **up or down** at renewal.
+- **Below 65 the public limb fires only on one of the 16 特定疾病** [R1] [R3], which is what the
+  company-basis limb exists to cover, and why three carriers restrict that limb to lives
+  under 65 [S1] [S4] [S12].
+
+The composite treats the care state as **absorbing** once entered — a **[std]**
+simplification forced by the sources, since no public transition-rate table exists in any
+register and no carrier publishes one. It is a real simplification and not a harmless one:
+the statute provides for downgrade at renewal [R1], a carrier's own FAQ addresses what
+happens 「要介護状態が改善された場合」 [S3], and the state-tested annuity variant [S1] cannot be modeled at
+all without a recovery decrement. [`technical-notes.md`](technical-notes.md) carries the
+recovery rate as a named **[std]** input set to zero in the base run, not as an omission —
+and states what that rate does and does not cover, since it models the fall below the
+annuity grade rather than a return to health.
+
+### 介護一時金
+
+    lump_sum(t) = A_L * 1{ first t at which trigger(G_L, t) = 1 }
+
+paid once per contract and **not** terminating it [S1] [S4]. `A_L` is the 介護一時金額, ¥3,000,000
+in the composite. Where a carrier writes two lump-sum tiers — a 要介護1一時金 and a 要介護2一時金, each
+once only [S1] [S2] — the composite collapses them into the single 要介護2 tier and keeps the
+要介護1 threshold for the waiver alone, so that the model has one lump sum and one waiver
+rather than two of each.
+
+### 介護年金
+
+    ann_start   = first t at which trigger(G_N, t) = 1        (the 介護年金支払基準日)
+    pay_date(k) = ann_start + (k - 1) years,     k = 1 .. 10
+    annuity(k)  = A_N * 1{ insured alive at pay_date(k) }              (survival-tested)
+    annuity(k)  = A_N * 1{ alive and trigger(G_N, pay_date(k)) = 1 }   (state-tested switch)
+
+with `A_N` = ¥600,000. Instalments are annual and in advance, at most one a year, at most
+ten in total [S1] [S7]. The contract terminates on the tenth payment, effective
+retroactively to the date that payment's trigger was met [S1]. If the annuity triggers
+before the lump sum has been paid, the unpaid lump sum is paid **together with the first
+annuity instalment** [S1] — which is not merely a timing nicety, because it means a life
+entering directly at 要介護3以上 receives `A_L + A_N` on one date.
+
+Under the state-tested switch, a lapse of the state does not merely suspend payment: if the
+insured later re-qualifies, a **new** 介護年金支払基準日 is set and the anniversary schedule restarts
+from it [S1]. A model that keeps the original schedule and skips instalments is wrong for
+that design.
+
+The two metering bases need different assumption sets, and the difference is first-order. A
+survival-tested annuity is a life annuity conditional on one-time entry, and after entry it
+needs only an impaired-life mortality basis. A state-tested annuity needs a recovery (or
+de-certification) decrement as well, on top of the ten-payment cap. Where the annuity is
+survival-tested, one carrier says in terms that recovery does not stop it —
+「介護年金のお支払事由に該当した後、容体が改善した場合」も年金支払期間中、生存されている限りお受け取りいただけます — and that the premium waiver
+likewise stays in force [S7].
+
+### 保険料払込免除
+
+    premium(t) = 0  for every t after the first date at which trigger(G_W, t) = 1
+
+with `G_W` = 要介護1, plus the two disability limbs — 高度障害状態 from any cause, and a listed
+身体障害状態 arising from an 不慮の事故 within 180 days of it [S1] [S2]. Waived premiums are treated as
+though paid on each 払込期月の契約応当日, so the contract continues in full force; while the waiver is
+running the payment mode cannot be changed and the benefit amount cannot be reduced [S1]
+[S2].
+
+Because `G_W` sits **below** `G_L`, the waiver is not a by-product of the claim: there is a
+band of the population — 要介護1 lives, 20.7% of all certified persons [R4] — for whom the
+contract has stopped collecting premium and has not yet paid anything. That interval is the
+single most easily mis-modeled item in this product.
+
+### Waiting periods against duration tests
+
+The composite has **no waiting period on the care benefits**; protection runs instead
+through the 責任開始期前 rule, which refuses any claim where the certification or the
+company-basis state results from an illness contracted, or an accident occurring, before the
+責任開始期 [S1] [S2]. The dementia rider carries a 認知症診断責任開始期 of 責任開始日から180日を経過した日の翌日（181日目）[S4]
+[S5].
+
+These are different mechanisms from the **180-day (or 90-day) persistence test inside the
+company-basis trigger**, which is a property of the care state, not of the contract's cover
+period. Both are written "180日" in marketing copy. A model that implements one of them
+twice, or the wrong one, will be wrong at inception and wrong again in the tail.
+
+### Underwriting, exclusions, grace, lapse and reinstatement
+
+Underwriting is 告知扱い and the front door is tight: one carrier declines anyone currently
+hospitalised or advised to be hospitalised or operated on, **or who has ever been certified
+for, or has ever applied for, 要支援 or 要介護** [S1]; another declines applicants already
+applying for or actively considering certification, or living in a 高齢者向け施設 [S11]; the
+simplified-underwriting carrier asks three questions, one of them whether the applicant has
+ever applied for certification, and prices that leniency with a 1-year 不担保期間 [S7]. The
+anti-selection this guards against is unusually direct, because the thing being selected
+against is an application to a public body that leaves a record.
+
+免責事由 are 故意 or 重大な過失 of the policyholder or the insured, the insured's 犯罪行為, 戦争その他の変乱 and
+薬物依存, with the war exclusion qualified where the number of lives affected would not
+materially change the insurer's liability [S2]. Note what is **not** on the list: no
+period-limited suicide exclusion is stated for this product, which is consistent with 保険法
+第51条 imposing no statutory time limit and leaving any 免責期間 to the contract [REG-R34].
+
+For a 月払 contract, grace runs from the first day of the month following the 払込期月 to the last
+day of that month; non-payment produces 失効 from the day after grace expires [S2]. A claim
+arising in the grace window is paid net of the arrears, and where the benefit is smaller
+than the arrears the balance must be paid by the end of grace, failing which the contract
+lapses and **no benefit is paid at all** [S2]. There is nothing to break the fall: with no
+surrender value there is no 自動振替貸付 [S2] [REG-R14]. 復活 is available within one year on fresh
+告知 and payment of arrears, and it is not a rewind — cover restarts from the 復活日 and the
+責任開始期 resets to it, which matters precisely because the whole benefit definition is anchored
+to 責任開始期以後の傷害または疾病 [S1] [S2]. 告知義務違反 supports rescission for two years from the 責任開始日,
+inside the five-year statutory ceiling [REG-R35].
+
+---
+
+## Riders and options
+
+**In scope (modeled or parameterized):**
+
+- **介護一時金** — the main-contract lump sum at 要介護2以上, once only [S1] [S4] [S7] [S12].
+- **介護年金** — the main-contract annuity from 要介護3以上, ten payments, survival-tested [S1]
+  [S7] [S10]. Switchable to state-tested, which switches on the recovery decrement.
+- **保険料払込免除** — from 要介護1以上, plus the 高度障害 and accident-disability limbs [S1] [S2] [S8].
+  Always on; the threshold is a parameter.
+- **Company-basis trigger limb** — 180-day persistence, 90 days where dementia-defined,
+  lives under 65, with the post-65 continuation relief [S1] [S2] [S4] [S12]. Switchable off,
+  which reduces the product to pure 公的介護保険連動型.
+- **認知症一時金特約** — ¥1,000,000 on first 器質性認知症 diagnosis with 10% of it on first MCI diagnosis,
+  behind a 180-day 認知症診断責任開始期 [S4] [S5] [S7] [S13]. Off in the base run.
+- **Trigger-threshold parameter** — `G_L`, `G_N` and `G_W` are model-point fields spanning
+  要支援1 to 要介護3, so the whole observed market spread is reachable without a second chassis
+  [S1] [S4] [S5] [S7] [S8] [S9] [S10] [S11] [S12].
+- **1-year 不担保期間** — a model-point flag for the simplified-underwriting design [S7]. Off in
+  the base run.
+
+**Out of scope:** the accelerated-benefit whole-life chassis and its 低解約返戻金型 surrender
+progression, 自動振替貸付, 延長定期保険, 払済保険 and 減額 [S12] — that machinery belongs to the
+[whole life product specification (終身保険)](../whole_life/product-spec.md) and its model
+[`WholeLife_JP_S`](../whole_life/model.md);
+介護保険金割増年金支払特約 and the 介護年金移行特約, which convert a lump sum into an enhanced annuity with 要介護4
+/ 要介護5 top tiers [S12]; 軽度介護一時金給付特則 and 軽度認知障害診断一時金給付特則 as separate extinguishing benefit
+lines [S5]; 新保険料払込免除特約 [S5]; 健康祝金特則 [S7]; the 5%-of-benefit post-払込満了 surrender value and
+the matching 死亡時返戻金 [S4]; the 死亡給付金 equal to one annuity instalment [S10]; the 認知症治療年金 as a
+third dementia layer [S13]; commutation of remaining annuity instalments at present value
+[S4]; 引受基準緩和型 chassis [S7]; and クーリング・オフ [S1] [REG-R36].
+
+---
+
+## Variations across insurers
+
+1. **Public-certification threshold.** 要支援1以上 [S11] [S5]; 要支援2以上 [S9]; 要介護1以上 [S1] [S4]
+   [S8]; 要介護2以上 [S1] [S4] [S7] [S12]; 要介護3以上 [S1] [S8] [S10]; graded across 要介護3/4/5 [S1]
+   [S12]. Composite: 要介護2以上 for the lump sum, 要介護3以上 for the annuity, 要介護1以上 for the waiver
+   — the modal tiering, and the one with the best public base rates (footnote 10).
+2. **Company-basis limb.** 180日以上 at three carriers [S1] [S4] [S12]; 180日を**超えて** at a
+   fourth, strictly tighter [S7]; 180日間継続 at a fifth [S11]; 90日以上 for the dementia-defined
+   state [S1] [S2]; not stated on th
+
+--- product docs model.md ---
+# Implementation Notes
+
+**Status:** Draft, 2026-08-20. Built from [`technical-notes.md`](technical-notes.md); the
+product it implements is specified in [`product-spec.md`](product-spec.md). Every parameter
+value here is one of theirs, and where the model carries something the notes do not settle,
+it is named below rather than absorbed.
+
+> **This is a mechanics demonstration, not a pricing or reserving result.** What is sourced
+> on this product is the contractual machinery: the either/or public-certification and
+> company-basis trigger, the once-only care lump sum (*kaigo ichijikin*, 介護一時金) that does
+> **not** terminate the contract, the survival-tested care annuity (*kaigo nenkin*, 介護年金)
+> paid in advance with its ten-instalment cap and retroactive extinction, the 保険料払込免除
+> (*hokenryō haraikomi menjo*, premium waiver) firing one grade **below** the lump sum, and
+> the outright nil surrender value (*kaiyaku-henreikin*, 解約返戻金) [S1] [S2] [S4] [S7] [S8]
+> [S12]. Everything quantitative is a **[std]** standardization. No carrier publishes 予定発生率
+> (assumed incidence), assumed interest rate (*yotei riritsu*, 予定利率) or 予定死亡率 for this
+> product, the regulator confirms there is nothing standard to publish for 第三分野
+> (*dai-san-bun'ya*, third-sector) business [R10], and
+> the 算出方法書 is a filed 基礎書類 that is not public [REG-R2] — so the office premium is a
+> model-point **input**, the mortality table is a constructed proxy, and the whole morbidity
+> basis is built in public from the government's certification rate (*nintei-ritsu*, 認定率)
+> and grade composition [R4] [R5] [REG-R30]. Replace the assumption tables with company data
+> before drawing any conclusion from the output.
+
+`LTC_JP_S` is the modelx implementation of the notes: a monthly, single-model-point
+projection of gross best-estimate liability cash flows for nursing-care insurance
+(*kaigo hoken*, 介護保険) on the public-scheme-linked (*kōteki kaigo hoken rendō-gata*,
+公的介護保険連動型) design.
+
+**The chassis.** This product states its deltas against the `jplib` third-sector chassis,
+whose model is [`Medical_JP_S`](../medical/model.md) and whose documents are
+[the medical product specification](../medical/product-spec.md) and
+[the medical technical notes](../medical/technical-notes.md). `LTC_JP_S` does **not**
+inherit from that model in modelx — `Projection._bases` is empty and every formula here is
+written out — so the relationship is documentary, not structural. What is inherited in
+substance is the monthly grid, the timing conventions, the attained age (*man-nenrei*, 満年齢)
+basis, the mortality construction from 第三分野標準生命表2018, the lapse table and the expense
+structure; what is replaced outright is the benefit machinery. `Medical_JP_S` is
+**frequency × severity × limit** with two day ledgers that never bind; `LTC_JP_S` is
+**incidence into an absorbing state** with a payment counter that does. There is no `d_pay`,
+no `d_ben`, no `L1`, no `LA` and no `agg_days_*` cells anywhere in this model.
+
+## Run it
+
+From the repository root:
+
+```
+python lifelib/libraries/jplib/products/nursing_care/run.py       # anchor cell, point 1
+python lifelib/libraries/jplib/products/nursing_care/run.py 5     # another model point
+```
+
+or, three lines to the same thing:
+
+```python
+import modelx as mx
+model = mx.read_model("lifelib/libraries/jplib/products/nursing_care/LTC_JP_S")
+model.Projection[1].result_cf()
+```
+
+`Projection` takes a `point_id`; `Projection[1]` is the worked example's anchor cell and
+reproduces the notes' four-row table, its month-by-month trace and its policy-year-1
+aggregate to the precision the notes display. `result_cf()` is a tidy `DataFrame` indexed by
+policy month `t`; `result_pols()` is its policy-count companion. The `Projection` docstring
+holds the full mapping between the notes' symbols and the cells names.
+
+## The time index
+
+`t` is **0-based**, on the library-wide convention. `t = 0` is the first projected policy
+month and month `t` runs from `t` to `t + 1` months after the 契約日, so:
+
+```
+frame            range(proj_len())        t = 0, 1, ..., proj_len() - 1
+row count        len(result_cf()) == proj_len()        684 on the anchor cell
+attained age     age(t) = issue_age() + t // 12        age(0) = 60 on the anchor cell
+in force         pols_if(0) = 1
+policy year      policy_year(t) = t // 12 + 1          1-based contractual label
+```
+
+`proj_len()` is a **row count**, the exclusive end of the frame, not the last index — the
+last projected month is `proj_len() - 1`, the last month of the mortality table's terminal
+age. Every model point is new business at `t = 0`, so there is no in-force offset cells
+anywhere in this model: no `proj_start()`, no `duration_mth_init()`, and no issue-date
+column in the model point table.
+
+The one schedule the contract writes in **policy years** and looks up by that label is
+read through `policy_year(t)` rather than through the index: the lapse table's rows. The
+contract's other policy-year boundary, the renewal commission that starts in policy year
+2, is written directly on the 0-based index as `t >= 12` — the same condition as
+`policy_year(t) >= 2`. Every other duration constant in the model is a count of months
+on the 0-based index and is compared with `<`, at the boundary — the 1-year 不担保期間 is
+`t < waiting_mths()` with `waiting_mths()` = 12, the rider's 認知症診断責任開始期 is
+`t < dementia_wait_mths` with `dementia_wait_mths` = 6, and the annuity's `n_A`-instalment
+cap fires at `s = t - 12 (n_A - 1) >= 0`, all of which count from the first month `t = 0`.
+
+Two places reach one step past the frame on purpose, and both read a **time point** rather
+than a period. `pols_if(proj_len())` is the closing state of the last projected month —
+what `pols_if_at(t, "AFT_DECR")` and the roll-forward residual read, and zero there,
+because the terminal age carries `mort_rate = 1`. And `check_nesting()` scans
+`range(proj_len() + 1)`, so the ledger ordering is checked at that closing time point too.
+The other three `check_*` cells are identities of a period and stop at `proj_len() - 1`.
+
+**None of the five input CSVs is keyed by `t`.** `lapse_table.csv` is keyed by
+`policy_year`, a 1-based contractual label mapped through `policy_year(t) = t // 12 + 1`,
+so its values are read at policy year 1 for months `t = 0 … 11`; `mort_table.csv` is keyed
+by `sex` and attained `age`, read at `age(t)`; `prevalence_table.csv` and
+`grade_share_table.csv` are keyed by `param` and `grade`. `model_point_table.csv` carries
+no point on the time axis and no elapsed count either: `issue_age` is an age,
+`annuity_max` is a number of instalments, `prem_period` is a category, and there is no
+issue-date or duration column. So no input file changes under the time-index convention.
+
+## Four ledgers, nested rather than disjoint
+
+This is not the third-sector chassis's frequency × severity × limit shape. It is **incidence
+into an absorbing state**, and it is carried as four ledgers:
+
+| Cells | What it counts |
+|---|---|
+| `pols_act(t)` | In force, not yet certified at `grade_waiver()` — pays premium, exposed to lapse |
+| `care_w(t)` | Entered `grade_waiver()` — 保険料払込免除 running, lapse suspended |
+| `care_l(t)` | Entered `grade_lump()` — the 介護一時金 has been paid to these lives |
+| `care_n(t)` | Entered `grade_annuity()` — the 介護年金 is in payment |
+
+`pols_if(t) = pols_act(t) + care_w(t)` is the definition. The other two are **marginal
+first-entry counters riding on the same survival ledger**, not compartments, and the fact
+that makes them work is an ordering rather than a sum:
+
+```
+care_n(t) <= care_l(t) <= care_w(t) <= pols_if(t)     at every t
+```
+
+`check_nesting()` asserts exactly that, and never a total. Adding the three together counts
+the same lives three times, and losing the ordering lets a life start the annuity before its
+lump sum has been paid — which the contract forbids, since an unpaid lump sum is paid
+*together with* the first instalment [S1].
+
+The ordering is preserved by the recursion rather than imposed on it, and that took the
+entry pools to be different for the three grades. `pols_entry_w(t)` is drawn from
+`pols_act(t)` alone, because a life already certified at the waiver grade cannot enter it
+again. `pols_entry_l(t)` and `pols_entry_n(t)` are drawn from **everyone in force who has
+not yet reached that grade** — `pols_if(t) - care_l(t)` and `pols_if(t) - care_n(t)` — which
+includes lives already on waiver, because progression up the certification ladder is the
+dominant route into the higher grades, not direct entry from health. Since the grade shares
+fall as the grade rises, the monthly entry rates are ordered the same way and the nesting
+follows.
+
+## 認定率 is a prevalence, and the conversion has two terms
+
+What the government publishes is a point-in-time **count of certified persons** — 19.4% of
+第1号被保険者 at 31 March 2024, and 50.8% of them at 要介護2以上 [R4] [R5] [REG-R30]. It is not a
+flow of new certifications, and multiplying it by a benefit amount as if it were an annual
+claim frequency is the notes' first-listed pitfall. In an illness-death model with no
+recovery the conversion is an identity, not an approximation:
+
+```
+i_G(x) = prev_G'(x) / (1 - prev_G(x))  +  prev_G(x) x (mu_C(x) - mu_H(x))
+```
+
+Three implementation decisions follow, and each is a way the arithmetic can be wrong while
+the code still runs.
+
+`prev_slope(t)` is the **analytic** derivative of the fitted logistic, `beta x prev x (1 -
+prev/prev_ceil)`, not a difference quotient: this term goes straight into the claim rate, so
+a numerical derivative would put its noise there too.
+
+**The second term is not a refinement.** A rising prevalence understates incidence, because
+the certified population is simultaneously being drained by its own excess mortality. It
+enters as `prev_G x (k - 1) x mort_rate`, where `k = care_mort_mult = 2.75`, so `k` is not
+only a post-onset assumption: setting it to 1 — which is what "there is no impaired-life
+table, so leave it out" amounts to — cuts lifetime lump-sum claims on the anchor cell by
+about 31%. That coupling is the least obvious property of this model, and the test suite
+runs the `k = 1` case to hold the size of it.
+
+The dimensional check that catches the whole family of errors: `prev` and `prev_G` are
+dimensionless proportions, `beta` carries units of 1/year, and both terms are therefore
+rates per year and may be added. A formula that adds a prevalence to a rate is the commonest
+way to get this wrong. The conversion also rests on a **stationary-population assumption
+[std]** — the cross-sectional 認定率 by age read as the path a cohort will follow — which the
+notes state and the model inherits unchanged.
+
+## The annuity ledger: in advance, capped, and a partial product
+
+`ann_count(t)` sums the cohorts entering at `t`, `t − 12`, …, `t − 12(n_A − 1)`, each
+weighted by `care_surv(s, t)`. Three things in that sentence are load-bearing.
+
+The `j = 0` term is `pols_entry_n(t)` itself — **payment in advance, on the entry month**
+[S1] [S7]. Deferring the first instalment by a year removes roughly a tenth of the annuity
+liability and misdates all of it.
+
+`care_surv(s, t)` is a **partial product** of the monthly care-state survival factors from
+`s` to `t`, never a ratio `SC(t)/SC(s)` of cumulative products. The care-state mortality
+rate reaches 1 at the terminal age, so the cumulative product underflows to zero and the
+ratio form divides by zero exactly where the tail of this liability lives.
+
+`pols_term(t)` is the cohort taking its last permitted instalment. It is removed from
+`care_n`, `care_l`, `care_w` and hence from `pols_if` — the contract's retroactive
+extinction on the tenth instalment [S1], expressed on a monthly grid. **On the anchor cell
+the cap binds**: entrants take 4.62 instalments on average, 14.9% of them reach the tenth,
+and removing the cap raises lifetime annuity cost by 11.4%. Do not carry the medical
+chassis's intuition across — there the 通算 aggregate limit reads zero forever.
+
+`check_ann_ledger()` rebuilds the month's instalments by scanning **every** month in the cap
+window and keeping the annual anniversaries, instead of stepping back in twelves. A ledger
+that paid the first instalment a year late, ran past the cap, or used the ratio form of
+`care_surv` shows up in its residual rather than in a total, where it would be invisible.
+
+## The waiver band: premium on `pols_act`, lapse on `pols_act`
+
+Two of the notes' pitfalls, and they are one product fact seen twice. The waiver fires at
+要介護1以上, one grade below the lump sum and two below the annuity [S1] [S8], so there is a
+real band of lives for whom the contract has stopped collecting premium and has not yet paid
+anything.
+
+`premiums(t) = premium_mth_pp() x pols_act(t)`, never `x pols_if(t)`: charging premium to the
+whole in-force block overstates lifetime premium income by 5.85% on the anchor cell — the
+¥92,738 the waiver takes out, which is 5.53% of the in-force-weighted total. At age 85 the
+band on waiver is 30.1% of the surviving block. Renewal commission rides on `premiums(t)`, so it
+stops when the waiver stops the premium; maintenance expense rides on `pols_if(t)`, because
+the policy is still administered when nobody is paying for it.
+
+`pols_lapse(t)` is taken from `pols_act(t)` alone. With the premium waived and treated as
+paid, and with no 解約返戻金 to surrender for, a life on waiver has nothing to lapse [S1] [S2].
+Applying lapse to `pols_if` destroys the annuity liability it took thirty years to build.
+There is no automatic premium loan (*jidō furikae kashitsuke*, 自動振替貸付) machinery here
+either: with no surrender value there is nothing to lend against [S2] [REG-R14], so a missed
+premium lapses the contract outright and the savings-chassis logic must not be inherited.
+
+## The step at age 65, and where "180日" means two different things
+
+`f_age(t)` is the sub-65 specified-disease (*tokutei shippei*, 特定疾病) gate: 0.20 below 65
+where the company-basis limb is written, 0.05 without it, 1.00 at 65 and over [S1] [S4]
+[S12] [R1] [R3]. Entry into 要介護2以上 jumps 6.1× between age 64 and age 65 on the shipped
+basis. That step is a real feature of the product — a smooth curve through 65 misprices
+every issue age in the lower half of the 40–79 issue range, which is most of it — and the
+gate is the company-basis limb's **only** effect in the model: the limb's own adjudication
+is out of scope **[std scope]**.
+
+"180日" names two mechanisms in this market and an implementation must not carry one of them
+twice. An exclusion period (*futanpo kikan*, 不担保期間) or a 認知症診断責任開始期 means cover has not
+started; the 180-day (90-day where dementia-defined) test inside the company-basis trigger
+means the care state must have **persisted**. The composite has the second and not the first
+on the care benefits, so `waiting_mths()` is zero on the anchor cell and claims run from
+month 0. The one waiting period in the model belongs to the rider. Related timing trap, also
+implemented: a 要介護認定 takes effect **retroactively to the application date** [R1], so every
+claim is dated at the month the trigger is met, not at notification.
+
+## Absences that are product facts
+
+Stated rather than left to inspection, and each asserted by a test so it cannot be added
+back by accident:
+
+- **No day ledger of any kind.** No `d_pay`, no `d_ben`, no `agg_days_*`, no 日額. The unit of
+  account is an annual annuity instalment, not a paid day, so the 支払限度日数 machinery of the
+  third-sector chassis has no counterpart.
+- **No `cv_pp`.** There is no 解約返戻金 at any duration [S1] [S2] [S7] [S8]. `claims(t,
+  "LAPSE")` exists, returns zero and is published as a zero column, because a missing column
+  would hide the product fact rather than state it.
+- **No `claims_death`.** The contract terminates on death with nothing payable [S1] [S11].
+- **No maturity.** Cover and premiums are both whole of life (終身), so `proj_len()` is set by
+  the mortality table's terminal age — 116 male, 118 female, read from the table rather than
+  hard-coded — and there is no `policy_term`, no maturity benefit and no renewal.
+
+## Inputs are external files
+
+The model folder holds formulas only. Its five inputs are plain CSVs in this directory, read
+once per model by the `Data` Space and reached from `Projection` through its `data`
+Reference:
+
+```
+products/nursing_care/
+  model_point_table.csv       <- inputs live here
+  mort_table.csv
+  lapse_table.csv
+  prevalence_table.csv
+  grade_share_table.csv
+  run.py
+  model.md  product-spec.md  technical-notes.md  sources.md
+  LTC_JP_S/                   <- formulas only
+    __init__.py  _system.json
+    Data/__init__.py          (reads the CSVs, once per model)
+    Projection/__init__.py    (the by-policy projection)
+```
+
+| File | Contents | Provenance |
+|---|---|---|
+| `model_point_table.csv` | Eight model points indexed by `point_id`. **Point 1 is the worked-example anchor cell** (male 60 / ¥3,000,000 on 要介護2以上 / ¥600,000 a year from 要介護3以上 / ¥11,500 a month); points 2–8 exercise the sexes, the 40–79 issue range, both benefit-threshold pairs, a five-instalment annuity and each optional module | anchor cell **[std]**, the notes' worked example |
+| `mort_table.csv` | Table mortality by sex and attained age, 40 to the terminal age, with a `provenance` column on every row | **[std]** log-linear graduation through eighteen anchor rates quoted from 第三分野標準生命表2018 [REG-R18] [REG-R20]; **not a copy** of the published table [REG-R21] |
+| `lapse_table.csv` | Annual lapse by policy year, 9 / 7 / 6 / 5.5 / 5 / 4.5 / 3 % | **[std]** durational shape, anchored to the 5.6% p.a. industry 解約・失効率 [REG-R31] |
+| `prevalence_table.csv` | The two sourced 認定率 anchors and the three logistic parameters fitted through them | anchors [R4] [R5] [REG-R30]; the logistic **[std]** |
+| `grade_share_table.csv` | Share of all certified persons at each grade **or above** | grade composition [R4] [REG-R30]; constant across ages **[std]** |
+
+This follows lifelib's `annuallife/TradLife_A`, which keeps its input beside the model and
+reads it at run time, rather than `basiclife/BasicTerm_S`, which stores its inputs *inside*
+the model. `Data.input_dir()` resolves from `_model.path.parent`, so it works wherever the
+repository is checked out. **The trade-off:** copy `LTC_JP_S/` without the CSVs and it reads
+fine, then fails on first evaluation. What it buys is that a diff of the model shows logic
+changes only, and that a company basis drops in by replacing a same-schema file — no formula
+changes. Both halves are covered by tests.
+
+### The mortality table is a construction, not a copy
+
+第三分野標準生命表2018 is published free, in full, at a stable public URL, so anyone can retrieve it
+and check a rate — a real contrast with the restricted tables `uklib` has to work around.
+**But the publisher's site terms prohibit reproduction** [REG-R21], so this library ships a
+documented proxy anchored to a table you can go and read.
+
+`mort_table.csv` is that proxy, and it is now the **library-wide canonical** one: the same
+file, cell for cell and provenance string for provenance string, is shipped by every `jplib`
+product that reads 第三分野標準生命表2018. Its construction has two parts.
+
+**Anchors.** Eighteen rows — nine per sex — carry a rate **quoted** from the published table
+[REG-R18] [REG-R20]: ages 40, 60, 65, 75, 80, 85, 90, 115 and 116 for males, and 40, 60, 65,
+70, 75, 80, 85, 90 and 118 for females. Each says so in its `provenance` column, marked
+`ANCHOR`, and each is a quoted rate inside a **[std]** construction rather than a copy of
+the table [REG-R21]. The male `q60 = 0.00548` the worked example quotes is one of them.
+
+**Graduation.** Between adjacent anchors the rate is log-linear in age,
+
+```
+q(x) = q(a) x ( q(b) / q(a) ) ** ( (x - a) / (b - a) )      for a <= x <= b
+```
+
+which reproduces **every anchor exactly by construction** — nothing sourced is disturbed by
+the fitting — and is locally the Gompertz family, the family the published table itself
+follows over this range. Above the last female anchor at 90 the female curve is continued at
+the male age-90-to-115 log-slope and closed on the sourced female terminal rate. The shipped
+file is restricted to ages 40 and over, which is the whole of this product's issue-age
+range, and `q = 1` at the terminal ages 116 and 118.
+
+The property that matters for this product is that the incidence identity reads the
+mortality basis at **every** age — its second term is `prev_G x (k - 1) x mort_rate(x)` — so
+every derived rate is an output of whichever mortality table is underneath it. Under the
+canonical table six of the eight ages in the notes' entry-rate ladder (60, 65, 75, 80, 85
+and 90, male) now sit on a **quoted** rate rather than on a fitted one, and the other two
+are interpolated between quoted rates. That is a strictly better position than the single-pin
+graduation this product shipped before, which agreed with the source at exactly one age.
+
+What remains **[std]** is the interpolation rule and the extension of the female curve above
+90, both of which say so in the `provenance` column.
+
+**The prevalence tail above age 82 is the larger of the two, and it carries the claims.**
+The logistic in `prevalence_table.csv` is pinned to the two sourced 認定率 at ages 70 and 82
+and to nothing above 82. It has **three** parameters and **two** anchors, so one degree of
+freedom is unidentified, and the free one — `prev_ceil = 0.95` **[std]** — is exactly the
+one that sets the tail. `prev(90) = 0.662` and `prev(100) = 0.894` are therefore **unsourced
+extrapolations**, not fitted values, and **40.2%** of the anchor cell's lifetime benefit
+outgo (74.7% at issue age 79, model point 8) falls at attained age 83 or over. That is a
+first-order model risk, not a detail of the fit: refitting the same anchors at
+`prev_ceil` = 0.60 / 0.50 / 0.40 gives `prev(90)` = 0.517 / 0.459 / 0.388 and moves lifetime
+benefit outgo by −4.2% / −5.8% / −6.7%, with the *timing* of the claims moving more than the
+total. `technical-notes.md` sets this out under *Key sensitivities and model risks*, and a
+test pins both tail rates and the extrapolated claim share so neither can drift into looking
+sourced.
+
+## Modules that are off in the base run
+
+Each is implemented, switched off on the anchor cell so the base run reproduces the worked
+example, and exercised in its other position by a shipped model point.
+
+| Module | Switch | Off (anchor cell) | On |
+|---|---|---|---|
+| State-tested annuity and its recovery decrement | `annuity_test`, `rec_rate` | `survival`, 0.0 | point 5: `state` with the notes' 5% p.a. placeholder — recovery cuts that point's lifetime annuity claims by 12.4% |
+| Anti-selective lapse, loading **incidence** | `sel_lapse_lambda` | 0.0 | point 8: 0.30, where cumulative lapse has passed the 20% reference point |
+| 認知症一時金特約 (*ninchishō ichijikin tokuyaku*), a dementia lump-sum rider (*tokuyaku*, 特約) | `dementia_rider` | false | point 6: adds ¥47,673 of lifetime rider claims |
+| 1-year 不担保期間 of the simplified-underwriting design | `waiting_1y` | false | point 7: zeroes all three entry rates and every claim for `t < 12` |
+| Company-basis trigger limb | `company_limb` | true, so the sub-65 gate is 0.20 | point 4: written off, dropping the gate to 0.05 |
+
+The recovery rate and the state test **must be tested together**. `rec_rate()` returns zero
+unless the annuity is state-tested, so with the rate at zero the switch is an exact no-op —
+the test suite asserts that the state-tested run with `rec_rate = 0` reproduces the
+survival-tested run cash flow for cash flow. Recovery is deliberately scoped to the annuity
+ledger **[std scope]**: a paid lump sum cannot be unpaid [S1], and a recovery decrement on
+`care_l` would let the same life claim the once-only benefit twice.
+
+**Known limit of that switch: a recovered life keeps its 保険料払込免除 for life.** `rec_rate` is
+the rate of falling **below the annuity grade** `G_N` = 要介護3, not the rate of returning to
+health, and it is applied to `care_n` alone. A life that recovers therefore leaves the
+annuity ledger and may re-qualify on a new 介護年金支払基準日, but stays in `care_w`: it never
+re-enters `pols_act`, never resumes premium and is never again exposed to lapse.
+
+For the step the switch models this is **correct** — `G_W` = 要介護1 is two grades below `G_N`,
+so a 要介護3 → 要介護2 downgrade stops a state-tested annuity and leaves the waiver running,
+which is what the ladder says [S1] [S2] [S8]. What is **not** modelled is recovery below
+`G_W`, the downgrade that would end the waiver and restore the premium. No retrieved source
+publishes a transition matrix between grades, and a single rate cannot carry two thresholds,
+so the model implements the threshold it can evidence and names the other as a gap. The
+direction is known: under `annuity_test = state` with `rec_rate` > 0, **premium income is a
+lower bound** and the waived band an upper bound — a lower bound in the exact sense that
+`pols_act(t)`, and so every premium, is *identical* to the `rec_rate = 0` run while the
+annuity ledger is materially smaller. The one route by which recovery reaches `care_w` is
+the ten-payment cap, and it moves it **upward**: a recovered life takes no tenth instalment,
+so `pols_term(t)` extinguishes fewer contracts. Nothing ever releases a life back into
+`pols_act`. The base run is unaffected — `rec_rate` is zero there — and
+`test_a_recovered_life_keeps_its_waiver_for_life` asserts every clause of this, so it is a
+documented limit rather than a silent one.
+
+Two further constructions are outside the model and named rather than hidden: the right to
+change base rates (基礎率変更権), whose *exercise* is not modelled although the parameterized
+incidence basis is precisely the capability the regime asks for [R10] [REG-R15]; and
+reinstatement (*fukkatsu*, 復活), which belongs here as a **new model point** rather than as a
+negative lapse, because the 責任開始期 resets to the 復活日 [S1] [S2].
+
+## Sign convention
+
+The notes' `net_cf(t)` is already **income positive** — premiums less claims, acquisition
+and maintenance expense, the claim-handling expense and commission, each on its own line —
+which is the library-wide sign of `net_cf`. So unlike the models whose notes
+print the stream outgo-positive, there is no `liability_cf` companion column here: one
+stream, one sign, one name. `check_net_cf()` re-adds the statement from exactly the columns
+`result_cf()` publishes, so a cash flow that exists in `net_cf` but not in the statement, or
+the reverse, fails a test rather than hiding in a total.
+
+## Naming
+
+Cells names follow lifelib's `basiclife/BasicTerm_S` wherever it has an analogue: `pols_*`
+for policy counts, plural nouns for cash flows, `*_rate` for annual rates with `*_rate_mth`
+for their monthly counterparts, `*_pp` for per-policy amounts, `claims(t, kind)` with an
+uppercase `kind`, and `pols_if_at(t, timing)` for the within-month reads. The notes use
+compact actuarial symbols and the full mapping lives in the `Projection` docstring. Four
+cases needed care:
+
+| Notes | Cells | Why |
+|---|---|---|
+| `act(t)` | `pols_act` | `act` beside `care_w` reads as an abbreviation of "actual" rather than as a policy count, and every policy count in the library starts `pols_` |
+| `term(t)` | `pols_term` | It is a policy count, not a term of the contract — and the bare word in a life model reads as the policy term, which this whole-of-life product does not have |
+| `i_G` / `i_G_m` | `inc_rate_l` / `inc_rate_l_mth` | The library rule is that a bare `*_rate` is annual and `*_rate_mth` monthly, matching `mort_rate` / `mort_rate_mth` and `lapse_rate` / `lapse_rate_mth` |
+| `prev(x)`, `prev_G(x)` | `prev_rate`, `prev_grade` | These are **proportions**, not rates; naming them `*_rate` beside the entry rates would invite the one substitution the whole product must avoid |
+
+Four further names carry library-wide rulings rather than this product's own reasoning, and
+each means the same thing in all nine `jplib` models:
+
+| Name | Ruling |
+|---|---|
+| `premium_mth_pp()` | `*_mth_pp` is a **monthly** per-policy premium and a bare `premium_pp` an **annual** one. This product's `P` is monthly, so it is `premium_mth_pp` |
+| `prem_period_type()` | `prem_period` is a **duration** in the model's own grid unit. This cells returns a category (終身払), so it carries the `_type` suffix; the model point column keeps the name `prem_period` |
+| `mort_be_factor` | The multiplier turning the shipped valuation table into the projection basis, spelled the same way in all nine models. It is **not** an actual-to-expected ratio, which is a different thing |
+| `claims_annuity` | The name is the benefit's **form** — a stream of instalments — not its contingency, and the library uses it for both kinds. Here it is a **living** benefit: the 介護年金 is paid while the insured **survives** in a certified care state at 要介護3以上, and death stops it. In `IncomeTerm_JP_S` the same column is a **death** benefit paid to the survivors. Both the `claims(t, "ANNUITY")` docstring and the `result_cf()` docstring say which, on their first line, so a reader of one model cannot carry the other's meaning across |
+| `expenses` / `claim_expenses` | `expenses(t)` is **acquisition and maintenance only**. The claim-handling expense is its own cells, deducted on its own line in `net_cf(t)` and published as its own `claim_expenses` column of `result_cf()`. `technical-notes.md` prints the two combined in its worked-example `expenses` column, and says so at the table |
+
+## Standardizations used
+
+Everything the notes mark **[std]** is carried unchanged: `mort_be_factor = 1.25`; the care-state
+mortality multiple `care_mort_mult = 2.75`; the prevalence logistic (`prev_ceil = 0.95`,
+`prev_beta = 0.194069`, `prev_x_mid = 85.710591`); the constant grade shares 0.715 / 0.508 /
+0.340; the sub-65 gate 0.20, or 0.05 without the company-basis limb; `rec_rate = 0`; the
+monthly conversion of every annual rate; uniform incidence within the policy year; the
+processing order of incidence, then mortality, then lapse; the lapse table; ¥20,000
+acquisition expense; ¥250 monthly maintenance inflating at 1.0% p.a.; ¥5,000 per claim
+event; initial commission at 150% of annualized premium and renewal at 3.0% from policy year
+2; and the office premium itself, ¥11,500 a month on the anchor cell.
+
+Three standardizations are the model's own, because the notes do not settle them, and all
+three are declared in the `Projection` docstring as well as here:
+
+1. **The shape of the mortality construction** — the log-linear interpolation rule between
+   the quoted anchors, and the extension of the female curve above its last anchor at 90.
+   The notes publish rates, not a table; the shape that joins them is the model's own.
+2. **The rider's incidence** — `dementia_share = 0.35` of the entry rate into the lump-sum
+   grade, after a six-month 認知症診断責任開始期, with the MCI limb and the dementia limb carried
+   as **one** event paying `(1 + mci_fraction) x dementia_amount` at the dementia date. No
+   published dementia incidence basis appears in any retrieved source; the merge gets the
+   amount right and dates the 10% MCI limb late.
+3. **A cap at 1 on `mort_rate` and `mort_rate_care`** — a guard, not an assumption. On the
+   shipped table `2.75 q` first exceeds 1 at male age **105** and female age **111**, so the
+   cap binds from there; without it the monthly conversion `1 - (1 - q)^(1/12)` returns a
+   complex number at the terminal age.
+
+The build corrected `technical-notes.md` where it and the model disagreed, and they now
+agree. In three places the notes' own arithmetic was wrong: the prevalence at age 60 and
+every prevalence, slope and incidence figure derived from it (a relative error of about 6e-6
+in the notes' arithmetic), the corresponding digits in the three month traces, and the
+description of `mort_be_factor = 1.25` as the reciprocal of the *midpoint* of the sourced
+70%–85% band, which it is not — 0.80 is a round value inside the band, and the value 1.25 is
+unchanged.
+
+The fourth restatement is the adoption of the **library-wide canonical** mortality table
+described above, and it is the largest. Every **derived** figure in the notes that reads the
+mortality basis was recomputed on it — not adjusted, but re-derived from the contractual
+mechanics. **Nothing sourced moved**: the one rate the worked example quotes, male
+`q60` = 0.00548, is an anchor of the canonical table and is unchanged, so the worked
+example's four rows, all three month traces and the whole policy-year-1 aggregate are
+unchanged to the last displayed digit. What moved is everything computed off the table at
+ages **other than** 60:
+
+- the entry-rate ladder into 要介護2以上 at ages 64 to 90 — 0.000295 / 0.001795 / 0.004795 /
+  0.012413 / 0.030456 / 0.065003 / 0.115568, against 0.000296 / 0.001808 / 0.004861 /
+  0.012716 / 0.030609 / 0.062836 / 0.108219 before — with age 60 unchanged at 0.000134;
+- the gradients it quotes: 65-to-90 is now a factor of **64** (was 60) and 60-to-90 a factor
+  of **862** (was 807);
+- the lifetime loss ratio, 34.7% (was 34.6%), with lapse off 53.5% (was 53.4%) and at half
+  lapse 43.5% (was 43.3%);
+- the share of the block in force at age 85, **0.126** (was 0.123), and the premium exposure
+  behind the two premium-scale ratios, **41.8%** and **27.3%** (were 41.5% and 27.2%);
+- the annuity ledger's average instalment count and tenth-instalment share, **4.62** and
+  **14.9%** (were 4.66 and 15.1%);
+- the waiver's yen cost, **¥92,738** and 5.53% of the in-force-weighted premium (was ¥91,922
+  and 5.52%);
+- four sensitivities — `k` = 4's annuity effect **−8.3%** (was −8.4%), the five-instalment
+  cap **−25.9%** (was −26.1%), `f_sub65` = 1's loss ratio **36.1%** (was 35.9%) — and the two
+  module totals, point 5's annuity **¥360,416** (was ¥337,364) and point 6's rider
+  **¥47,673** (was ¥46,890);
+- and the age at which the care-state mortality cap first binds, male **105** and female
+  **111** (were 103 and 108).
+
+Figures that were recomputed and found unchanged at the precision they are quoted were left
+alone rather than restated: the 6.1× step at 65, the 30.1% waiver band at age 85, the 5.85%
+premium overstatement, `k` = 1's −31.0% and `k` = 4's +12.4% on the lump sum, the grade
+shares' +7.5%, the cap's +11.4%, point 5's −12.4% recovery effect, and the crossover to
+negative `net_cf` in policy month 228 at attained age 79. Every figure on both lists is
+asserted by a test, so the restatement is held in place rather than trusted.
+`product-spec.md` needed no change: it carries none of the derived figures, and every
+contractual parameter in the notes is unchanged and still identical to its.
+
+## Tests
+
+`tests/test_model_conventions_jp.py` asserts the house style — the external-inputs layout,
+the read-once property, the `Data` / `Projection` split, the docstring contract, the
+`result_cf` column vocabulary, the no-argument `check_*` shape, the read-write-re-read
+round trip, and the frame rule: `result_cf()` is indexed by `t`, contiguous, starting at a
+non-negative index and ending at `proj_len() - 1` — which for this product, whose every
+model point opens at `t = 0`, means `len(result_cf()) == proj_len()`.
+`tests/test_nursing_care_jp.py` pins the frame for this product directly —
+`list(df.index) == list(range(proj_len()))`, `proj_len() == 684` on the anchor cell,
+`pols_if(0) == 1`, `age(0) == 60` — and then asserts the product, in five blocks:
+
+- **The worked example**, hard-coded as module-level tables so a reviewer can check it
+  against the notes by eye: every assumption value the notes list, the four-row table, all
+  three month traces term by term, the policy-year-1 aggregate with its closing ledgers, and
+  the entry-rate ladder by attained age — the one contract with the notes that binds at ages
+  other than the pinned age 60.
+- **Every entry in the notes' *Known modeling pitfalls* list**, one test each, named after
+  the pitfall. Each is a way an implementation can look right and be wrong, so each test is
+  written to fail if the pitfall were committed rather than to restate the right answer.
+- **The identities**: the in-force roll-forward naming every decrement, and all four
+  `check_*` cells with their per-`t` residuals, on all eight model points.
+- **Each optional module in both positions** — off in the base run and switched on. Where
+  the switch is a model point column rather than a Space Reference, the test copies the
+  model *and its external inputs* to a temporary directory and edits the copy, so the
+  shipped tables are never written to.
+- **The structural facts and the notes' key sensitivities**: the nesting, the binding cap,
+  the in-advance annuity, the partial-product survival, the step at 65, the whole-of-life
+  run-off, the absent day ledger, the zero lapse claim, the mortality cap, and the eight
+  sensitivity figures the notes quote — so a change of basis that moved one of them would
+  have to move the document too.
+
+The mortality-table test is the one worth naming on its own: it asserts that every row is
+marked **[std]**, that the eighteen `ANCHOR` rows carry exactly the rates the library quotes
+from 第三分野標準生命表2018, and that between adjacent anchors the log of the rate is **linear in
+age**, so the file can be read off in two lines and reproduces every sourced rate exactly.
+That is what keeps the redistribution position checkable rather than merely stated — and it
+is what makes the same table verifiably the same table in every product that ships it.
+
+```bash
+python -m pytest lifelib/libraries/jplib/tests/test_nursing_care_jp.py -q
+```
+
+<!-- BEGIN generated citation links -- regenerate with tools/gen_citation_links.py -->
+[R1]: #jplib-nursing_care-r1
+[R10]: #jplib-nursing_care-r10
+[R3]: #jplib-nursing_care-r3
+[R4]: #jplib-nursing_care-r4
+[R5]: #jplib-nursing_care-r5
+[REG-R14]: #jplib-reg-r14
+[REG-R15]: #jplib-reg-r15
+[REG-R18]: #jplib-reg-r18
+[REG-R2]: #jplib-reg-r2
+[REG-R20]: #jplib-reg-r20
+[REG-R21]: #jplib-reg-r21
+[REG-R30]: #jplib-reg-r30
+[REG-R31]: #jplib-reg-r31
+[std]: #jplib-std
+<!-- END generated citation links -->
+
+
+--- product docs technical-notes.md ---
+# Technical Notes
+
+**Status:** Draft, 2026-08-20 (all cited sources accessed 2026-08-20).
+
+**Scope note.** These notes turn the standardized composite of `product-spec.md` (same
+directory) into a reference liability cash-flow projection model on paper. They describe no
+single insurer's product. [S#] and [R#] tags resolve in `sources.md`, whose numbering is
+carried verbatim from `_research/nursing-care.md` and is frozen; [REG-R#] tags resolve in
+the cross-product reference library `references/regulatory-and-actuarial-references.md`,
+whose R-numbering is separate. **[std]** marks a standardization introduced for the
+reference implementation, always with a rationale and, where one exists, the observed range;
+[unverified] marks a claim not confirmed against a retrieved document. **Every contractual
+parameter value here is identical to `product-spec.md`'s.** Five quantities appear here that
+`product-spec.md` does not carry, because they are modelling constructs rather than
+contractual terms and are introduced below as such: the **certification prevalence curve**,
+the **prevalence-to-incidence conversion**, the **care-state mortality multiple**, the
+**recovery rate**, and the **sub-65 specified-disease (*tokutei shippei*, 特定疾病) gate**.
+
+**This document states its deltas against
+[the medical technical notes](../medical/technical-notes.md), the `jplib` third-sector
+chassis, whose model is [`Medical_JP_S`](../medical/model.md).** It inherits that file's
+monthly grid, its timing conventions, its age basis, its mortality construction from the
+third-sector (*dai-san-bun'ya*, 第三分野) standard table 第三分野標準生命表2018, its lapse table,
+its expense
+structure and its whole-of-life horizon. It replaces the chassis's benefit machinery
+outright. `medical` is **frequency × severity × limit**: a daily amount (*nichigaku*, 日額)
+multiplied by paid days, capped per hospitalization and again in aggregate, with two day
+ledgers that on the expectation never bind. Nursing care is **incidence into an absorbing
+state**: a lump sum on first entry, an annuity while the insured survives after entry, a
+premium waiver from a *lower* entry threshold than either, and a payment counter that
+**does** bind. There is no `d_pay`, no `d_ben`, no `L1`, no `LA` and no `agg_days_*` ledger
+anywhere in this model. What replaces them is a three-state chain — healthy, in care, dead —
+whose entry is certified by a municipality and whose exit, in the base run, is only death.
+
+**And the incidence basis is public, which is unique in this library.** `medical` had to
+construct incidence from 患者調査 prevalence and a mean length of stay; `uklib` has no public
+long-term-care morbidity series at all. Japan publishes a **national census of certified
+persons** every year, split by sex, age band and all seven certification grades [R4] [R5]
+[REG-R30]. That census is a **prevalence**, not an incidence, and converting one to the
+other is the whole modelling problem of this product. Section (c) does it explicitly.
+
+---
+
+## Model scope and conventions
+
+- **Purpose.** Project gross best-estimate liability cash flows for a single-policy model
+  point of private nursing-care insurance (*kaigo hoken*, 介護保険) on the public-scheme-linked
+  (*kōteki kaigo hoken rendō-gata*, 公的介護保険連動型) design: office premiums, care lump sum
+  (*kaigo ichijikin*, 介護一時金), care annuity (*kaigo nenkin*, 介護年金), maintenance and claim
+  expenses, and commission. The intended sense is the current estimate (*genzai suikei*,
+  **現在推計**) the economic-value solvency regime requires — probability-weighted future cash
+  flows on assumptions re-set at a stated reporting date (*kijunbi*, 基準日) rather than locked
+  in at issue [REG-R15] — and it is also the shape of the 1号収支分析, a forward income-and-outgo
+  projection over at least ten future years by 区分経理 segment [REG-R22].
+- **Out of scope, cited not reproduced.** Discounting, MOCE, required capital and every
+  reserving basis. Standard policy reserve (*hyōjun sekinin-junbikin*, 標準責任準備金), contingency
+  reserve (*kiken junbikin*, 危険準備金) including its separately identified third-sector limb,
+  the ESR balance sheet and IFRS 17 all consume these cash flows and are pointed at in
+  *Valuation and reserve pointers*, not computed here.
+- **Projection frequency.** Monthly grid, inherited from the chassis. The unit of account
+  here is not a day but an **annual annuity instalment**, and the composite's premium mode
+  is monthly (月払) — the mode of every published rate table retrieved [S6] [S8], though
+  半年払 and 年払 are also offered [S1]. The step is therefore the **policy month**, and the
+  index over it is `t`.
+- **The time index [library-wide convention].** `t` is the policy month and is
+  **0-based**: `t = 0` is the first projected month, month `t` runs from `t` to `t + 1`
+  months after the contract date (*keiyakubi*, 契約日), the frame is `t = 0 … proj_len − 1`
+  and `proj_len` is the number of projected months, not the last index. Every model point
+  is new business at `t = 0`, so `age(0) = x` and `pols_if(0) = 1`; there is no in-force
+  offset to carry. The **policy year** is the contractual, 1-based label derived from the
+  index — `y(t) = floor(t/12) + 1`, so months `t = 0 … 11` are policy year 1 — and is
+  what a schedule written in policy years, such as the lapse table below, is read at.
+  Where these notes say "policy year k"
+  they mean that label; the corresponding index is `t = 12(k − 1) … 12k − 1`.
+- **Timing conventions [std].** Office premium received at the **start** of month `t`, and
+  only by lives not yet on premium waiver (*hokenryō haraikomi menjo*, 保険料払込免除); maintenance
+  expense at the start of month `t`; the lump sum, the annuity instalment and the
+  claim-handling expense at the **end** of month `t`; then care incidence, then mortality,
+  then lapse, then benefit-driven termination. Acquisition expense and initial commission at
+  `t = 0`. The annuity is paid **in advance**: the first instalment falls on the entry month
+  itself, not a year later [S1] [S7].
+- **Claim-date convention [std].** A certification of need for nursing care (*yō-kaigo
+  nintei*, 要介護認定) takes effect **retroactively to the application date**, with the decision
+  due within 30 days [R1]. The model dates every claim at the month the trigger is *met*,
+  not at notification, which is the contractually correct date and is up to a month earlier
+  than a notification-dated projection.
+- **Age basis.** Attained age at 契約日 with the fraction discarded (*man-nenrei*, 満年齢),
+  incremented at each 年単位の契約応当日 [S1]. `age(t) = x + floor(t / 12)`, `x` the 契約年齢.
+  第三分野標準生命表2018 is built for an insurance age (*hoken-nenrei*, 保険年齢) 方式 — nearest
+  birthday — basis [REG-R20], so reading it at
+  満年齢 understates the valuation age by about half a year; `jplib` accepts the offset in the
+  base run and marks it **[std]**, exactly as `medical` does.
+- **Currency.** JPY throughout. Expected values are fractional and displayed to ¥0.01.
+- **Model points.** One policy at a time on an expected (probability-weighted) basis;
+  `Projection` is parameterized by `point_id`. No aggregation logic is specified here.
+- **Termination.** Whole-of-life cover with whole-of-life premiums [S1] [S4] [S7] [S8] [S10]
+  [S11]. The projection runs to the terminal age of 第三分野標準生命表2018, **116 for males and 118
+  for females** [REG-R18] [REG-R20], so `proj_len = 12 × (terminal_age − x + 1)` — 684
+  months for the anchor cell, projected as `t = 0 … 683`. There is no maturity benefit, no
+  死亡保険金 and no surrender value (*kaiyaku-henreikin*, 解約返戻金), so death and lapse are
+  pure liability-releasing decrements.
+  There **is** a benefit-driven termination: the contract is extinguished on the **tenth**
+  annuity instalment, effective retroactively to the date that instalment's trigger was met
+  [S1].
+- **Contract boundary.** Level 平準払 premiums, non-participating (*mu-haitō*, 無配当), no insurer
+  repricing right on the 終身 chassis [S1] [S4] [S7] [S8], so all future premiums and benefits
+  are inside the boundary and the horizon is the whole of life.
+- **Rounding.** Intermediates at full double precision. Displayed cash flows to ¥0.01, all
+  state probabilities to six decimals **[std]**. Monthly rows rounded for display do **not**
+  re-add to displayed annual totals; totals are sums of unrounded values.
+
+---
+
+## Model point attributes
+
+| Attribute | Type | Anchor cell (`point_id = 1`) |
+|---|---|---|
+| `policy_id` | str | — |
+| `issue_age` (`x`) | int, 満年齢, 40–79 | 60 |
+| `sex` | enum {M, F} | M |
+| `lump_amount` (`A_L`) | JPY, ¥500,000–¥3,000,000 in ¥100,000 steps | 3,000,000 |
+| `annuity_amount` (`A_N`) | JPY p.a., ¥200,000–¥1,200,000 in ¥100,000 steps | 600,000 |
+| `grade_lump` (`G_L`) | enum 要支援1 … 要介護3 | 要介護2 |
+| `grade_annuity` (`G_N`) | enum 要支援1 … 要介護3 | 要介護3 |
+| `grade_waiver` (`G_W`) | enum 要支援1 … 要介護3 | 要介護1 |
+| `annuity_max` (`n_A`) | int, instalments | 10 |
+| `annuity_test` | enum {survival, state} | survival |
+| `company_limb` | bool — the 180-day / 90-day 満65歳未満 alternative trigger | true |
+| `dementia_rider` | bool — the 認知症一時金特約 (*ninchishō ichijikin tokuyaku*), a dementia lump-sum rider (*tokuyaku*, 特約) | false |
+| `dementia_amount` | JPY (rider off on the anchor) | 1,000,000 |
+| `mci_fraction` | fraction of `dementia_amount` on 軽度認知障害 | 0.10 |
+| `rec_rate` | annual recovery out of the care state; read only under `annuity_test = state` | 0.0 **[std]** |
+| `sel_lapse_lambda` | anti-selective lapse loading `lam` on incidence | 0.0 **[std]** |
+| `waiting_1y` | bool — the 1-year 不担保期間 of the simplified-underwriting design | false |
+| `premium` (`P`) | JPY per month, office premium, model-point input | 11,500 **[std]** |
+| `prem_mode` | enum {monthly, semiannual, annual} | monthly |
+| `prem_period` | enum {whole_life} | whole_life (終身払) |
+| `issue_date` | date | — (not carried by the shipped CSV; every model point is new business at `t = 0`) |
+
+`premium` is an **input, not a computed quantity**. No carrier publishes assumed incidence
+rate (*yotei hasseiritsu*, 予定発生率), assumed interest rate (*yotei riritsu*, 予定利率) or
+予定死亡率 for this product, and the regulator confirms there is nothing standard to publish
+for 第三分野 business [R10]; the statement of the method of calculating premiums and reserves
+(*sanshutsu hōhō-sho*, 算出方法書) is a 基礎書類 filed with the 金融庁 and is not public
+[REG-R2]. The ¥11,500
+anchor is the sum of two published specimen rates at male 60, 月払, 終身/終身払 — ¥11,550,
+rounded to the nearest ¥500: **¥5,820**
+for a ¥3,000,000 要介護2以上 lump sum [S6] and **¥5,730** for a ¥600,000 要介護2以上 annuity on the
+5年確定 basis [S6], with a second carrier's **¥5,817** for a ¥3,000,000 要介護3以上 lump sum
+corroborating the first to three yen [S8].
+
+---
+
+## State variables
+
+| Variable | Description | Updated |
+|---|---|---|
+| `pols_if(t)` | In-force probability at the **start** of month `t`, alive, not lapsed, not terminated; `pols_if(0) = 1`. Identically `pols_act(t) + care_w(t)` | monthly |
+| `pols_act(t)` | **Active**: in force and not yet certified at `G_W`. The premium-paying and lapse-exposed population | monthly |
+| `care_w(t)` | In force and has entered 要介護1以上 — waiver running, premium zero, lapse suspended | monthly |
+| `care_l(t)` | In force and has entered 要介護2以上 — the lump sum has been paid to these lives | monthly |
+| `care_n(t)` | In force and has entered 要介護3以上 — the annuity is in payment | monthly |
+| `ann_coh(s, t)` | Survivors at `t` of the cohort that entered `G_N` in month `s`; carries the instalment counter | monthly |
+| `age(t)` | Attained 満年齢 = `x + floor(t / 12)` | annually |
+| `mort_rate(t)`, `mort_rate_care(t)` | Annual healthy and care-state mortality at `age(t)` | lookup |
+| `inc_rate_w/l/n(t)` | Annual entry rate into 要介護1以上 / 要介護2以上 / 要介護3以上 | derived |
+| `lapse_rate_mth(t)` | Monthly lapse, applied to `pols_act` only | lookup |
+| `net_cf(t)` | Net cash flow of month `t`, insurer perspective, **income-positive** | monthly |
+
+**Four absences are product facts, not gaps.** There is **no cash-surrender-value state**.
+Four of the seven carriers publish an outright nil 解約返戻金 and one carries the fact in the
+formal product name [S1] [S2] [S7] [S8], so `cv_pp` does not exist and lapse carries no cash
+flow. There is **no automatic premium loan (*jidō furikae kashitsuke*, 自動振替貸付) state**: with
+no surrender value there is nothing to lend against [S2] [REG-R14]. There is **no death
+benefit**: the contract terminates on death with nothing payable [S1] [S11], so
+`claims_death` does not exist. And there is **no day ledger of any kind** — the chassis's
+`agg_days_dis`, `agg_days_acc` and their 支払限度日数 machinery have no counterpart here.
+
+The three care ledgers are **nested by construction**: `care_n ≤ care_l ≤ care_w ≤ pols_if`
+at every `t`. They are three *marginal* first-entry distributions riding on one survival
+ledger, not three disjoint compartments, so they must never be added together — the
+implementation carries them as cumulative-entry counters and the roll-forward check asserts
+the ordering, not a sum.
+
+---
+
+## Assumption inputs
+
+### (a) Contractual / guaranteed elements (cited; the insurer cannot change them)
+
+| Input | Value | Basis |
+|---|---|---|
+| 介護一時金 | `A_L` = ¥3,000,000, once per contract, on first satisfaction of 要介護2以上; does not terminate the contract | [S1] [S4] [S7] [S12]; threshold **[std]** |
+| 介護年金 | `A_N` = ¥600,000 p.a. in advance from first satisfaction of 要介護3以上, on the annual anniversaries of the 介護年金支払基準日, at most **10** instalments | [S1] [S7] [S10]; threshold and cap **[std]** |
+| Annuity metering | **Survival-tested** — each instalment needs only that the insured be alive on the payment date; recovery does not stop it | [S4] [S7] [S10] [S12]; **[std]** against [S1] |
+| Unpaid lump sum at annuity start | Paid together with the first annuity instalment | [S1] |
+| 保険料払込免除 | From 要介護1以上, plus 高度障害状態 and a listed 身体障害状態 within 180 days of an accident; waived premiums treated as paid | [S1] [S2] [S8]; threshold **[std]** |
+| Company-basis limb | 約款-defined dependency state persisting **180 days** (90 where dementia-defined), insured 満65歳未満 at diagnosis, with the post-65 continuation relief | [S1] [S2] [S4] [S12]; **[std]** |
+| Waiting period | **None** on the care benefits; 180-day 認知症診断責任開始期 on the dementia rider only | [S1] [S2] against [S4] [S5] [S7] |
+| 責任開始期前 rule | Nothing paid where the state results from an illness contracted or an accident occurring before the 責任開始期 | [S1] [S2] |
+| Contract termination | On the 10th annuity instalment, retroactive to that instalment's trigger date; otherwise death, lapse or rescission | [S1] |
+| 解約返戻金 | None at any duration | [S1] [S2] [S7] [S8] |
+| Grace, 月払 | To the last day of the month following the 払込期月; lapse (*shikkō*, 失効) the day after | [S2] |
+| Reinstatement (*fukkatsu*, 復活) | Within **1 year** of lapse, on fresh declaration (*kokuchi*, 告知); the 責任開始期 resets to the 復活日 | [S1] [S2] |
+| 配当金 | None — the chassis is 無配当 | [S1] [S2] [S4]; [REG-R9] |
+
+### (b) Insurer-discretionary current elements
+
+**This class is nearly empty, and its emptiness is the product fact** — the same position as
+`medical`. There is no 契約者配当, so the 三利源 (死差 / 利差 / 費差) framing and the surplus-distribution
+methods of 施行規則 第30条の2 do not attach [REG-R9]; no premium review on the 終身 chassis; no MVA;
+no non-guaranteed charge scale. What remains:
+
+| Input | Snapshot value | Basis |
+|---|---|---|
+| Incidence basis (危険発生率) | The insurer's own, unpublished, in the 算出方法書 | [REG-R2]; the regulator requires a **test**, not a table [R10] [REG-R13] |
+| Right to change base rates (基礎率変更権) | Exists for 第三分野, with a numeric exercise standard that must be disclosed at point of sale; **not modelled** | [R10]; [REG-R39]; **[std scope]** |
+| Adjudication of the company-basis limb | Physician diagnosis against the 約款 definition, which the carrier states differs from the public 要介護認定 standard | [S1] [S2]; not modelled **[std scope]** |
+| Catastrophe proportionality | War exclusion may be waived where the affected lives would not materially change the liability | [S2]; not modelled **[std scope]** |
+
+The 基礎率変更権 is the one discretionary item with real economic content on this product, and it
+is deliberately outside the model: what `jplib` implements is the *capability* the regime
+asks for — an incidence basis parameterized so it can be re-set and re-run [R10] [REG-R15] —
+not the exercise of the right.
+
+### (c) Behavioral / experience assumptions (modeler's view)
+
+**Mortality of healthy lives.** Inherited from the chassis without change. 第三分野標準生命表2018 is
+public, free and machine-readable [REG-R18] [REG-R19], but it is a **valuation** table whose
+margin runs the wrong way for a best estimate on a living-benefit product: it is graduated
+from the *national* 第21回生命表（2010年）rather than insured experience, it **excludes 高度障害**, and
+its risk-theory adjustment is bounded **70% below and 85% above** the unadjusted rate [R9]
+[REG-R20]. Male `q60` on it is **0.00548** against 0.00653 on 生保標準生命表2018（死亡保険用）[R8]
+[REG-R18]. So:
+
+    mort_rate(age) = mort_be_factor × q_third_sector(age, sex),   mort_be_factor = 1.25 [std]
+
+`mort_be_factor` is the reciprocal of 0.80, a round value inside the sourced 70%–85% band
+[REG-R20] — it unwinds the table's stated margin and nothing more — and it is **identical
+to `medical`'s**, because it is the same table read for the same reason.
+`mort_rate_mth(t) = 1 − (1 − mort_rate(age(t)))^(1/12)` **[std]**. The 日本アクチュアリー会 site
+terms restrict reproduction [REG-R21], so `jplib` ships `mort_table.csv` as a **[std]**
+construction — quoted anchor rates joined by a log-linear graduation — whose `provenance`
+column points at [REG-R18] and [REG-R20] on every row, never as a copy.
+
+**Care-state mortality — the differential, and where it comes from.** No impaired-life table
+for the 要介護 state exists in any retrieved source; the 日本アクチュアリー会 publishes a mortality table
+for this class and no morbidity or impaired-life table at all [R8] [REG-R23]. The model
+therefore carries a flat multiple:
+
+    mort_rate_care(age) = k × mort_rate(age),   k = 2.75 [std]
+
+`k` is anchored on two sourced numbers. 平均余命 at age 75 on 第23回完全生命表 is **12.54 years** for a
+male [R13] [REG-R24]; the only quantified duration of care in any retrieved source is the
+household survey's average of **55.0 months (4 years 7 months)** [R14]. On a constant-force
+approximation life expectancy is the reciprocal of the force, so the ratio 12.54 / 4.583 =
+**2.74** is the implied mortality multiple, rounded to 2.75. Both inputs are biased and the
+biases are named rather than netted: the 55.0-month figure surveys people who *provided*
+care, not certified persons, it is truncated (respondents still caring are counted at
+elapsed duration) and it ends on recovery as well as on death — all of which make it **too
+short**, so `k` = 2.75 is if anything **too high**; and 12.54 years is population mortality,
+not healthy-life mortality, which pushes the other way. There is no observed range. Since
+more than 90% of certified 第1号被保険者 are 75 or over [R4], age 75 is the right anchor age for
+the comparison.
+
+`k` is **not** only a post-onset assumption. It feeds back into the derived incidence below,
+and dropping it (setting `k` = 1) cuts lifetime lump-sum claims on the anchor cell by
+**31.0%**. That coupling is the least obvious property of this model.
+
+**Recovery.** The care state is **absorbing in the base run** — `rec_rate` = **0 [std]**.
+This is forced by the sources and it is a real simplification, not a harmless one: the
+statute provides for a 有効期間 and for the grade to move up **or down** at 要介護更新認定 [R1], a
+carrier's own FAQ addresses 「要介護状態が改善された場合」 [S3], and the state-tested annuity design [S1]
+cannot be modelled at all without it. It is carried as a **named input set to zero**, with a
+suggested placeholder of **5% p.a. [std]** when the `annuity_test = state` switch is on. It
+is defensible for the composite because the composite's annuity is survival-tested and one
+carrier says in terms that recovery does not stop payment [S7], and because the lump sum,
+having been paid once, cannot be unpaid [S1].
+
+**What `rec_rate` means, and the known limit of the `state` switch.** `rec_rate` is the rate
+of falling **below the annuity grade `G_N`**, not the rate of returning to health, and it is
+applied to `care_n` alone. A life that recovers therefore leaves the annuity ledger, becomes
+eligible to re-qualify on a new 介護年金支払基準日, and **keeps its 保険料払込免除 for the rest of the
+contract**: it stays in `care_w`, never re-enters `pols_act`, never pays premium again and
+is never again exposed to lapse.
+
+For the modelled step that is contractually **right**. `G_N` = 要介護3 and `G_W` = 要介護1, so a
+downgrade 要介護3 → 要介護2 stops a state-tested annuity while leaving the waiver running, which
+is what the ladder says [S1] [S2] [S8]. What is **not modelled** is recovery below `G_W` —
+the downgrade that would end the waiver, restore the premium and put the life back in the
+lapse-exposed population. There is no published transition matrix between grades in any
+retrieved source, and one rate 
+[… truncated]
+
+=== FORMULA CODE ===
+--- code: space Data (with cell docstrings and comments) ---
+# modelx: pseudo-python
+# This file is part of a modelx model.
+# It can be imported as a Python module, but functions defined herein
+# are model formulas and may not be executable as standard Python.
+
+
+from modelx.serialize.jsonvalues import *
+
+_formula = None
+
+_bases = []
+
+_allow_none = None
+
+_spaces = []
+
+# ---------------------------------------------------------------------------
+# Cells
+
+def input_dir():
+    """The directory holding the input CSVs: the model folder's parent.
+
+    Inputs are *external* files, not data stored inside the model, so the model folder
+    is pure formulas.  The path is resolved at run time from where the model was read,
+    following ``annuallife.TradLife_A``.
+    """
+    return _model.path.parent                                        # noqa: F821
+
+
+def model_point_table():
+    """The model point table, read from *model_point_table.csv*.
+
+    Indexed by ``point_id``.  ``point_id = 1`` is the anchor cell of the technical
+    notes' worked example; the other seven exercise the product's variants, its
+    optional modules and its edge cases.
+    """
+    return pd.read_csv(                                              # noqa: F821
+        input_dir() / model_point_file, index_col="point_id")        # noqa: F821
+
+
+def mort_table():
+    """The mortality rates by sex and attained age, from *mort_table.csv*.
+
+    A **[std] construction** in the shape of 第三分野標準生命表2018 — quoted anchors joined
+    by a log-linear graduation — never a copy of the published table; see the Space
+    docstring.  The rate here is the *table* rate; ``Projection`` applies
+    ``mort_be_factor`` to it to reach a best estimate.  The largest age present for a
+    sex is that sex's terminal age, which is what ``Projection.omega_age()`` reads.
+
+    The ``age`` key is an **attained age**, not a time index: ``Projection`` reads it at
+    ``age(t) = issue_age() + t // 12``.
+    """
+    return pd.read_csv(                                              # noqa: F821
+        input_dir() / mort_table_file,                               # noqa: F821
+        index_col=["sex", "age"])
+
+
+def lapse_table():
+    """The annual lapse rates by policy year, read from *lapse_table.csv*.
+
+    The ``policy_year`` key is a **contractual, 1-based label**, not the model's 0-based
+    time index: the first row, ``policy_year = 1``, is the first policy year and covers
+    policy months ``t = 0 ... 11``.  ``Projection.lapse_rate`` maps the index onto it
+    through ``Projection.policy_year(t) = t // 12 + 1``.
+
+    The last row is the terminal rate: ``Projection.lapse_rate`` caps the policy year
+    at the largest year in the table, so a whole-of-life projection does not run off
+    the end of it.
+    """
+    return pd.read_csv(                                              # noqa: F821
+        input_dir() / lapse_table_file, index_col="policy_year")     # noqa: F821
+
+
+def prevalence_table():
+    """The certification prevalence parameters, read from *prevalence_table.csv*.
+
+    Two sourced 認定率 anchors — 4.3% at ages 65-74 and 31.1% at 75 and over — and the
+    three parameters of the logistic **[std]** fitted through them,
+    ``prev_ceil``, ``prev_beta`` and ``prev_x_mid``.  The anchors are carried for
+    provenance; the model reads the three fitted parameters.
+    """
+    return pd.read_csv(                                              # noqa: F821
+        input_dir() / prevalence_file, index_col="param")            # noqa: F821
+
+
+def grade_share_table():
+    """The grade composition of certified persons, from *grade_share_table.csv*.
+
+    ``share_ge`` is the share of all certified persons at that 要介護/要支援 grade **or
+    above**, so ``care2`` is 0.508 and ``care3`` is 0.340.  The grade keys are ASCII
+    codes for the seven-point certification scale; the model point columns
+    ``grade_lump``, ``grade_annuity`` and ``grade_waiver`` hold them.
+    """
+    return pd.read_csv(                                              # noqa: F821
+        input_dir() / grade_share_file, index_col="grade")           # noqa: F821
+
+
+# ---------------------------------------------------------------------------
+# References
+
+model_point_file = "model_point_table.csv"
+
+mort_table_file = "mort_table.csv"
+
+lapse_table_file = "lapse_table.csv"
+
+prevalence_file = "prevalence_table.csv"
+
+grade_share_file = "grade_share_table.csv"
+
+pd = ("Module", "pandas")
+
+--- code: space Projection (with cell docstrings and comments) ---
+# modelx: pseudo-python
+# This file is part of a modelx model.
+# It can be imported as a Python module, but functions defined herein
+# are model formulas and may not be executable as standard Python.
+
+
+from modelx.serialize.jsonvalues import *
+
+_formula = lambda point_id: None
+
+_bases = []
+
+_allow_none = None
+
+_spaces = []
+
+# ---------------------------------------------------------------------------
+# Cells
+
+# --- the model point ---
+
+def model_point():
+    """The selected model point as a Series."""
+    return data.model_point_table().loc[point_id]                    # noqa: F821
+
+
+def policy_id():
+    """The policy identifier of the selected model point."""
+    return str(model_point()["policy_id"])
+
+
+def issue_age():
+    """x: the 契約年齢, the attained age at the 契約日 with the fraction discarded.
+
+    満年齢 (*man-nenrei*), incremented at each 年単位の契約応当日, which is the basis every
+    carrier in the composite states [S1].  The shipped table is built for a
+    保険年齢方式 (nearest-birthday) basis, so reading it at 満年齢 understates the
+    valuation age by about half a year; the base run accepts the offset **[std]**,
+    exactly as the third-sector chassis does.
+    """
+    return int(model_point()["issue_age"])
+
+
+def sex():
+    """The sex (M / F) of the insured, a rating factor and a mortality table key."""
+    v = model_point()["sex"]
+    if v not in ("M", "F"):
+        raise ValueError("invalid sex")
+    return v
+
+
+def lump_amount():
+    """A_L: the 介護一時金額, paid once per contract on first entry into ``grade_lump``.
+
+    Paying it does **not** terminate the contract [S1] [S4] [S7] [S12].
+    """
+    return float(model_point()["lump_amount"])
+
+
+def annuity_amount():
+    """A_N: the 基準介護年金額, one annual 介護年金 instalment [S1] [S7] [S8] [S10]."""
+    return float(model_point()["annuity_amount"])
+
+
+def grade_lump():
+    """G_L: the certification grade at or above which the lump sum is paid.
+
+    要介護2以上 on the composite, the modal single threshold across the seven carriers
+    and the one whose public base rate is best evidenced **[std]**.
+    """
+    return str(model_point()["grade_lump"])
+
+
+def grade_annuity():
+    """G_N: the certification grade at or above which the 介護年金 starts.
+
+    要介護3以上 on the composite, one grade above the lump sum, which is the tiering
+    three carriers use **[std]**.
+    """
+    return str(model_point()["grade_annuity"])
+
+
+def grade_waiver():
+    """G_W: the certification grade at or above which 保険料払込免除 starts.
+
+    要介護1以上 on the composite — the lowest observed threshold, and **strictly below**
+    both benefit thresholds [S1] [S8] **[std]**.  That ordering is the product fact the
+    model has to get right: it creates a band of lives paying nothing and receiving
+    nothing.
+    """
+    return str(model_point()["grade_waiver"])
+
+
+def annuity_max():
+    """n_A: the maximum number of 介護年金 instalments before the contract is
+    extinguished.
+
+    Ten on the composite: simultaneously one carrier's hard cap [S1] and one of
+    another's published terms [S7], so the cap is evidenced from both sides **[std]**.
+    """
+    return int(model_point()["annuity_max"])
+
+
+def annuity_test():
+    """The annuity metering basis: ``survival`` or ``state``.
+
+    ``survival``
+        each instalment needs only that the insured be alive on the payment date, and
+        recovery does not stop it — four carriers against one [S4] [S7] [S10] [S12],
+        which is what the composite takes **[std]**.
+
+    ``state``
+        the instalment additionally requires the care state to persist, and a life that
+        re-qualifies after a lapse of the state gets a **new** 介護年金支払基準日 and starts
+        again from instalment 1 [S1] [S2].  This is the only consumer of
+        :func:`rec_rate`.
+    """
+    v = model_point()["annuity_test"]
+    if v not in ("survival", "state"):
+        raise ValueError("invalid annuity_test")
+    return v
+
+
+def company_limb():
+    """True where the 約款-defined company-basis trigger limb is written [S1] [S2].
+
+    A dependency state persisting 180 days (90 where dementia-defined), with the
+    insured 満65歳未満 at diagnosis.  It is not modelled as a separate decrement — its
+    only effect here is on :func:`f_age`, because it is what partly backfills the
+    sub-65 restriction on the public limb.
+    """
+    return bool(model_point()["company_limb"])
+
+
+def dementia_rider():
+    """True where the 認知症一時金特約 is attached.  Off on the anchor cell."""
+    return bool(model_point()["dementia_rider"])
+
+
+def dementia_amount():
+    """The 認知症診断一時金 amount of the rider, paid once per contract [S4] [S5] [S7]."""
+    return float(model_point()["dementia_amount"])
+
+
+def mci_fraction():
+    """The 軽度認知障害 (MCI) limb as a fraction of :func:`dementia_amount`.
+
+    10% at both carriers that publish one [S7] [S13] — one of the few genuinely
+    market-wide parameters in this product.  See the Space docstring for why the two
+    limbs are carried as one event.
+    """
+    return float(model_point()["mci_fraction"])
+
+
+def waiting_1y():
+    """True where the 1-year 不担保期間 of the simplified-underwriting design applies.
+
+    Off on the composite, which is fully underwritten [S1] [S7] [S11]; carried as a
+    model point flag because it is the explicit price of three-question simplified
+    underwriting at one carrier [S7].
+    """
+    return bool(model_point()["waiting_1y"])
+
+
+def waiting_mths():
+    """The 不担保期間 in months: 12 where :func:`waiting_1y`, otherwise 0.
+
+    A state arising inside the 不担保期間 is excluded for good rather than deferred, so
+    this zeroes the entry rates in :func:`inc_rate_mth` rather than the claims **[std]**.
+    """
+    return 12 if waiting_1y() else 0
+
+
+def sel_lapse_lambda():
+    """lam: the anti-selective lapse loading on *incidence*, zero in the base run.
+
+    A model point column rather than a Space Reference, so that one shipped point can
+    exercise the module while the rest of the table stays on the notes' base basis.
+    No Japanese selective-lapse evidence was retrieved; the level is a **[std]**
+    placeholder identical to the third-sector chassis's.
+    """
+    return float(model_point()["sel_lapse_lambda"])
+
+
+def rec_rate():
+    """The annual rate of falling **below the annuity grade** ``G_N``; zero in the base run.
+
+    Not a recovery-to-health rate.  It is applied to :func:`care_n` alone, so a life that
+    recovers leaves the annuity ledger and may re-qualify on a new 介護年金支払基準日, but
+    **keeps its 保険料払込免除 for the rest of the contract**: it stays in :func:`care_w`,
+    never re-enters :func:`pols_act`, never resumes premium and is never again exposed to
+    lapse.
+
+    For the step modelled that is right — ``G_W`` = 要介護1 is two grades below ``G_N`` =
+    要介護3, so a 要介護3 -> 要介護2 downgrade stops a state-tested annuity and leaves the
+    waiver running [S1] [S2] [S8].  Recovery *below* ``G_W``, which would end the waiver
+    and restore the premium, is **not modelled**: no retrieved source publishes a
+    transition matrix between grades and one rate cannot carry two thresholds, so the
+    model implements the threshold it can evidence and names the other as a gap
+    **[std scope]**.  Under ``annuity_test = "state"`` with a non-zero rate, premium
+    income is therefore a **lower** bound and the waived band an upper bound: :func:`pols_act`
+    is bit-identical to the ``rec_rate`` = 0 run while :func:`care_n` is materially smaller.
+    The only route by which recovery reaches :func:`care_w` is the ten-payment cap, which it
+    moves **upward** — a recovered life takes no tenth instalment, so :func:`pols_term`
+    extinguishes fewer contracts.
+
+    The care state is absorbing in the base run.  That is forced by the sources and it
+    is a real simplification, not a harmless one — the statute provides for the grade to
+    move up *or down* at 要介護更新認定 [R1] and a carrier's own FAQ addresses recovery
+    [S3] — so it is carried as a **named input set to zero** rather than omitted.
+
+    Consumed **only** by the ``state`` annuity test: on the composite's survival-tested
+    annuity a recovery does not stop payment [S7] and a paid lump sum cannot be unpaid
+    [S1], so recovery has nothing to act on.  Returning zero on the survival test is
+    what makes that explicit.
+    """
+    return float(model_point()["rec_rate"]) if annuity_test() == "state" else 0.0
+
+
+def rec_rate_mth():
+    """The monthly recovery rate, ``1 - (1 - rec_rate())^(1/12)`` **[std]**."""
+    return 1.0 - (1.0 - rec_rate()) ** (1.0 / 12.0)
+
+
+def premium_mth_pp():
+    """P: the level monthly office premium per policy, a model point **input**.
+
+    Not a computed quantity.  No carrier publishes 予定発生率, 予定利率 or 予定死亡率 for
+    this product, the regulator confirms there is nothing standard to publish for
+    第三分野 business [R10], and the 算出方法書 is a 基礎書類 filed with the 金融庁 and is not
+    public [REG-R2].  The anchor cell's ¥11,500 is the rounded sum of two published
+    specimen rates at male 60, 月払, 終身/終身払 [S6] [S8] **[std]**.
+    """
+    return float(model_point()["premium"])
+
+
+def prem_mode():
+    """The 払込回数: monthly on the composite, which is why the grid is monthly [S1]."""
+    return str(model_point()["prem_mode"])
+
+
+def prem_period_type():
+    """The 保険料払込期間 as a **category**: 終身払 (whole of life) on every carrier here.
+
+    Named ``*_type`` because it returns a category and not a duration: the library-wide
+    ``prem_period`` is a number of the model's own grid units, and this product has no
+    such number — 終身払 runs to the terminal age of the table, which is what
+    :func:`proj_len` computes.  The model point column keeps the name ``prem_period``.
+    """
+    v = model_point()["prem_period"]
+    if v != "whole_life":
+        raise ValueError("only 終身払 is in scope")
+    return v
+
+
+# --- the timeline ---
+
+def omega_age():
+    """The terminal age of the mortality table for this life's sex.
+
+    Read from the shipped table rather than hard-coded: 116 for males and 118 for
+    females on 第三分野標準生命表2018 [REG-R18] [REG-R20], and whatever a replacement table
+    carries after that.  The table's last row for a sex has ``mort_rate = 1``.
+    """
+    tbl = data.mort_table()                                          # noqa: F821
+    return int(max(a for (s, a) in tbl.index if s == sex()))
+
+
+def proj_len():
+    """The number of projected policy months, ``12 (omega_age() - issue_age() + 1)``.
+
+    A **row count**, and so the frame's exclusive end: the frame is ``range(proj_len())``,
+    the first month is ``t = 0``, the last is ``t = proj_len() - 1``, and
+    ``len(result_cf()) == proj_len()``.
+
+    684 for the anchor cell.  Cover and premiums are both whole of life [S1] [S4] [S7]
+    [S8] [S10] [S11], so nothing but the table ends the projection: there is no
+    maturity, no maturity benefit and no renewal.
+    """
+    return 12 * (omega_age() - issue_age() + 1)
+
+
+def age(t):
+    """age(t): the attained 満年齢 in policy month t, ``x + floor(t / 12)``.
+
+    ``t`` is 0-based, so ``age(0) = issue_age()``: the first projected month is the
+    first month of the contract and the age steps at each 年単位の契約応当日, ``t = 12``,
+    ``24``, and so on.
+    """
+    return issue_age() + t // 12
+
+
+def policy_year(t):
+    """y(t): the policy year of month t, ``floor(t / 12) + 1``.
+
+    The **contractual, 1-based label**, derived from the 0-based index and never the
+    index itself: month ``t = 0`` sits in policy year 1 and ``t = 12`` opens policy
+    year 2.  It exists because one schedule is keyed by that label and must be looked up
+    through it: the ``policy_year`` key of *lapse_table.csv*, read by :func:`lapse_rate`.
+    The contract's other policy-year boundary — the renewal commission that starts in
+    policy year 2 — is written directly on the 0-based index as ``t >= 12``
+    (:func:`commissions`), which is the same condition as ``policy_year(t) >= 2``.
+    """
+    return t // 12 + 1
+
+
+# --- mortality ---
+
+def mort_rate_base(t):
+    """The mortality table rate at ``age(t)``, before ``mort_be_factor``.
+
+    A **[std]** construction in the shape of 第三分野標準生命表2018 — quoted anchors joined by
+    a log-linear graduation — rather than a copy of it; see :mod:`~.LTC_JP_S.Data`.
+    """
+    return float(data.mort_table().loc[(sex(), age(t)), "mort_rate"])  # noqa: F821
+
+
+def mort_rate(t):
+    """The best-estimate annual mortality of a healthy life at ``age(t)``.
+
+    ``mort_be_factor x q_third_sector(age, sex)``, capped at 1.  The table is a **valuation**
+    table whose margin runs the wrong way for a best estimate on a living-benefit
+    product: it is graduated from a national life table rather than insured experience,
+    it excludes 高度障害, and its risk-theory adjustment is bounded 70% below and 85%
+    above the unadjusted rate [R9] [REG-R20].  ``mort_be_factor = 1.25`` is the reciprocal of
+    0.80, a round value inside that sourced band — it unwinds the table's stated margin
+    and nothing more **[std]** — and is identical to the third-sector chassis's, because
+    it is the same table read for the same reason.
+    """
+    return min(1.0, mort_be_factor * mort_rate_base(t))                    # noqa: F821
+
+
+def mort_rate_mth(t):
+    """q_H(t): monthly healthy mortality, ``1 - (1 - mort_rate(t))^(1/12)`` **[std]**."""
+    return 1.0 - (1.0 - mort_rate(t)) ** (1.0 / 12.0)
+
+
+def mort_rate_care(t):
+    """The annual mortality of a life in the care state at ``age(t)``.
+
+    ``k x mort_rate(t)`` with ``k = care_mort_mult = 2.75``, capped at 1.  No
+    impaired-life table for the 要介護 state exists in any retrieved source, so the
+    multiple is anchored on two sourced numbers instead: 平均余命 at age 75 on
+    第23回完全生命表 is 12.54 years for a male [R13] [REG-R24], and the only quantified
+    duration of care in any retrieved source is a household survey's average of 55.0
+    months [R14].  On a constant-force approximation life expectancy is the reciprocal
+    of the force, so 12.54 / 4.583 = 2.74, rounded to 2.75 **[std]**.  Both inputs are
+    biased and the biases are named rather than netted; there is no observed range.
+
+    On the shipped table ``k x mort_rate`` first exceeds 1 at male age 105 and female age
+    111, so the cap binds from there, where the surviving block is negligible **[std]**.
+
+    ``k`` is **not** only a post-onset assumption: it is also the second term of the
+    incidence identity in :func:`inc_rate`, and dropping it cuts lifetime lump-sum
+    claims on the anchor cell by about 31%.  That coupling is the least obvious property
+    of this model.
+    """
+    return min(1.0, care_mort_mult * mort_rate(t))                   # noqa: F821
+
+
+def mort_rate_care_mth(t):
+    """q_C(t): monthly care-state mortality, from :func:`mort_rate_care` **[std]**."""
+    return 1.0 - (1.0 - mort_rate_care(t)) ** (1.0 / 12.0)
+
+
+# --- lapse ---
+
+def lapse_rate(t):
+    """The annual lapse rate in the policy year of month t, from *lapse_table.csv*.
+
+    The file's key column is ``policy_year``, a **contractual 1-based label** rather
+    than the model's time index, so it is read at ``policy_year(t) = t // 12 + 1``: the
+    first twelve months, ``t = 0 ... 11``, take the table's ``policy_year = 1`` row.
+    The policy year is capped at the last year in the table, which carries the terminal
+    rate — a whole-of-life projection would otherwise run off the end of it.  The only
+    published industry-wide persistency figure in Japan is a 5.6% p.a. 解約・失効率 on
+    個人保険 measured on opening in-force sum assured [REG-R31], and no Japanese
+    durational curve is public, so the shape is a **[std]** standardization anchored to
+    that single number.
+    """
+    tbl = data.lapse_table()                                         # noqa: F821
+    y = min(policy_year(t), int(max(tbl.index)))
+    return float(tbl.loc[y, "lapse_rate"])
+
+
+def lapse_rate_mth(t):
+    """w(t): the monthly lapse rate, ``1 - (1 - lapse_rate(t))^(1/12)`` **[std]**.
+
+    Applied to :func:`pols_act` only — see the Space docstring.
+    """
+    return 1.0 - (1.0 - lapse_rate(t)) ** (1.0 / 12.0)
+
+
+def lapse_cum(t):
+    """w_cum(t): the proportion of the original cohort lapsed before month t.
+
+    A proportion of the *original* cohort, not a running total of :func:`lapse_rate`,
+    and it drives a loading on **incidence** rather than on mortality — see
+    :func:`sel_lapse_factor`.
+    """
+    if t <= 0:
+        return 0.0
+    return lapse_cum(t - 1) + pols_lapse(t - 1)
+
+
+def sel_lapse_factor(t):
+    """The anti-selective lapse loading on incidence; 1.0 in the base run.
+
+    ``1 + lam max(0, w_cum(t) - w_ref)`` with ``w_ref = sel_lapse_ref = 0.20`` and
+    ``lam = sel_lapse_lambda()`` **[std]**.  Healthy lives lapse first, so the persisting
+    block is progressively impaired on the *incidence* basis — the opposite direction
+    from a death-benefit product, where the same mechanism loads mortality.  No Japanese
+    selective-lapse evidence was retrieved.
+    """
+    return 1.0 + sel_lapse_lambda() * max(0.0, lapse_cum(t) - sel_lapse_ref)  # noqa: F821
+
+
+# --- the morbidity basis ---
+
+def prev_param(name):
+    """One parameter of the certification prevalence logistic, from the input table.
+
+    ``prev_ceil``, ``prev_beta`` and ``prev_x_mid`` are the fitted **[std]**
+    parameters; the file also carries the two sourced 認定率 anchors they were pinned to,
+    4.3% at ages 65-74 and 31.1% at 75 and over [R4] [R5] [REG-R30].
+    """
+    return float(data.prevalence_table().loc[name, "value"])         # noqa: F821
+
+
+def grade_share(grade):
+    """s_G: the share of all certified persons at ``grade`` **or above**.
+
+    0.715 at 要介護1以上, 0.508 at 要介護2以上 and 0.340 at 要介護3以上, from the published
+    grade composition [R4] [REG-R30].  Holding the shares constant across ages is a
+    standardization with a known direction of error: severity composition worsens with
+    age, so the model **understates** 要介護3以上 prevalence at old ages and overstates it
+    at young ones.  The published composition is a single all-ages figure, so no
+    observed range exists **[std]**.
+    """
+    return float(data.grade_share_table().loc[grade, "share_ge"])    # noqa: F821
+
+
+def prev_rate(t):
+    """prev(x): the all-grade certification prevalence at ``age(t)``.
+
+    A logistic in attained age **[std]**,
+    ``prev_ceil / (1 + exp(-beta (x - x_mid)))``, pinned to the two sourced 認定率 at
+    representative ages 70 and 82 [R4] [R5] [REG-R30].  Only two age-banded rates were
+    retrieved; the five-year-band rates that a finer basis wants sit in an unfetched
+    e-Stat release of the same statistic [REG-R33].
+
+    Read the fitted tail as an upper bound on the gradient: because ``prev`` is convex
+    over the 75+ band, pinning at the population mean age assigns the band average to
+    too young an age and therefore **overstates** ``beta``.
+
+    **Nothing above age 82 is sourced, and that is where the claims are.**  The logistic
+    has three parameters and two anchors, so one degree of freedom is unidentified — and
+    the free one, ``prev_ceil`` = 0.95 **[std]**, is the one that sets the tail.
+    ``prev(90) = 0.662`` and ``prev(100) = 0.894`` are extrapolations, not fitted values,
+    and 40.2% of the anchor cell's lifetime benefit outgo (74.7% at issue age 79) falls
+    at attained age 83 or over.  That makes the tail a first-order model risk rather than
+    a detail of the fit; ``technical-notes.md`` carries the sensitivity and the shipped
+    tests pin both rates.
+    """
+    ceil = prev_param("prev_ceil")
+    beta = prev_param("prev_beta")
+    x_mid = prev_param("prev_x_mid")
+    return ceil / (1.0 + math.exp(-beta * (age(t) - x_mid)))         # noqa: F821
+
+
+def prev_slope(t):
+    """prev'(x): the derivative of :func:`prev_rate` in age, a rate per year.
+
+    The **analytic** derivative of the logistic,
+    ``beta prev (1 - prev / prev_ceil)``, not a difference quotient: it is one of the
+    two terms of the incidence identity and a numerical derivative would put noise
+    straight into the claim rate.
+    """
+    ceil = prev_param("prev_ceil")
+    beta = prev_param("prev_beta")
+    p = prev_rate(t)
+    return beta * p * (1.0 - p / ceil)
+
+
+def prev_grade(t, grade):
+    """prev_G(x): the prevalence of certification at ``grade`` or above at ``age(t)``.
+
+    ``s_G x prev(x)`` — a dimensionless **proportion of a population**, never a rate.
+    """
+    return grade_share(grade) * prev_rate(t)
+
+
+def f_age(t):
+    """f_age(x): the sub-65 特定疾病 gate on the entry rates **[std]**.
+
+    Below 65 the public limb fires only where the care state arises from one of the 16
+    特定疾病 listed in 介護保険法施行令 第2条 [R1] [R3], and the company-basis limb that partly
+    fills the hole is restricted to lives 満65歳未満 [S1] [S4] [S12].  So the gate is
+    0.20 below 65 with the company limb written and 0.05 without it, 1.00 at 65 and
+    over.
+
+    ``f_sub65 = 0.20`` is a standardization with a weak anchor and is named as such:
+    第2号被保険者 are 1.85% of all certified persons [R4], but the 第2号被保険者 denominator
+    was not retrieved so no rate can be computed, and the factor is set well above 1.85%
+    because the company-basis limb backfills part of the restriction.  There is **no
+    observed range**.  The gate produces a step of about 6.1x in incidence between age
+    64 and age 65, which is a real feature of the product and not an artefact to smooth
+    away.
+    """
+    if age(t) >= sub65_age:                                          # noqa: F821
+        return 1.0
+    return f_sub65 if company_limb() else f_sub65_no_limb            # noqa: F821
+
+
+def inc_rate(t, grade):
+    """i_G(x): the annual rate of first entry into ``grade`` or above at ``age(t)``.
+
+    The two-term prevalence-to-incidence identity, gated below 65:
+
+        i_G(x) = f_age(x) [ prev_G'(x) / (1 - prev_G(x))
+                            + prev_G(x) (mu_C(x) - mu_H(x)) ]
+
+    with ``mu_C - mu_H = (k - 1) mort_rate(x)``.  **The second term is not a
+    refinement**: a rising prevalence understates incidence because the certified
+    population is being drained by its own excess mortality, and on the anchor basis the
+    mortality term is 5.8% of ``i_L`` at age 60 and a much larger share at the ages
+    where claims actually happen.
+
+    The conversion rests on a **stationary-population assumption [std]**: the
+    cross-sectional 認定率 by age is read as the prevalence path a cohort will follow.
+    Certified persons have grown roughly 2.8-fold in the 23 years since the scheme began
+    [R16], so the cross-section is *not* a cohort path; the assumption is stated rather
+    than hidden.
+    """
+    pg = prev_grade(t, grade)
+    slope_term = grade_share(grade) * prev_slope(t) / (1.0 - pg)
+    mort_term = pg * (care_mort_mult - 1.0) * mort_rate(t)           # noqa: F821
+    return f_age(t) * (slope_term + mort_term)
+
+
+def inc_rate_mth(t, grade):
+    """The monthly rate of first entry into ``grade`` or above, ``i_G(x) / 12`` **[std]**.
+
+    Uniform within the policy year, exactly as the third-sector chassis treats its
+    incidence.  Loaded by :func:`sel_lapse_factor`, which is 1.0 in the base run, and
+    zero inside the 不担保期間 of :func:`waiting_mths`.
+    """
+    if t < waiting_mths():
+        return 0.0
+    return inc_rate(t, grade) / 12.0 * sel_lapse_factor(t)
+
+
+def inc_rate_w(t):
+    """i_W: the annual rate of entry into the waiver grade ``G_W`` at ``age(t)``."""
+    return inc_rate(t, grade_waiver())
+
+
+def inc_rate_l(t):
+    """i_L: the annual rate of entry into the lump-sum grade ``G_L`` at ``age(t)``."""
+    return inc_rate(t, grade_lump())
+
+
+def inc_rate_n(t):
+    """i_N: the annual rate of entry into the annuity grade ``G_N`` at ``age(t)``."""
+    return inc_rate(t, grade_annuity())
+
+
+def inc_rate_w_mth(t):
+    """i_W_m: the monthly rate of entry into the waiver grade in month t."""
+    return inc_rate_mth(t, grade_waiver())
+
+
+def inc_rate_l_mth(t):
+    """i_L_m: the monthly rate of entry into the lump-sum grade in month t."""
+    return inc_rate_mth(t, grade_lump())
+
+
+def inc_rate_n_mth(t):
+    """i_N_m: the monthly rate of entry into the annuity grade in month t."""
+    return inc_rate_mth(t, grade_annuity())
+
+
+# --- the three-state chain ---
+
+def pols_act(t):
+    """act(t): the **active** population at the start of month t.
+
+    In force and not yet certified at ``G_W``: the premium-paying and lapse-exposed
+    population.  ``act(0) = 1``, then
+
+        act(t+1) = ( act(t) - n_W(t) ) (1 - q_H(t)) (1 - w(t))
+
+    Care-state lives are not here: they carry mortality only.
+    """
+    if t <= 0:
+        return 1.0 if t == 0 else 0.0
+    prev_t = t - 1
+    return ((pols_act(prev_t) - pols_entry_w(prev_t))
+            * (1.0 - mort_rate_mth(prev_t))
+            * (1.0 - lapse_rate_mth(prev_t)))
+
+
+def care_w(t):
+    """care_w(t): in force and entered ``G_W`` — waiver running, premium zero.
+
+    ``care_w(0) = 0``, then
+
+        care_w(t+1) = ( care_w(t) + n_W(t) ) (1 - q_C(t)) - term(t)
+
+    Lapse is suspended for these lives: with the premium waived and treated as paid on
+    each 払込期月の契約応当日 [S1] [S2] there is no premium to miss, and with no 解約返戻金
+    there is nothing to surrender for.
+
+    :func:`rec_rate` does **not** act on this ledger, under either annuity test.  It is
+    the rate of falling below ``G_N``, two grades above ``G_W``, so a life it moves keeps
+    its waiver for life; see :func:`rec_rate` for why the second threshold is not
+    modelled and which way that biases premium income.
+    """
+    if t <= 0:
+        return 0.0
+    prev_t = t - 1
+    return ((care_w(prev_t) + pols_entry_w(prev_t))
+            * (1.0 - mort_rate_care_mth(prev_t))
+            - pols_term(prev_t))
+
+
+def care_l(t):
+    """care_l(t): in force and entered ``G_L`` — the lump sum has been paid.
+
+    A cumulative first-entry counter, not a compartment: it is nested inside
+    :func:`care_w`, never added to it.
+    """
+    if t <= 0:
+        return 0.0
+    prev_t = t - 1
+    return ((care_l(prev_t) + pols_entry_l(prev_t))
+            * (1.0 - mort_rate_care_mth(prev_t))
+            - pols_term(prev_t))
+
+
+def care_n(t):
+    """care_n(t): in force and entered ``G_N`` — the 介護年金 is in payment.
+
+    Carries the recovery decrement under the ``state`` annuity test and nothing extra
+    under the ``survival`` test, so that a recovered life falls back into the pool
+    :func:`pols_entry_n` draws from and can re-qualify on a **new** 介護年金支払基準日.
+    """
+    if t <= 0:
+        return 0.0
+    prev_t = t - 1
+    return ((care_n(prev_t) + pols_entry_n(prev_t))
+            * (1.0 - mort_rate_care_mth(prev_t))
+            * (1.0 - rec_rate_mth())
+            - pols_term(prev_t))
+
+
+def pols_if(t):
+    """l(t): the number of policies in force at the **start** of policy month t.
+
+    ``pols_act(t) + care_w(t)``: alive, not lapsed and not extinguished by the annuity
+    cap, whether or not the premium is being waived.  Every model point is new business
+    at ``t = 0``, so ``pols_if(0) = 1``.  This is the weight on every cash flow of the
+    same ``result_cf()`` row.
+
+    Defined one step past the frame, at ``t = proj_len()``, because that is the
+    closing state of the last projected month, read by :func:`pols_if_at` as
+    ``"AFT_DECR"`` and by :func:`check_pols_roll_fwd_resid`; it is zero there, the
+    terminal age carrying ``mort_rate == 1``.  Zero again for every ``t`` beyond it and
+    for ``t < 0``.
+    """
+    if t < 0 or t > proj_len():
+        return 0.0
+    return pols_act(t) + care_w(t)
+
+
+def pols_if_at(t, timing):
+    """The number of policies in force at a point inside policy month t.
+
+    ``"BEF_DECR"``
+        l(t), the start of the month, before any decrement; the same number as
+        :func:`pols_if` and the weight on that month's cash flows.
+
+    ``"BEF_LAPSE"``
+        after care incidence and mortality, before lapse — the notes' processing order
+        is incidence, then mortality, then lapse **[std order]** — so this is the
+        population lapses are taken from, plus the care lives that are not exposed to
+        them.
+
+    ``"AFT_DECR"``
+        l(t+1), the end-of-month state, after lapse and after the benefit-driven
+        termination.
+    """
+    if timing == "BEF_DECR":
+        return pols_if(t)
+    if timing == "BEF_LAPSE":
+        return ((pols_act(t) - pols_entry_w(t)) * (1.0 - mort_rate_mth(t))
+                + (care_w(t) + pols_entry_w(t)) * (1.0 - mort_rate_care_mth(t)))
+    if timing == "AFT_DECR":
+        return pols_if(t + 1)
+    raise ValueError("invalid timing")
+
+
+def pols_entry_w(t):
+    """n_W(t): expected entrants into ``G_W`` in month t, from the active population.
+
+    ``act(t) i_W_m(t)``.  Drawn from :func:`pols_act` alone, because a life already
+    certified at ``G_W`` cannot enter it again.
+    """
+    return pols_act(t) * inc_rate_w_mth(t)
+
+
+def pols_entry_l(t):
+    """n_L(t): expected entrants into ``G_L`` in month t.
+
+    ``(pols_if(t) - care_l(t)) i_L_m(t)``.  Drawn from **everyone in force who has not
+    yet reached that grade**, which includes lives already on waiver: progression up the
+    ladder is the dominant route into the higher grades, not direct entry from health.
+    """
+    return (pols_if(t) - care_l(t)) * inc_rate_l_mth(t)
+
+
+def pols_entry_n(t):
+    """n_N(t): expected entrants into ``G_N`` in month t, and the annuity cohort of t.
+
+    ``(pols_if(t) - care_n(t)) i_N_m(t)``.  This cohort is paid its first instalment
+    **immediately**, in the month of entry: see :func:`ann_count`.
+    """
+    return (pols_if(t) - care_n(t)) * inc_rate_n_mth(t)
+
+
+def pols_death(t):
+    """Expected deaths in month t, across both the active and the care populations.
+
+    Active lives carry ``q_H``, care lives ``q_C``, both applied after the month's care
+    incidence.  Death pays **nothing**: the contract terminates with no 死亡保険金 [S1]
+    [S11], which is why there is no ``claims_death`` cells anywhere in this model.
+    """
+    return ((pols_act(t) - pols_entry_w(t)) * mort_rate_mth(t)
+            + (care_w(t) + pols_entry_w(t)) * mort_rate_care_mth(t))
+
+
+def pols_lapse(t):
+    """Lapses at the end of month t, from the survivors of mortality in ``pols_act``.
+
+    Pays **nothing** — there is no 解約返戻金 at any duration [S1] [S2] [S7] [S8] — so
+    this moves :func:`pols_if` and nothing else.  Lives on waiver are not exposed.
+    """
+    return ((pols_act(t) - pols_entry_w(t)) * (1.0 - mort_rate_mth(t))
+            * lapse_rate_mth(t))
+
+
+def pols_term(t):
+    """term(t): lives extinguished by taking their last permitted annuity instalment.
+
+    The cohort that entered ``G_N`` in month ``t - 12 (n_A - 1)`` and has survived to
+    ``t``.  It is removed from :func:`care_n`, :func:`care_l`, :func:`care_w` and hence
+    from :func:`pols_if` — the retroactive extinction of the contract on the tenth
+    instalment [S1], expressed on a monthly grid.
+
+    On the anchor cell the cap **binds**: about 15% of entrants reach the tenth
+    instalment.  Do not carry the ``medical`` chassis's intuition across, where the 通算
+    day ledger never binds on the expectation.
+    """
+    s = t - 12 * (annuity_max() - 1)
+    if s < 0:
+        return 0.0
+    return pols_entry_n(s) * care_surv(s, t)
+
+
+def care_surv(s, t):
+    """S_C(s, t): survival in the care state from month s to month t.
+
+    The **partial product** of ``(1 - q_C(u))`` over ``u = s ... t-1``, times
+    ``(1 - rec_rate_mth())`` per month under the ``state`` annuity test.  Computed as a
+    partial product and never as a ratio ``SC(t) / SC(s)`` of cumulative products:
+    ``q_C`` reaches 1 at the terminal age, so a cumulative product underflows to zero
+    and the ratio form divides by zero exactly where the tail of this liability lives.
+    """
+    if t <= s:
+        return 1.0
+    return (care_surv(s, t - 1)
+            * (1.0 - mort_rate_care_mth(t - 1))
+            * (1.0 - rec_rate_mth()))
+
+
+def ann_count(t):
+    """The expected number of 介護年金 instalments falling due in month t.
+
+    Instalments fall on the annual anniversaries of the 介護年金支払基準日, so the cohort
+    entering in month ``s`` is paid in months ``s, s+12, ..., s+12(n_A - 1)`` while it
+    survives [S1] [S7]:
+
+        ann_count(t) = sum over j = 0 ... n_A-1 of  n_N(t - 12j) S_C(t - 12j, t)
+
+    The ``j = 0`` term is :func:`pols_entry_n` itself: **payment in advance, on the
+    entry date**.  Deferring the first instalment by a year would remove roughly a tenth
+    of the annuity liability and misdate all of it.
+    """
+    total = 0.0
+    for j in range(annuity_max()):
+        s = t - 12 * j
+        if s < 0:
+            continue
+        total += pols_entry_n(s) * care_surv(s, t)
+    return total
+
+
+# --- the dementia rider, off in the base run ---
+
+def dem_inc_rate_mth(t):
+    """The monthly rate of a first 器質性認知症 diagnosis under the rider **[std]**.
+
+    ``dementia_share`` of the entry rate into the lump-sum grade, zero before the
+    ``dementia_wait_mths`` 認知症診断責任開始期 [S4] [S5] and zero when the rider is not
+    attached.  **No published dementia incidence basis appears in any retrieved
+    source**, so both the share and the waiting period are placeholders in the shape of
+    such a basis, exactly as the reference libraries treat an unsourced rider incidence.
+    There is no observed range.
+    """
+    if not dementia_rider() or t < dementia_wait_mths:               # noqa: F821
+        return 0.0
+    return dementia_share * inc_rate_l_mth(t)                        # noqa: F821
+
+
+def care_dem(t):
+    """In force and already paid the rider's 認知症 benefit; a first-event counter.
+
+    Once only per contract [S4] [S5] [S7] [S13].  Carried on the care-state mortality
+    basis, like the three care ledgers, and held at or below :func:`pols_if` so that
+    :func:`pols_entry_dem` always draws from a non-negative pool: the rider's incidence
+    is unrelated to the annuity cohort that drives :func:`pols_term`, so the ledger has
+    no other claim on the terminated lives **[std]**.
+    """
+    if t <= 0 or not dementia_rider():
+        return 0.0
+    prev_t = t - 1
+    carried = ((care_dem(prev_t) + pols_entry_dem(prev_t))
+               * (1.0 - mort_rate_care_mth(prev_t)))
+    return min(pols_if(t), carried)
+
+
+def pols_entry_dem(t):
+    """Expected first 認知症 diagnoses under the rider in month t.
+
+    ``(pols_if(t) - care_dem(t)) x dem_inc_rate_mth(t)``.  Zero on every model point
+    but 6.
+    """
+    return (pols_if(t) - care_dem(t)) * dem_inc_rate_mth(t)
+
+
+# --- cash flows ---
+
+def premiums(t):
+    """Premium income at the start of month t: ``P x pols_act(t)``.
+
+    **Not** ``P x pols_if(t)``.  The waiver fires two grades below the annuity and one
+    below the lump sum, so a band of lives pays nothing and receives nothing; charging
+    premium to the whole in-force block overstates lifetime premium income by about 5.9%
+    on the anchor cell, and at age 85 the band on waiver is about 30% of the block.
+    """
+    return premium_mth_pp() * pols_act(t)
+
+
+def claims(t, kind=None):
+    """Benefit outgo at the end of month t, by ``kind``.
+
+    ``"LUMP"``
+        ``A_L n_L(t)``: the 介護一時金, once per contract on first entry into ``G_L``.
+        Paying it does not terminate the contract [S1] [S4] [S7] [S12].
+
+    ``"ANNUITY"``
+        A **living** benefit, paid on survival in the certified care state and stopped by
+        death: ``A_N ann_count(t)``, the 介護年金, in advance, capped at ``n_A``
+        instalments.  The column name ``claims_annuity`` describes the benefit's *form*,
+        a stream of instalments, not its contingency; in ``IncomeTerm_JP_S`` the same
+        name is a **death** benefit, so the contingency is stated here rather than
+        inferred from the name.
+        Where the annuity triggers before the lump sum has been paid, the unpaid lump
+        sum is paid together with the first instalment [S1]; on the expectation the
+        nesting of the ledgers already delivers that, since ``care_n <= care_l``.
+
+    ``"DEMENTIA"``
+        the 認知症一時金特約, ``(1 + mci_fraction) x dementia_amount`` per first
+        diagnosis.  Zero unless the rider is attached; see the Space docstring for why
+        the MCI limb and the dementia limb are carried as one event.
+
+    ``"LAPSE"``
+        identically **zero**, and published rather than dropped.  There is no 解約返戻金
+        at any duration [S1] [S2] [S7] [S8], so a lapse pays nothing — the zero is the
+        product fact.
+
+    With no ``kind`` the total of the three benefit limbs.
+    """
+    if kind is None:
+        return (claims(t, "LUMP") + claims(t, "ANNUITY")
+                + claims(t, "DEMENTIA"))
+    if kind == "LUMP":
+        return lump_amount() * pols_entry_l(t)
+    if kind == "ANNUITY":
+        return annuity_amount() * ann_count(t)
+    if kind == "DEMENTIA":
+        return (1.0 + mci_fraction()) * dementia_amount() * pols_entry_dem(t)
+    if kind == "LAPSE":
+        return 0.0
+    raise ValueError("invalid kind")
+
+
+def claim_expenses(t):
+    """ec x (n_L(t) + ann_count(t)): the claim-handling expense of month t **[std]**.
+
+    ¥5,000 per claim event — the lump sum, and **each** annuity instalment — raised from
+    the third-sector chassis's ¥3,000 because a care claim requires verification of a
+    municipal certification the insurer does not control, or adjudication of a 180-day
+    persistence test against a 約款 definition the carrier itself says differs from the
+    public standard [S1] [S2], and every annuity instalment carries an annual survival
+    check [S1] [S7].  Uninflated.  The rider's diagnoses are charged the same fee, which
+    leaves the figure identical to the notes' whenever the rider is off.
+    """
+    return expense_claim * (pols_entry_l(t) + ann_count(t)           # noqa: F821
+                            + pols_entry_dem(t))
+
+
+def inflation_factor(t):
+    """The expense inflation factor in month t: ``(1 + pi)^floor(t/12)`` **[std]**.
+
+    1.0% p.a. flat, stepping at each 年単位の契約応当日 rather than monthly.
+    """
+    return (1.0 + inflation_rate) ** (t // 12)                       # noqa: F821
+
+
+def expenses(t):
+    """E0 and e(t): **acquisition and maintenance** expense in month t **[std]**.
+
+    ¥20,000 acquisition per policy at ``t = 0``, then ¥250 per policy per month
+    inflating at 1.0% p.a.  Maintenance is charged on :func:`pols_if`, **including lives
+    on waiver**: the policy is still administered when nobody is paying for it.
+
+    The claim-handling expense is **not** here.  It is a separate cells,
+    :func:`claim_expenses`, deducted on its own line in :func:`net_cf` and published in
+    its own ``claim_expenses`` column of :func:`result_cf`, which is what ``expenses``
+    means everywhere in this library.  ``technical-notes.md`` prints the two **combined**
+    in its worked-example ``expenses`` column and in its year-1 total — so the notes'
+    ¥20,250.09 at ``t = 0`` is ``expenses(0) + claim_expenses(0)``, and the notes say so
+    at the table.
+    """
+    acq = expense_acq if t == 0 else 0.0                             # noqa: F821
+    return acq + expense_maint * inflation_factor(t) * pols_if(t)    # noqa: F821
+
+
+def comm_init_pp():
+    """c0: initial commission per policy issued, ``1.5 x 12 P`` **[std]**.
+
+    ¥207,000 on the anchor cell, paid upfront at ``t = 0``.  With the acquisition
+    expense this is what produces the deep new business strain of the worked example's
+    first row.
+    """
+    return comm_init_rate * 12.0 * premium_mth_pp()                      # noqa: F821
+
+
+def commissions(t):
+    """Commission outgo in month t **[std]**.
+
+    The initial commission at ``t = 0``, then 3.0% of premium income from policy year 2
+    — that is, from ``t = 12``.  Both levels are standardizations inherited from the
+    third-sector chassis.  Renewal commission rides on :func:`premiums`, so it stops
+    when the waiver stops the premium.
+    """
+    init = comm_init_pp() if t == 0 else 0.0
+    renew = comm_renewal_rate * premiums(t) if t >= 12 else 0.0      # noqa: F821
+    return init + renew
+
+
+def net_cf(t):
+    """CF(t): the net cash flow of policy month t, **income positive**.
+
+    Premiums less the lump sum, the annuity, the rider, acquisition and maintenance
+    expense, the claim-handling expense — deducted on its own line, because
+    :func:`expenses` no longer carries it — and commission.  The notes' own sign, which
+    is also the library-wide convention, so there is no outgo-positive ``liability_cf``
+    companion to publish.
+
+    The shape to expect is a deep month-0 strain, upfront commission and acquisition
+    expense against a single month's premium, then thin positive margins for
+    twenty-five years, then a long negative tail: this product prefunds a cost that
+    essentially does not arise until the block is old, which is what makes the **lapse
+    assumption, not the incidence basis, the dominant lever**.
+    """
+    return (premiums(t) - claims(t) - expenses(t) - claim_expenses(t)
+            - commissions(t))
+
+
+# --- checks ---
+
+def check_pols_roll_fwd_resid(t):
+    """The in-force roll-forward residual in month t; zero everywhere.
+
+    ``pols_if(t) - pols_if(t+1) - deaths - lapses - terminations``.  The three
+    decrements are the only ways a life leaves this contract: there is no maturity, and
+    recovery is scoped to the annuity ledger, so nothing else may move
+    :func:`pols_if`.  A lapse applied to the care population, or a termination not
+    removed from ``care_w``, shows up here.
+    """
+    return (pols_if(t) - pols_if(t + 1)
+            - pols_death(t) - pols_lapse(t) - pols_term(t))
+
+
+def check_pols_roll_fwd():
+    """True when the in-force roll-forward closes in every projected month.
+
+    No argument, one bool over all t, the library-wide shape of a ``check_*`` cells;
+    :func:`check_pols_roll_fwd_resid` gives the signed residual of the month that
+    failed.
+    """
+    return all(abs(check_pols_roll_fwd_resid(t)) <= roll_fwd_tol     # noqa: F821
+               for t in range(proj_len()))
+
+
+def check_nesting_resid(t):
+    """The smallest slack in the ledger ordering at month t; non-negative everywhere.
+
+    ``min(pols_if - care_w, care_w - care_l, care_l - care_n)``.  The three care
+    ledgers are marginal first-entry distributions riding on one survival ledger, so
+    the ordering ``care_n <= care_l <= care_w <= pols_if`` is what makes them
+    meaningful — and a negative value here would mean a life had started the annuity
+    before its lump sum was paid, which the contract forbids.
+    """
+    return min(pols_if(t) - care_w(t),
+               care_w(t) - care_l(t),
+               care_l(t) - care_n(t))
+
+
+def check_nesting():
+    """True when the three care ledgers stay nested inside the in-force in every month.
+
+    The notes' ``check_nesting()``: it asserts the **ordering**, never a sum, because
+    the ledgers must never be added together.
+
+    It is the one check that deliberately scans ``range(proj_len() + 1)`` rather than
+    the frame ``range(proj_len())``: the ordering is a property of the ledgers at a
+    *time point*, and the closing state of the last projected month, ``t =
+    proj_len()``, is the one time point the frame itself never publishes.  The other
+    three checks are cash flow and roll-forward identities of a *period* and stop at
+    ``proj_len() - 1``.
+    """
+    return all(check_nesting_resid(t) >= -roll_fwd_tol               # noqa: F821
+               for t in range(proj_len() + 1))
+
+
+def check_ann_ledger_resid(t):
+    """The annuity ledger residual in month t; zero everywhere.
+
+    :func:`ann_count` less an independent rebuild that scans **every** month ``s`` in
+    the window ``t - 12 n_A < s <= t`` and keeps those on an annual anniversary of the
+    entry month, rather than stepping back in twelves.  A ledger that paid the first
+    instalment a year late, that ran past the cap, or that used a ratio form of
+    :func:`care_surv` would show up here.
+    """
+    built = 0.0
+    for s in range(max(0, t - 12 * annuity_max() + 1), t + 1):
+        if (t - s) % 12 == 0:
+            built += pols_entry_n(s) * care_surv(s, t)
+    return ann_count(t) - built
+
+
+def check_ann_ledger():
+    """True when the annuity ledger closes in every projected month."""
+    return all(abs(check_ann_ledger_resid(t)) <= roll_fwd_tol        # noqa: F821
+               for t in range(proj_len()))
+
+
+def check_net_cf_resid(t):
+    """The residual between :func:`net_cf` and the published components; zero everywhere.
+
+    ``net_cf`` less ``premiums - claims_lump - claims_annuity - claims_dementia -
+    claims_lapse - expenses - claim_expenses - commissions``, which are exactly the
+    columns of :func:`result_cf`.  A cash flow that exists in ``net_cf`` but not in the
+    statement, or the reverse, shows up here — and so would a claim expense left folded
+    into ``expenses`` and then deducted twice.
+    """
+    return net_cf(t) - (premiums(t)
+                        - claims(t, "LUMP") - claims(t, "ANNUITY")
+                        - claims(t, "DEMENTIA") - claims(t, "LAPSE")
+                        - expenses(t) - claim_expenses(t) - commissions(t))
+
+
+def check_net_cf():
+    """True when the cash flow statement re-adds to :func:`net_cf` in every month."""
+    return all(abs(check_net_cf_resid(t)) <= 1e-6
+               for t in range(proj_len()))
+
+
+# --- result tables ---
+
+def result_cf():
+    """Result table of cash flows, indexed by the 0-based policy month t.
+
+    One row per projected month over ``range(proj_len())``: the index runs
+    ``0, 1, ..., proj_len() - 1`` and the frame has ``proj_len()`` rows, 684 on the
+    anchor cell.  Row ``t`` is what happens **during** month ``t``.
+
+    ``claims_annuity`` is a **living** benefit: the 介護年金 is paid while the insured
+    survives in a certified care state at ``grade_annuity()``, and death stops it.  The
+    name describes the benefit's form, a stream of instalments, and the same name carries
+    a **death** benefit in ``IncomeTerm_JP_S``, so which contingency it is paid on is
+    stated and not left to the name.
+
+    ``pols_if`` is the start-of-month count, which is the weight applied to every cash
+    flow on the same row, and ``pols_act`` is the part of it that is actually paying
+    premium.  ``net_cf`` carries the notes' own income-positive sign.  ``claims_lapse``
+    is a column of zeros by product design — there is no surrender value — and is
+    published rather than dropped; see the Space docstring.  There is no ``claims_death``
+    column, because the contract pays nothing on death.
+    """
+    ts = list(range(proj_len()))
+    return pd.DataFrame(                                             # noqa: F821
+        {
+            "pols_if": [pols_if(t) for t in ts],
+            "pols_act": [pols_act(t) for t in ts],
+            "care_w": [care_w(t) for t in ts],
+            "care_l": [care_l(t) for t in ts],
+            "care_n": [care_n(t) for t in ts],
+            "premiums": [premiums(t) for t in ts],
+            "claims_lump": [claims(t, "LUMP") for t in ts],
+            "claims_annuity": [claims(t, "ANNUITY") for t in ts],
+            "claims_dementia": [claims(t, "DEMENTIA") for t in ts],
+            "claims_lapse": [claims(t, "LAPSE") for t in ts],
+            "expenses": [expenses(t) for t in ts],
+            "claim_expenses": [claim_expenses(t) for t in ts],
+            "commissions": [commissions(t) for t in ts],
+            "net_cf": [net_cf(t) for t in ts],
+        },
+        index=pd.Index(ts, name="t"),                                # noqa: F821
+    )
+
+
+def result_pols():
+    """Policy counts and decrement rates on the same 0-based frame as :func:`result_cf`.
+
+    Indexed by policy month ``t = 0, 1, ..., proj_len() - 1``.
+    """
+    ts = list(range(proj_len()))
+    return pd.DataFrame(                                             # noqa: F821
+        {
+            "pols_if": [pols_if(t) for t in ts],
+            "pols_act": [pols_act(t) for t in ts],
+            "pols_death": [pols_death(t) for t in ts],
+            "pols_lapse": [pols_lapse(t) for t in ts],
+            "pols_term": [pols_term(t) for t in ts],
+            "pols_entry_w": [pols_entry_w(t) for t in ts],
+            "pols_entry_l": [pols_entry_l(t) for t in ts],
+            "pols_entry_n": [pols_entry_n(t) for t in ts],
+            "ann_count": [ann_count(t) for t in ts],
+            "mort_rate": [mort_rate(t) for t in ts],
+            "lapse_rate": [lapse_rate(t) for t in ts],
+            "inc_rate_l": [inc_rate_l(t) for t in ts],
+        },
+        index=pd.Index(ts, name="t"),                                # noqa: F821
+    )
+
+
+# ---------------------------------------------------------------------------
+# References
+
+data = ("Interface", ("..", "Data"), "auto")
+
+point_id = 1
+
+mort_be_factor = 1.25
+
+care_mort_mult = 2.75
+
+sub65_age = 65
+
+f_sub65 = 0.20
+
+f_sub65_no_limb = 0.05
+
+sel_lapse_ref = 0.20
+
+dementia_share = 0.35
+
+dementia_wait_mths = 6
+
+expense_acq = 20000.0
+
+expense_maint = 250.0
+
+expense_claim = 5000.0
+
+inflation_rate = 0.01
+
+comm_init_rate = 1.5
+
+comm_renewal_rate = 0.03
+
+roll_fwd_tol = 1e-12
+
+math = ("Module", "math")
+
+pd = ("Module", "pandas")
+
+--- code: model LTC_JP_S (with cell docstrings and comments) ---
+# modelx: pseudo-python
+# This file is part of a modelx model.
+# It can be imported as a Python module, but functions defined herein
+# are model formulas and may not be executable as standard Python.
+
+
+from modelx.serialize.jsonvalues import *
+
+_name = "LTC_JP_S"
+
+_allow_none = False
+
+_spaces = [
+    "Data",
+    "Projection"
+]
