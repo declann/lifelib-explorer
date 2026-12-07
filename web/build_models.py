@@ -34,6 +34,15 @@ from lifelib_explorer.lifelib_info import (  # noqa: E402
     model_changes,
     version_label,
 )
+from lifelib_explorer.model_catalog import (  # noqa: E402
+    _repo,
+    code_sources,
+    llm_sources,
+    profile_models,
+    read_detail,
+    sources_digest,
+    static_entry,
+)
 
 
 def model_key(info) -> str:
@@ -49,6 +58,9 @@ def main() -> int:
     ap.add_argument(
         "--no-runtime", action="store_true", help="skip vendoring Pyodide + wheels (CDN/PyPI only)"
     )
+    ap.add_argument("--no-profile", action="store_true",
+                    help="skip running each model for the catalogue (thumbnails, timings)")
+    ap.add_argument("--workers", type=int, default=4, help="processes for profiling")
     args = ap.parse_args()
 
     out = Path(args.out)
@@ -64,26 +76,62 @@ def main() -> int:
     print(f"{version_label(version) or 'lifelib version unknown'}; "
           f"{len(changes)} releases in the change log")
 
-    manifest = []
-    for info in supported:
+    # every discovered model goes in the manifest: the supported ones with a
+    # zip, the rest with the reason (the model page can show them greyed out)
+    repo = _repo(libraries.resolve())
+    manifest, to_profile = [], []
+    for info in infos:
         if args.only and info.name not in args.only:
             continue
         key = model_key(info)
-        zpath = models_out / f"{key}.zip"
-        zip_model_dir(Path(info.path), zpath)
-        size = zpath.stat().st_size
-        manifest.append(
-            {
-                "name": key,
-                "library": info.library,
-                "label": info.label,
-                "category": library_category(info),
-                "zip": f"models/{key}.zip",
-                "bytes": size,
-                **({"badge": badges[key]} if key in badges else {}),
-            }
-        )
-        print(f"  {info.label:45s} {size / 1024:7.0f} KB")
+        entry = static_entry(info, libraries)
+        entry.update(category=library_category(info), label=info.label)
+        if key in badges:
+            entry["badge"] = badges[key]
+        if repo is not None and entry["supported"]:
+            sha = sources_digest(llm_sources(info, repo) + code_sources(info))
+            detail = read_detail(key)
+            if detail:
+                meta = detail["meta"]
+                entry["detail"] = {
+                    "markdown": detail["markdown"],
+                    "generated_by": meta.get("generated_by"),
+                    "generated": meta.get("generated"),
+                    "reviewed": meta.get("reviewed"),
+                    "lifelib": meta.get("lifelib"),
+                    "stale": meta.get("sources_sha") not in (None, sha),
+                }
+        if entry["supported"]:
+            zpath = models_out / f"{key}.zip"
+            zip_model_dir(Path(info.path), zpath)
+            entry.update(zip=f"models/{key}.zip", bytes=zpath.stat().st_size)
+            to_profile.append((key, info.path, zpath))
+            print(f"  {info.label:45s} {entry['bytes'] / 1024:7.0f} KB")
+        manifest.append(entry)
+
+    # the docs' own diagrams, shown on the model page
+    imgs_out = out / "catalog" / "img"
+    for entry in manifest:
+        shipped = []
+        for rel in entry.get("images") or []:
+            src = repo / "doc" / "source" / rel if repo else None
+            if src is not None and src.is_file() and src.stat().st_size < 600_000:
+                dst = imgs_out / rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy(src, dst)
+                shipped.append(f"catalog/img/{rel}")
+        entry["images"] = shipped
+
+    if not args.no_profile and to_profile:
+        profs = profile_models(to_profile, ROOT / "web" / ".catalog-cache", workers=args.workers)
+        for entry in manifest:
+            if entry["name"] in profs:
+                entry["profile"] = profs[entry["name"]]
+        bad = [k for k, p in profs.items() if "error" in p]
+        print(f"  profiles: {len(profs) - len(bad)} OK" + (f", failed: {bad}" if bad else ""))
+    n_detail = sum(1 for e in manifest if e.get("detail"))
+    print(f"  catalogue: {n_detail} reviewed details, "
+          f"{sum(1 for e in manifest if e.get('detail', {}).get('stale'))} stale")
 
     (out / "manifest.json").write_text(
         json.dumps(
@@ -95,7 +143,7 @@ def main() -> int:
                 "lifelib": version,
                 "changes": changes,
             },
-            indent=1,
+            separators=(",", ":"),   # compact: the thumbnails are ~40k numbers
         )
     )
     # the engine core is the worker's Python payload
@@ -106,8 +154,10 @@ def main() -> int:
         if src.exists():
             shutil.copy(src, out / name)
     shutil.copy(ROOT / "lifelib_explorer" / "assets" / "dec-avatar.png", out / "dec-avatar.png")
-    total = sum(m["bytes"] for m in manifest)
-    print(f"\n{len(manifest)} models, {total / 1024 / 1024:.1f} MB total -> {out}")
+    shipped = [m for m in manifest if m.get("zip")]
+    total = sum(m["bytes"] for m in shipped)
+    print(f"\n{len(shipped)} models ({len(manifest) - len(shipped)} more listed as unsupported), "
+          f"{total / 1024 / 1024:.1f} MB total -> {out}")
     if not args.no_runtime:
         vendor_runtime(out)
     return 0

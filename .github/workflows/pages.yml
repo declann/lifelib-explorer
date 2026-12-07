@@ -55,7 +55,21 @@ jobs:
         run: npm ci
         working-directory: web
 
+      - id: lifelib
+        run: echo "sha=$(git -C lifelib rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache model profiles (model page thumbnails / timings)
+        # build_models.py runs every model once for the model page; results are
+        # keyed by model zip + engine hash, so a stale cache is never used wrongly
+        uses: actions/cache@v6
+        with:
+          path: web/.catalog-cache
+          key: catalog-${{ steps.lifelib.outputs.sha }}-${{ hashFiles('lifelib_explorer/engine_core.py', 'lifelib_explorer/model_catalog.py') }}
+          restore-keys: catalog-
+
       - name: Build site
+        # no secrets needed: the model page's long descriptions are the reviewed
+        # files in web/catalog/details/ (tools/model_docs.py), not generated here
         run: uv run python web/build_models.py
 
       - name: Sanity-check the build

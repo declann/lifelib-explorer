@@ -15,6 +15,7 @@ A lifelib (actuarial model) explorer with two front-ends over one engine:
 | Web (Pyodide/WASM, static) | `web/{index.html,app.js,styles.css,worker.js}` → built into `web/dist/` | Same `engine_core.py` in a **module** web worker. Hand-rolled SVG charts, DOM cards. Vendored runtime; no CDN needed. |
 | Model packaging | `web/build_models.py` | Zips 92 supported models (via `engine_core.zip_model_dir`) + manifest (lifelib's taxonomy, **lifelib version + per-release change log** from `lifelib_info.py`) + vendors Pyodide/wheels (incl. scipy, loaded on demand). |
 | lifelib version / change log | `lifelib_explorer/lifelib_info.py` | `lifelib_version()` (VERSION tuple + git short sha/tag) and `model_changes()` (git log between the last 6 release tags → `{tag,date,models:{key:{status,notes}}}`), `model_badges()`. **Not** shipped to Pyodide; desktop calls it at start-up, the web reads it from `manifest.json`. |
+| Model page catalogue | `lifelib_explorer/model_catalog.py`, `tools/model_docs.py`, `web/catalog/details/` | Build-time (not in Pyodide). `static_entry` (market, product type, product title, lifelib's own summary, docs URLs, docs images), `profile_models` (runs each model once in a spawn pool → points/steps/PV/timing/in-force/stochastic/thumbnail; cached in `web/.catalog-cache/`), `read_detail`. LLM descriptions: drafts in `web/catalog/drafts/` (gitignored) → **only `review`/`accept` publish** to `details/`. Key in `secrets.toml` (gitignored). |
 | Vendored lifelib | `lifelib/` | **Git submodule** (v0.17.6, `5de8cd6`). **Read-only. Never edit.** Verified unmodified (`find lifelib -newer …` = 0). |
 
 Docs: `README.md` (architecture, execution model, options considered — keep
@@ -246,6 +247,34 @@ flow via `PolicyAttrs.pol` arrays), `IntegratedLife` (Run×product×segment),
   "5" (row 4) before the value — use `{ index }`. `validate.mjs`'s
   length-1 check used `startswith("Series len=1")`, which matched the
   stochastic `Series len=10000`.
+
+**Model page 2026-12-07 (web only; desktop has tooltip + info-line summary)**:
+`#browse-models` → `#models-page` (fixed overlay): `mp` state (query, filter
+groups category/market/ptype/feat as Sets — OR within, AND across; chip
+counts are computed with the chip's own group ignored), sort (persisted
+`mpSort`), card grid (thumbnail SVG from `profile.thumb`, badges via
+`mpBadges`), detail pane (`renderModelDetail`: Open button, docs links,
+summary + source, big thumbnail, description = reviewed markdown through the
+local `mdToHtml` — escapes everything, no raw HTML — or a placeholder,
+diagrams, facts, recent changes). Mobile: filters fold behind `Filters · n`,
+detail is a full-screen sheet with `◀ All models`; Esc closes sheet, then
+page. The `#model` select is now names only (supported models), and
+`manifest.models` lists **unsupported models too** (`supported:false`,
+`reason`, no `zip`) — use `shippedModels()` for anything loadable.
+- Summaries are never generated: docstring → docs Overview → library index
+  line. All 158 docs URLs were verified live (lifelib.io mirrors
+  `doc/source/<path>.html`).
+- `generate` refuses to overwrite: models with a draft or a reviewed detail
+  are skipped unless named / `--force` / `--stale`. Default model
+  `anthropic/claude-sonnet-5.5` (~3.3 M prompt tokens for all 92).
+- Prompt = docs (`llm_sources`, ≤ 140 k chars: model docstring → docs page
+  → space docstrings → product spec / model(-sec) / technical notes, later
+  ones truncated) + **formula code** (`code_sources`: every space's
+  `__init__.py` with docstrings stripped via `ast.unparse`, own ≤ 70 k
+  budget) + measured facts from `web/dist/manifest.json` profiles (run a
+  build first). Staleness hashes docs **and** code.
+- Gotcha: the Read tool can return a *cached* PNG when a path is
+  overwritten — screenshot to a new filename each time.
 
 ## Known rough edges / next candidates
 

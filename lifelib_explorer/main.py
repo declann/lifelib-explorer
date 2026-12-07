@@ -45,6 +45,7 @@ from .engine_core import CATEGORY_ORDER, library_category
 from .formulas import FormulasPanel
 from .inspector import InspectorPanel
 from .lifelib_info import lifelib_version, model_badges, model_changes, version_label
+from .model_catalog import static_entry
 from .widgets import CashflowChart, PointEditor, PolicyChart, PVChart
 
 DEBOUNCE_MIN_MS = 150      # floor of the adaptive throttle interval
@@ -76,6 +77,14 @@ class MainWindow(QMainWindow):
         supported = [m for m in self._models if not unsupported_reason(m)]
         self._changes = model_changes(lifelib_root, supported, key=self._model_key)
         self._badges = model_badges(self._changes)
+        # lifelib's own one-line summary + docs link per model (the web app's
+        # model page has the full catalogue; here: tooltip + info line)
+        self._catalog = {}
+        for m in self._models:
+            try:
+                self._catalog[self._model_key(m)] = static_entry(m, lifelib_root)
+            except Exception:  # noqa: BLE001 — a docs oddity must not stop the app
+                pass
         self._model_paths = {str(Path(m.path).resolve()) for m in self._models}
         self._loaded: LoadedModel | None = None
         self._seq = 0
@@ -138,8 +147,10 @@ class MainWindow(QMainWindow):
                     suffix = f"  · {badge}" if badge.startswith("new") else ""
                     self.model_combo.addItem(f"   {info.label}{suffix}", info)
                     item = self.model_combo.model().item(self.model_combo.count() - 1)
-                    item.setToolTip(f"{cat}\n{info.path}"
-                                    + (f"\n{badge} (lifelib)" if badge else ""))
+                    ce = self._catalog.get(self._model_key(info), {})
+                    item.setToolTip("\n".join(x for x in (
+                        ce.get("title"), ce.get("summary"), f"{cat} · {info.path}",
+                        f"{badge} (lifelib)" if badge else None) if x))
         self._user_models: list = []   # ModelInfo-like entries for zips loaded here
         # models auto-load on selection (debounced so keyboard-scrolling
         # through the list doesn't queue a load per step)
@@ -352,6 +363,20 @@ class MainWindow(QMainWindow):
     def _update_model_info(self, loaded) -> None:
         from html import escape
 
+        self._render_model_info(loaded)
+        ce = self._catalog.get(loaded.model_name or loaded.name) if (
+            str(Path(loaded.path).resolve()) in self._model_paths) else None
+        if ce and (ce.get("summary") or ce.get("docs")):
+            docs = ce.get("docs") or []
+            extra = (f"<br><span style='color:#333'>{escape(ce.get('title') or '')}"
+                     f"{' — ' if ce.get('title') and ce.get('summary') else ''}"
+                     f"{escape(ce.get('summary') or '')}</span>"
+                     + (f" <a href='{escape(docs[0]['url'])}'>lifelib docs ↗</a>" if docs else ""))
+            self.model_info.setText(self.model_info.text() + extra)
+
+    def _render_model_info(self, loaded) -> None:
+        from html import escape
+
         label = version_label(self._lifelib)
         if str(Path(loaded.path).resolve()) not in self._model_paths:
             self.model_info.setText("loaded from a zip / folder")
@@ -376,7 +401,13 @@ class MainWindow(QMainWindow):
             f"{r['tag'].lstrip('v')}: {r['models'][key]['status']}\n  "
             + "\n  ".join(r["models"][key]["notes"]) for r in hits))
 
-    def _show_changes(self, _link: str = "") -> None:
+    def _show_changes(self, link: str = "") -> None:
+        if link.startswith("http"):
+            from PyQt6.QtCore import QUrl
+            from PyQt6.QtGui import QDesktopServices
+
+            QDesktopServices.openUrl(QUrl(link))
+            return
         self.tabs.setCurrentWidget(self.about)
         bar = self.about.verticalScrollBar()
         bar.setValue(bar.maximum())

@@ -34,3 +34,11 @@ web/dist/
 web/node_modules/
 # Pyodide wheels build_models.py downloads (keyed by runtime version)
 web/.wheel-cache/
+web/_cachetest.mjs
+# local secrets (OpenRouter key for tools/model_docs.py) — never commit
+secrets.toml
+# LLM drafts awaiting review (tools/model_docs.py review) — only reviewed
+# details in web/catalog/details/ are committed and shipped
+web/catalog/drafts/
+# model profiles (build_models.py), keyed by model zip + engine hash
+web/.catalog-cache/

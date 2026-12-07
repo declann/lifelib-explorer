@@ -168,9 +168,15 @@ uv run lifelib-explorer /path/to/models   # or point it elsewhere
 
 ### Then, in either
 
-1. Choose a model from the picker (`basiclife / BasicTerm_S` is loaded for
-   you at start) — it loads on selection; unsupported models are greyed out
-   with the reason in their tooltip. **Load model…** is for a zip exported
+1. Choose a model (`BasicTerm_S` is loaded for you at start). On the web,
+   **Browse…** opens the **model page** — every model as a card with a
+   cash-flow thumbnail, badges and lifelib's own summary, filters by
+   category / market / product / features, and a detail pane with docs links,
+   the docs' diagrams and a longer description (see [Model
+   descriptions](#model-descriptions-llm-drafted-human-reviewed)); the
+   drop-down next to it is a terse quick switch. On the desktop the picker's
+   tooltip and the line under it carry the summary and docs link;
+   unsupported models are greyed out with the reason in their tooltip. **Load model…** is for a zip exported
    from the explorer (see [below](#editing-formulas-exporting-and-loading-models)).
 2. Pick a model point in the drop-down (type to search).
 3. Edit any field — numeric fields have **sliders** you can drag; on fast
@@ -406,6 +412,35 @@ Note: edits are validated by the model itself — e.g. raising `sum_assured`
 into a premium band missing from a country model's rate tables produces a
 (model-domain) `KeyError` dialog, not a crash.
 
+### Model descriptions (LLM-drafted, human-reviewed)
+
+Each card's **summary** is lifelib's own words (model docstring, else the docs
+overview, else the library index). The longer **description** in the detail
+pane is drafted by an LLM from *that model's* lifelib documentation (model
+and space docstrings, docs page, product specification, implementation /
+in-force notes, technical notes) **and its formula code** (every space's
+cells, docstrings stripped — the docs say what it should do, the code what it
+does; the prompt asks it to follow the code where they disagree and say so),
+plus a few facts measured by running it. `tools/model_docs.py prompt <model>`
+writes the exact prompt to a file. Drafts are published **only after you
+review them**:
+
+```bash
+cp secrets.example.toml secrets.toml        # gitignored; put your OpenRouter key in it
+uv run python tools/model_docs.py status     # what has a description, what's waiting, what's stale
+uv run python tools/model_docs.py generate --dry-run   # prompt sizes, no calls
+uv run python tools/model_docs.py generate   # drafts → web/catalog/drafts/ (gitignored, never shipped)
+uv run python tools/model_docs.py review     # per draft: accept / edit / discard (shows a diff vs. the published one)
+git diff web/catalog/details                 # second look, then commit
+```
+
+Accepted text goes to `web/catalog/details/<model>.md` (committed) with the
+generating model, date, lifelib version and a hash of the docs it came from;
+the build marks a description **stale** when those docs change (e.g. after a
+lifelib bump) and the page says so — `generate --stale` re-drafts them. Until
+a model has a reviewed description the page shows a placeholder and links to
+the lifelib docs. The build itself needs no key.
+
 ## How it works
 
 ### Code layout
@@ -418,6 +453,9 @@ into a premium band missing from a country model's rate tables produces a
 | `lifelib_explorer/inspector.py` | Inspector panel: ranked search, node views, navigation history |
 | `lifelib_explorer/formulas.py` | Formulas tab: card grid, static precedent/dependent highlighting, values at `t` |
 | `lifelib_explorer/main.py` | Main window, threading/debounce wiring, entry point |
+| `lifelib_explorer/lifelib_info.py` | lifelib version + per-release model change log, read from the submodule's git history (build time / desktop) |
+| `lifelib_explorer/model_catalog.py` | The model page's catalogue (build time / desktop): market, product type, summary, docs links and diagrams from lifelib's docs; a profile from running each model once; reviewed descriptions |
+| `tools/model_docs.py` | Drafts the model descriptions with an LLM (OpenRouter) and walks you through reviewing them |
 | `web/` | the browser front-end — see [Web build](#web-build-pyodide--webassembly) |
 
 ### Model discovery and loading

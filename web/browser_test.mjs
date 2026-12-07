@@ -175,6 +175,37 @@ try {
   console.log("CashValue_ME_G2PP (scipy):", (await page.textContent("#summary")).replace(/\s+/g, " ").slice(0, 70));
   await page.click('.tabs button[data-tab="inspector"]');
 
+  // ---- model selection page: cards, filters, detail, open ----
+  const optText = await page.$eval('#model option[value="Term_US_SEC"]', o => o.textContent);
+  if (optText !== "Term_US_SEC") throw new Error(`quick-switch option should be the bare name, got "${optText}"`);
+  await page.click("#browse-models");
+  await page.waitForSelector("#models-page:not(.hidden)");
+  const mpState = () => page.evaluate(() => ({ cards: document.querySelectorAll("#mp-grid .mp-card").length,
+    unsup: document.querySelectorAll("#mp-grid .mp-card.unsup").length, markets: [...new Set([...document.querySelectorAll("#mp-grid .mp-card .mkt")].map(e => e.textContent))],
+    thumbs: document.querySelectorAll("#mp-grid .mp-card .mp-thumb svg path").length, sel: document.querySelector("#mp-grid .mp-card.sel")?.dataset.name,
+    count: document.querySelector("#mp-count").textContent }));
+  const mp0 = await mpState();
+  if (mp0.cards < 90 || mp0.unsup || mp0.thumbs < 90 || mp0.sel !== "CashValue_ME_G2PP") throw new Error(`model page: ${JSON.stringify(mp0)}`);
+  await page.click('#mp-filters button[data-g="market"][data-v="UK"]');
+  await page.fill("#mp-search", "SEC");
+  const mp1 = await mpState();
+  if (mp1.cards !== 7 || mp1.markets.join() !== "UK") throw new Error(`UK + "SEC" should give the 7 uklib SEC models: ${JSON.stringify(mp1)}`);
+  await page.click("#mp-clear");
+  await page.check("#mp-unsup");
+  const mp2 = await mpState();
+  if (mp2.unsup < 10 || mp2.cards !== mp0.cards + mp2.unsup) throw new Error(`show unsupported: ${JSON.stringify(mp2)}`);
+  await page.uncheck("#mp-unsup");
+  await page.click('.mp-card[data-name="Term_KR_S"]');
+  const det = await page.evaluate(() => { const d = document.querySelector("#mp-detail"); return { h: d.querySelector("h3")?.textContent, title: d.querySelector(".mp-dt")?.textContent,
+    docs: [...d.querySelectorAll("a.docs")].map(a => a.href), desc: !!d.querySelector(".mp-md, .mp-placeholder"), facts: d.querySelectorAll(".mp-facts tr").length, open: d.querySelector("#mp-open")?.textContent }; });
+  console.log("model page:", JSON.stringify({ cards: mp0.cards, uk_sec: mp1.cards, unsupported: mp2.unsup, detail: det }));
+  if (det.h !== "Term_KR_S" || !det.title || !det.docs.length || !det.docs.every(u => u.startsWith("https://lifelib.io/")) || !det.desc || det.facts < 5 || !/Open Term_KR_S/.test(det.open)) throw new Error(`model detail: ${JSON.stringify(det)}`);
+  await page.click("#mp-open");
+  await page.waitForFunction(() => window.__playground.state.loaded?.name === "Term_KR_S" && document.querySelector("#models-page").classList.contains("hidden"), null, { timeout: 120000 });
+  await page.click("#browse-models"); await page.keyboard.press("Escape");
+  if (!(await page.$eval("#models-page", el => el.classList.contains("hidden")))) throw new Error("Esc should close the model page");
+  console.log("model page → open Term_KR_S OK");
+
   // ---- formula edit -> export model -> load the exported zip back ----
   page.on("dialog", d => d.accept());                       // "edits will be lost" confirms
   await page.selectOption("#model", "BasicTerm_S");

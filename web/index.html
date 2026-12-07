@@ -28,7 +28,10 @@
   </header>
   <aside class="left" id="left">
     <label class="lbl">Model</label>
-    <select id="model"></select>
+    <div class="row model-row">
+      <select id="model" title="Quick switch — Browse… shows every model with descriptions, filters and docs"></select>
+      <button id="browse-models" title="Browse all models: descriptions, badges, filters, lifelib docs">Browse…</button>
+    </div>
     <div id="model-info" class="model-info muted small"></div>
     <div class="row btns">
       <button id="export-model" title="Download the model as a modelx zip — with your formula edits and the current model point table">Export model…</button>
@@ -223,6 +226,30 @@
     </section>
   </main>
 </div>
+<!-- model selection page: every lifelib model as a card (thumbnail, badges,
+     lifelib's own summary), filters, and a detail pane with the reviewed
+     description, docs links and the docs' diagrams. Built from manifest.json. -->
+<section id="models-page" class="models-page hidden" role="dialog" aria-modal="true" aria-labelledby="mp-h">
+  <header class="mp-head">
+    <h2 id="mp-h">Models</h2>
+    <span id="mp-count" class="muted"></span>
+    <input id="mp-search" type="search" placeholder="Search name, product, description  ( / )" aria-label="Search models">
+    <select id="mp-sort" title="Sort" aria-label="Sort">
+      <option value="cat">Sort: category</option>
+      <option value="name">Sort: name</option>
+      <option value="recent">Sort: recently added / changed</option>
+      <option value="fast">Sort: fastest to compute</option>
+      <option value="size">Sort: smallest download</option>
+    </select>
+    <button id="mp-filters-toggle" class="mp-ftoggle" aria-expanded="false" aria-controls="mp-filters">Filters</button>
+    <button id="mp-close" title="Close (Esc)">✕ Close</button>
+  </header>
+  <div id="mp-filters" class="mp-filters"></div>
+  <div class="mp-body">
+    <div id="mp-grid" class="mp-grid" role="listbox" aria-label="Models"></div>
+    <aside id="mp-detail" class="mp-detail" aria-live="polite"></aside>
+  </div>
+</section>
 <div id="status" class="statusbar"></div>
 <div id="toast" class="toast hidden" role="status"></div>
 <script src="app.js"></script>

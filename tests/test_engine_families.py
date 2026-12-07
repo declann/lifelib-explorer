@@ -394,4 +394,67 @@ if _ch:  # needs the submodule's git history + tags
 else:
     print(f"lifelib_info: {version_label(_v)} (no git history — change log skipped)")
 
+# --------------------------------------------- model catalogue (model page)
+import tempfile  # noqa: E402
+
+from lifelib_explorer import model_catalog as mc  # noqa: E402
+
+_cat = {mc.model_key(m): mc.static_entry(m, root) for m in models}
+_sup = {k: e for k, e in _cat.items() if e["supported"]}
+assert len(_sup) == 92, len(_sup)
+assert all(e["summary"] for e in _sup.values()), [k for k, e in _sup.items() if not e["summary"]]
+assert all(e["docs"] and all(d["url"].startswith(mc.DOCS_BASE) and d["url"].endswith(".html")
+                             for d in e["docs"]) for e in _sup.values())
+assert all(e["product_type"] != "Other" for e in _sup.values()), [
+    k for k, e in _sup.items() if e["product_type"] == "Other"]
+assert _cat["Term_US_SEC"]["title"] == "Level Premium Term Life" and _cat["Term_US_SEC"]["market"] == "US"
+assert _cat["Term_US_SEC"]["docs"][0]["url"].endswith("/uslib/products/term_life/Term_US_SEC/Term_US_SEC.html")
+assert _cat["BasicTerm_S"]["images"] and _cat["BasicTerm_S"]["market"] == ""
+assert _cat["simplelife"]["product_type"] == "Past library"
+assert _cat["CashValue_ME_G2PP"]["packages"] == ["scipy"] and not _cat["BasicG2PP"]["supported"]
+assert mc.clean_markup(":mod:`~.Term_US_S` and ``x`` **b** {mod}`~economic.BasicLMM` [t](u)") == "Term_US_S and x b BasicLMM t"
+# LLM sources: lifelib's docs only, the product spec for reference libs, the SEC notes for SEC
+_repo = mc._repo(root.resolve())
+_m = next(m for m in models if m.name == "Term_US_SEC")
+_labels = [lbl for lbl, _ in mc.llm_sources(_m, _repo)]
+assert "product docs product-spec.md" in _labels and "product docs model-sec.md" in _labels
+assert "product docs model.md" not in _labels, _labels
+assert len(mc.sources_digest(mc.llm_sources(_m, _repo))) == 16
+_code = mc.code_sources(_m)
+assert [lbl for lbl, _ in _code][:2] == ["code: space Data (docstrings removed)", "code: space Projection (docstrings removed)"], _code
+assert "def model_point_table" in _code[0][1] and '"""' not in _code[1][1], "code must keep formulas, drop docstrings"
+# drafts -> reviewed details: front matter round-trips; build reads details only
+with tempfile.TemporaryDirectory() as _d:
+    _p = Path(_d) / "X.md"
+    mc.write_detail(_p, {"model": "X", "sources_sha": "abc"}, "### What it models\n- a thing\n")
+    _r = mc.read_detail("X", Path(_d))
+    assert _r["meta"] == {"model": "X", "sources_sha": "abc"} and _r["markdown"].startswith("### What")
+    assert mc.read_detail("Y", Path(_d)) is None
+print(f"model_catalog: {len(_sup)} supported entries (summary, docs, product type), sources, details OK")
+
+# tools/model_docs.py: secrets are read from the file; accept = draft -> details + reviewed date
+import importlib.util  # noqa: E402
+
+_spec = importlib.util.spec_from_file_location("model_docs", Path(__file__).resolve().parent.parent / "tools" / "model_docs.py")
+md_tool = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(md_tool)
+with tempfile.TemporaryDirectory() as _d:
+    _d = Path(_d)
+    md_tool.SECRETS = _d / "secrets.toml"
+    md_tool.SECRETS.write_text('[openrouter]\napi_key = "sk-test"\nmodel = "x/y"\n')
+    _env = {k: os.environ.pop(k) for k in ("OPENROUTER_API_KEY", "OPENROUTER_MODEL") if k in os.environ}
+    assert md_tool.config()["api_key"] == "sk-test" and md_tool.config()["model"] == "x/y"
+    os.environ.update(_env)
+    md_tool.DRAFTS_DIR, md_tool.DETAILS_DIR = _d / "drafts", _d / "details"
+    mc.write_detail(md_tool.DRAFTS_DIR / "Term_US_SEC.md", {"model": "Term_US_SEC", "sources_sha": "s"}, "body")
+    assert md_tool._drafts([]) == ["Term_US_SEC"] and md_tool._drafts(["Nope"]) == []
+    md_tool._accept("Term_US_SEC")
+    _r = mc.read_detail("Term_US_SEC", md_tool.DETAILS_DIR)
+    assert _r["markdown"].strip() == "body" and _r["meta"].get("reviewed"), _r
+    assert not (md_tool.DRAFTS_DIR / "Term_US_SEC.md").exists(), "accept must consume the draft"
+    _prompt, _srcs = md_tool.build_prompt("Term_US_SEC", _m, _cat["Term_US_SEC"], {})
+    assert "=== DOCUMENTATION" in _prompt and "=== FORMULA CODE" in _prompt and "def premiums" in _prompt
+    assert len(_prompt) <= mc.PROMPT_CAP + mc.CODE_CAP + 6000, len(_prompt)
+print("model_docs tool: secrets, draft -> accept -> reviewed detail, prompt OK")
+
 print("done")

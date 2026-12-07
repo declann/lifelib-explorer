@@ -154,10 +154,12 @@ async function onReady(m) {
   const sel = $("model"); sel.innerHTML = "";
   // grouped by lifelib's own taxonomy (Generic / Reference / Past / Misc.)
   const cats = state.manifest.categories || [...new Set(state.manifest.models.map(m => m.category))];
+  // the quick-switch dropdown is deliberately terse (names only); the detail
+  // lives on the model page (Browse…)
   for (const cat of cats) {
-    const ms = state.manifest.models.filter(m => (m.category || "Other") === cat); if (!ms.length) continue;
+    const ms = shippedModels().filter(m => (m.category || "Other") === cat).sort((a, b) => a.name.localeCompare(b.name)); if (!ms.length) continue;
     const g = document.createElement("optgroup"); g.label = cat;
-    for (const md of ms) { const o = document.createElement("option"); o.value = md.name; o.textContent = `${md.label}  (${Math.round(md.bytes / 1024)} KB)${/^new/.test(md.badge || "") ? `  · ${md.badge}` : ""}`; o.title = `${cat} · ${md.zip}${md.badge ? ` · ${md.badge} (lifelib)` : ""}`; g.appendChild(o); }
+    for (const md of ms) { const o = document.createElement("option"); o.value = md.name; o.textContent = md.name; o.title = [md.title, md.summary].filter(Boolean).join(" — "); g.appendChild(o); }
     sel.appendChild(g);
   }
   sel.value = state.manifest.default;
@@ -260,7 +262,7 @@ const releaseName = (tag) => tag === "unreleased" ? "unreleased (after the lates
 function renderChanges() {
   const box = $("lifelib-changes"), rels = (state.manifest && state.manifest.changes) || [];
   if (!rels.length) { box.textContent = "No change log in this build (lifelib's git history wasn't available)."; return; }
-  const shipped = new Set(state.manifest.models.map(m => m.name));
+  const shipped = new Set(shippedModels().map(m => m.name));
   box.innerHTML = rels.map(r => {
     // one line per (status, notes): "New: A, B, C — ENH: …"
     const groups = new Map();
@@ -290,18 +292,267 @@ function renderModelInfo(name) {
   const hit = rels.find(r => r.models[name]);
   box.title = "";
   if (state.userModels.some(u => u.name === name)) { box.textContent = "loaded from a zip"; return; }
-  if (!hit) { box.textContent = ll ? `${ll} · unchanged in its last ${rels.length} releases` : ""; return; }
+  if (!hit) {
+    box.innerHTML = ll ? `${esc(ll)} · unchanged in its last ${rels.length} releases · <a href="#" id="model-info-more">details</a>` : "";
+    if ($("model-info-more")) $("model-info-more").onclick = (ev) => { ev.preventDefault(); openModels(name); };
+    return;
+  }
   const e = hit.models[name];
   box.innerHTML = `${esc(ll)} · <span class="st-${e.status}">${e.status} in ${esc(releaseName(hit.tag))}</span>` +
     (e.notes.length ? ` — ${esc(e.notes[0])}${e.notes.length > 1 ? ` (+${e.notes.length - 1})` : ""}` : "") +
-    ` · <a href="#" id="model-info-more">changes</a>`;
+    ` · <a href="#" id="model-info-more">details</a>`;
   box.title = rels.filter(r => r.models[name]).map(r => `${releaseName(r.tag)}: ${r.models[name].status}\n  ${r.models[name].notes.join("\n  ")}`).join("\n");
-  $("model-info-more").onclick = (ev) => {
-    ev.preventDefault();
-    document.querySelector('.tabs button[data-tab="about"]').click();
-    $("changes-head").scrollIntoView({ block: "start" });
-  };
+  $("model-info-more").onclick = (ev) => { ev.preventDefault(); openModels(name); };
 }
+
+// ------------------------------------------------------------- model selection page
+// Every model in manifest.json as a card: thumbnail (cash flows of point 1,
+// computed at build time), badges, lifelib's own one-line summary. Filters by
+// category / market / product type / features; a detail pane with the
+// reviewed long description (web/catalog/details, LLM-drafted from the lifelib
+// docs and reviewed by hand — or a placeholder), docs links and diagrams.
+const shippedModels = () => ((state.manifest && state.manifest.models) || []).filter(m => m.supported !== false && m.zip);
+const MARKET_NAMES = { US: "United States", UK: "United Kingdom", JP: "Japan", FR: "France", DE: "Germany", KR: "Korea", "": "Generic" };
+const mp = { q: "", sel: null, groups: { category: new Set(), market: new Set(), ptype: new Set(), feat: new Set() }, unsupported: false, sort: localStorage.getItem("mpSort") || "cat" };
+const latestVer = () => { const r = ((state.manifest && state.manifest.changes) || []).find(x => x.tag !== "unreleased"); return r ? r.tag.replace(/^v/, "") : null; };
+const mpFeatures = () => {
+  const v = latestVer();
+  return [
+    v && ["new", `New in ${v}`, m => m.badge === `new in ${v}`],
+    v && ["changed", `Changed in ${v}`, m => m.badge === `changed in ${v}`],
+    ["pv", "Present values", m => !!(m.profile && m.profile.has_pv)],
+    ["inforce", "In-force points", m => !!(m.profile && m.profile.inforce)],
+    ["stochastic", "Stochastic", m => !!(m.profile && m.profile.stochastic)],
+    ["vectorised", "Vectorised", m => !!(m.profile && m.profile.vectorised)],
+    ["fast", "Fast (< 0.5 s)", m => !!(m.profile && m.profile.compute_s < 0.5)],
+    ["diagrams", "Docs diagrams", m => !!(m.images && m.images.length)],
+    ["detail", "Full description", m => !!m.detail],
+  ].filter(Boolean);
+};
+const mpGroupOf = {
+  category: m => m.category || "Other",
+  market: m => m.market || "",
+  ptype: m => m.product_type || "Other",
+};
+const fmtKB = (b) => b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`;
+const fmtSecs = (x) => x < 0.1 ? "< 0.1 s" : `${x < 10 ? x.toFixed(1) : Math.round(x)} s`;
+
+function mpMatches(m, skip = null) {
+  if (m.supported === false && !mp.unsupported) return false;
+  for (const g of ["category", "market", "ptype"]) if (g !== skip && mp.groups[g].size && !mp.groups[g].has(mpGroupOf[g](m))) return false;
+  if (skip !== "feat") for (const f of mpFeatures()) if (mp.groups.feat.has(f[0]) && !f[2](m)) return false;
+  if (mp.q) {
+    const hay = [m.name, m.title, m.summary, m.library, m.lib, m.product, m.product_type, MARKET_NAMES[m.market || ""], m.category].filter(Boolean).join(" ").toLowerCase();
+    if (!mp.q.toLowerCase().split(/\s+/).every(w => hay.includes(w))) return false;
+  }
+  return true;
+}
+function mpBadges(m, full = false) {
+  const b = [], p = m.profile || {};
+  if (m.supported === false) b.push(["unsup", "unsupported", m.reason || ""]);
+  if (state.loaded && state.loaded.name === m.name) b.push(["cur", "loaded", "the model currently loaded"]);
+  if (m.badge) b.push([m.badge.startsWith("new") ? "new" : "chg", m.badge, "lifelib release that last added / changed this model"]);
+  if (p.inforce) b.push(["feat", "in-force", "sample points include policies already in force (duration > 0)"]);
+  if (p.stochastic) b.push(["feat", "stochastic", "projects over economic scenarios"]);
+  if (m.supported !== false && p.points !== undefined) b.push(p.has_pv ? ["feat", "PV", "has present-value results (result_pv)"] : ["plain", "cash flows only", "no present-value cells — the Present values tab stays empty"]);
+  if (full && p.vectorised) b.push(["plain", "vectorised", "formulas operate on all model points at once (the explorer feeds one point)"]);
+  if (p.compute_s >= 2) b.push(["slow", `slow · ${fmtSecs(p.compute_s)}`, "compute time for one point on the build machine — expect 2–3× in the browser; not slider material"]);
+  if ((m.packages || []).includes("scipy")) b.push(["pkg", "+ scipy", "imports scipy: a one-off ~14 MB download the first time you open it"]);
+  if (full && m.detail && m.detail.stale) b.push(["slow", "description may be outdated", "lifelib's docs for this model changed since the description was reviewed"]);
+  return b.map(([k, t, tip]) => `<span class="pill ${k}" title="${esc(tip)}">${esc(t)}</span>`).join("");
+}
+const THUMB_COLOR = (label, i) => /net/i.test(label) ? "#1a466b" : /prem/i.test(label) ? "#2ca02c" : /claim|benefit|death|surr|payout/i.test(label) ? "#d62728" : /exp|comm/i.test(label) ? "#ff7f0e" : PALETTE[(i + 4) % PALETTE.length];
+function thumbSvg(th, w, h, { legend = false } = {}) {
+  if (!th || !th.lines || !th.lines.length) return `<div class="mp-nothumb">${legend ? "no cash flows to show" : ""}</div>`;
+  const ys = th.lines.flatMap(l => l.y).filter(Number.isFinite);
+  let lo = Math.min(0, ...ys), hi = Math.max(0, ...ys); if (hi === lo) hi = lo + 1;
+  const pad = 3, Y = v => (pad + (hi - v) * (h - 2 * pad) / (hi - lo)).toFixed(1);
+  const lines = th.lines.map((l, i) => ({ ...l, i, net: /net/i.test(l.label) })).sort((a, b) => a.net - b.net);
+  // step plot: value k is the cash flow over [k, k+1), so it is held flat
+  // across its period (straight segments between points would invent flows)
+  const paths = lines.map(l => {
+    const n = l.y.length, X = k => (pad + k * (w - 2 * pad) / Math.max(1, n)).toFixed(1);
+    const d = l.y.map((v, k) => `${k ? "V" : `M${X(0)},`}${Y(Number.isFinite(v) ? v : 0)}H${X(k + 1)}`).join("");
+    return `<path d="${d}" fill="none" stroke="${THUMB_COLOR(l.label, l.i)}" stroke-width="${l.net ? 1.6 : 1}" stroke-linejoin="miter" vector-effect="non-scaling-stroke" opacity="${l.net ? 1 : .8}"/>`;
+  }).join("");
+  const svg = `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="cash flows: ${esc(th.lines.map(l => l.label).join(", "))}"><line x1="0" x2="${w}" y1="${Y(0)}" y2="${Y(0)}" stroke="#c9d3df" stroke-dasharray="2 2"/>${paths}</svg>`;
+  if (!legend) return svg;
+  return svg + `<div class="mp-legend">${th.lines.map((l, i) => `<span><i style="background:${THUMB_COLOR(l.label, i)}"></i>${esc(l.label)}</span>`).join("")}<span class="muted">· ${th.n} steps${th.lines[0] && th.lines[0].y.length < th.n ? ` (shown as ${Math.round(th.n / th.lines[0].y.length)}-step averages)` : ""}</span></div>`;
+}
+// a small, safe Markdown renderer for the reviewed descriptions (no raw HTML)
+function mdInline(t) {
+  const codes = [];
+  t = t.replace(/`([^`]+)`/g, (_, c) => `\u0000${codes.push(c) - 1}\u0000`);
+  t = esc(t).replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/(^|[^*\w])\*([^*\s][^*]*)\*/g, "$1<i>$2</i>")
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+  return t.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${esc(codes[+i])}</code>`);
+}
+function mdToHtml(md) {
+  const out = []; let list = null, para = [];
+  const flush = () => { if (para.length) { out.push(`<p>${mdInline(para.join(" "))}</p>`); para = []; } if (list) { out.push(`<${list.tag}>${list.items.map(x => `<li>${mdInline(x)}</li>`).join("")}</${list.tag}>`); list = null; } };
+  for (const raw of String(md).split("\n")) {
+    const ln = raw.trimEnd(), h = ln.match(/^#{1,6}\s+(.*)$/), li = ln.match(/^\s*(?:[-*+]|(\d+)[.)])\s+(.*)$/);
+    if (!ln.trim()) { flush(); continue; }
+    if (h) { flush(); out.push(`<h4>${mdInline(h[1])}</h4>`); continue; }
+    if (li) { if (para.length) { const l = list; list = null; flush(); list = l; } const tag = li[1] ? "ol" : "ul"; if (!list || list.tag !== tag) { flush(); list = { tag, items: [] }; } list.items.push(li[2]); continue; }
+    if (list && /^\s+\S/.test(raw)) { list.items[list.items.length - 1] += " " + ln.trim(); continue; }
+    if (list) flush();
+    para.push(ln.trim());
+  }
+  flush();
+  return out.join("");
+}
+
+function openModels(name) {
+  if (!state.manifest) return;
+  mp.sel = name || (state.loaded && state.loaded.name) || mp.sel;
+  $("models-page").classList.remove("hidden"); $("models-page").classList.remove("detail-open");
+  $("mp-sort").value = mp.sort;
+  renderModelsPage();
+  const card = $("mp-grid").querySelector(".mp-card.sel");
+  if (card) card.scrollIntoView({ block: "center" });
+  if (!isMobile()) $("mp-search").focus();
+}
+function closeModels() { $("models-page").classList.add("hidden"); }
+const modelsOpen = () => !$("models-page").classList.contains("hidden");
+function openModelFromPage(name) {
+  const m = state.manifest.models.find(x => x.name === name);
+  if (!m || m.supported === false) return;
+  if (state.loaded && state.loaded.name === name) { closeModels(); return; }
+  if (!confirmDiscardEdits()) return;
+  closeModels();
+  $("model").value = name; loadModel(name);
+}
+function mpSorted(ms) {
+  const order = state.manifest.categories || [];
+  const recent = (m) => { const rels = state.manifest.changes || []; const i = rels.findIndex(r => r.models[m.name]); return i < 0 ? 1e9 : i; };
+  const by = {
+    cat: (a, b) => order.indexOf(a.category) - order.indexOf(b.category) || (a.lib || "").localeCompare(b.lib || "") || a.name.localeCompare(b.name),
+    name: (a, b) => a.name.localeCompare(b.name),
+    recent: (a, b) => recent(a) - recent(b) || a.name.localeCompare(b.name),
+    fast: (a, b) => ((a.profile || {}).compute_s ?? 1e9) - ((b.profile || {}).compute_s ?? 1e9),
+    size: (a, b) => (a.bytes ?? 1e12) - (b.bytes ?? 1e12),
+  }[mp.sort] || ((a, b) => a.name.localeCompare(b.name));
+  return ms.slice().sort((a, b) => (a.supported === false) - (b.supported === false) || by(a, b));
+}
+function renderModelsFilters() {
+  const all = state.manifest.models;
+  const chip = (group, value, label, title = "") => {
+    const n = all.filter(m => mpMatches(m, group) && (group === "feat" ? mpFeatures().find(f => f[0] === value)[2](m) : mpGroupOf[group](m) === value)).length;
+    const on = mp.groups[group].has(value);
+    return `<button class="chip${on ? " on" : ""}" data-g="${group}" data-v="${esc(value)}" title="${esc(title)}" aria-pressed="${on}"${!n && !on ? " disabled" : ""}>${esc(label)} <span class="n">${n}</span></button>`;
+  };
+  const uniq = (f) => [...new Set(all.filter(m => m.supported !== false || mp.unsupported).map(f))];
+  const cats = (state.manifest.categories || []).filter(c => uniq(mpGroupOf.category).includes(c));
+  const markets = ["US", "UK", "JP", "FR", "DE", "KR", ""].filter(k => uniq(mpGroupOf.market).includes(k));
+  const ptypes = uniq(mpGroupOf.ptype).sort((a, b) => (a === "Other") - (b === "Other") || (a === "Past library") - (b === "Past library") || a.localeCompare(b));
+  const group = (label, html) => `<div class="mp-fg"><span class="mp-fl">${label}</span>${html}</div>`;
+  const any = Object.values(mp.groups).some(g => g.size) || mp.q;
+  const nOn = Object.values(mp.groups).reduce((n, g) => n + g.size, 0) + (mp.unsupported ? 1 : 0);
+  $("mp-filters-toggle").textContent = nOn ? `Filters · ${nOn}` : "Filters";
+  $("mp-filters-toggle").classList.toggle("active", nOn > 0);
+  $("mp-filters").innerHTML =
+    group("Category", cats.map(c => chip("category", c, c.replace(/ Models$/, "").replace(/ Liability$/, ""), c)).join("")) +
+    group("Market", markets.map(k => chip("market", k, k || "Generic", MARKET_NAMES[k])).join("")) +
+    group("Product", ptypes.map(t => chip("ptype", t, t)).join("")) +
+    group("Features", mpFeatures().map(([k, l]) => chip("feat", k, l)).join("") +
+      `<label class="chip toggle${mp.unsupported ? " on" : ""}" title="Also list the models this explorer can't run yet, with the reason"><input type="checkbox" id="mp-unsup"${mp.unsupported ? " checked" : ""}> show unsupported</label>` +
+      (any ? `<button class="chip clear" id="mp-clear">Clear filters</button>` : ""));
+  for (const b of $("mp-filters").querySelectorAll("button.chip[data-g]")) b.onclick = () => {
+    const g = mp.groups[b.dataset.g], v = b.dataset.v; g.has(v) ? g.delete(v) : g.add(v); renderModelsPage();
+  };
+  $("mp-unsup").onchange = (e) => { mp.unsupported = e.target.checked; renderModelsPage(); };
+  if ($("mp-clear")) $("mp-clear").onclick = () => { for (const g of Object.values(mp.groups)) g.clear(); mp.q = ""; $("mp-search").value = ""; renderModelsPage(); };
+}
+function renderModelsPage() {
+  renderModelsFilters();
+  const all = state.manifest.models, ms = mpSorted(all.filter(m => mpMatches(m)));
+  const nShip = all.filter(m => m.supported !== false).length;
+  $("mp-count").textContent = `${ms.length} of ${mp.unsupported ? all.length : nShip}` + (lifelibLabel() ? ` · ${lifelibLabel()}` : "");
+  const card = (m) => {
+    const p = m.profile || {}, cur = state.loaded && state.loaded.name === m.name;
+    const meta = m.supported === false ? esc(m.reason || "not supported") :
+      [p.points !== undefined && `${p.points.toLocaleString()} pt${p.points === 1 ? "" : "s"}`, p.steps && `${p.steps} steps`, m.bytes && fmtKB(m.bytes), p.compute_s !== undefined && fmtSecs(p.compute_s)].filter(Boolean).join(" · ");
+    return `<div class="mp-card${m.name === mp.sel ? " sel" : ""}${cur ? " cur" : ""}${m.supported === false ? " unsup" : ""}" role="option" tabindex="0" aria-selected="${m.name === mp.sel}" data-name="${esc(m.name)}">
+      <div class="mp-thumb">${thumbSvg(p.thumb, 200, 46)}</div>
+      <div class="mp-title"><b>${esc(m.name)}</b>${m.market ? `<span class="mkt" title="${esc(MARKET_NAMES[m.market])}">${esc(m.market)}</span>` : ""}</div>
+      <div class="mp-sub">${esc(m.title || `${m.lib || m.library} · ${m.product_type || ""}`)}</div>
+      <div class="mp-sum">${esc(m.summary || "")}</div>
+      <div class="mp-badges">${mpBadges(m)}</div>
+      <div class="mp-meta muted">${meta}</div>
+    </div>`;
+  };
+  // group headings when sorted by category
+  let html = "";
+  if (mp.sort === "cat") {
+    let last = null;
+    for (const m of ms) { const c = m.supported === false ? "Not supported (yet)" : m.category; if (c !== last) { html += `<h3 class="mp-gh">${esc(c)}</h3>`; last = c; } html += card(m); }
+  } else html = ms.map(card).join("");
+  $("mp-grid").innerHTML = html || `<div class="mp-empty muted">No models match these filters.</div>`;
+  for (const c of $("mp-grid").querySelectorAll(".mp-card")) {
+    c.onclick = () => mpSelect(c.dataset.name);
+    c.ondblclick = () => openModelFromPage(c.dataset.name);
+    c.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); if (mp.sel === c.dataset.name && !isMobile()) openModelFromPage(c.dataset.name); else mpSelect(c.dataset.name); } };
+  }
+  renderModelDetail();
+}
+function mpSelect(name) {
+  mp.sel = name;
+  for (const c of $("mp-grid").querySelectorAll(".mp-card")) { const on = c.dataset.name === name; c.classList.toggle("sel", on); c.setAttribute("aria-selected", String(on)); }
+  renderModelDetail();
+  if (isMobile()) { $("models-page").classList.add("detail-open"); $("mp-detail").scrollTop = 0; }
+}
+function renderModelDetail() {
+  const box = $("mp-detail"), m = state.manifest.models.find(x => x.name === mp.sel);
+  if (!m) { box.innerHTML = `<div class="muted mp-hint">Select a model to see its description, badges and lifelib docs.</div>`; return; }
+  const p = m.profile || {}, cur = state.loaded && state.loaded.name === m.name;
+  const docs = (m.docs || []).map(d => `<a class="docs" href="${esc(d.url)}" target="_blank" rel="noopener">${esc(d.label)} ↗</a>`).join("");
+  const primaryDocs = (m.docs || [])[0];
+  const rels = ((state.manifest.changes) || []).filter(r => r.models[m.name]);
+  const facts = m.supported === false ? "" : [
+    ["Model points", p.points !== undefined ? `${p.points.toLocaleString()} (${p.fields} fields)` : null],
+    ["Projection", p.steps ? `${p.steps} steps${p.vectorised ? " · vectorised over points" : " · one point at a time"}` : null],
+    ["Cells & tables", p.cells],
+    ["Results", p.points !== undefined ? (p.has_pv ? "cash flows + present values" : "cash flows (no PV cells)") : null],
+    ["Compute, 1 point", p.compute_s !== undefined ? `${fmtSecs(p.compute_s)} on the build machine (browser: slower)` : null],
+    ["Download", m.bytes ? fmtKB(m.bytes) + ((m.packages || []).includes("scipy") ? " + scipy ~14 MB once" : "") : null],
+    ["Library", `${esc(m.lib || m.library)} · ${esc(m.category)}${m.market ? ` · ${esc(MARKET_NAMES[m.market])}` : ""}`],
+  ].filter(([, v]) => v !== null && v !== undefined).map(([k, v]) => `<tr><td>${k}</td><td>${typeof v === "number" ? v.toLocaleString() : v}</td></tr>`).join("");
+  const d = m.detail;
+  const detail = d ? `<div class="mp-md">${mdToHtml(d.markdown)}</div>
+      <p class="mp-prov muted small">Drafted by ${esc(d.generated_by || "an LLM")} from the lifelib documentation${d.lifelib ? ` (${esc(d.lifelib)})` : ""}, reviewed ${esc(d.reviewed || "")}.${d.stale ? " <b>lifelib's docs for this model have changed since — it may be out of date.</b>" : ""} Check the ${primaryDocs ? `<a href="${esc(primaryDocs.url)}" target="_blank" rel="noopener">lifelib docs ↗</a>` : "lifelib docs"} for the authoritative description.</p>`
+    : `<div class="mp-placeholder"><b>Full description coming.</b> A longer description of this model hasn't been written yet${primaryDocs ? ` — meanwhile, <a href="${esc(primaryDocs.url)}" target="_blank" rel="noopener">read the lifelib documentation ↗</a>` : ""}.</div>`;
+  const imgs = (m.images || []).map(src => `<a href="${esc(src)}" target="_blank" rel="noopener" title="Open full size"><img src="${esc(src)}" alt="Diagram from the lifelib docs for ${esc(m.name)}" loading="lazy"></a>`).join("");
+  box.innerHTML = `
+    <button class="mp-back" id="mp-back">◀ All models</button>
+    <div class="mp-dh"><h3>${esc(m.name)}</h3>${m.market ? `<span class="mkt" title="${esc(MARKET_NAMES[m.market])}">${esc(m.market)}</span>` : ""}</div>
+    ${m.title ? `<div class="mp-dt">${esc(m.title)}</div>` : ""}
+    <div class="mp-badges">${mpBadges(m, true)}</div>
+    <div class="mp-actions">
+      ${m.supported === false ? `<span class="muted">Not supported yet: ${esc(m.reason || "")}</span>`
+        : `<button class="primary" id="mp-open">${cur ? "Loaded ✓ — back to it" : `Open ${esc(m.name)}`}</button>`}
+      ${docs}
+    </div>
+    ${m.summary ? `<p class="mp-summary">${esc(m.summary)} <span class="muted small">— ${esc(m.summary_source || "lifelib")}</span></p>` : ""}
+    ${p.thumb ? `<div class="mp-bigthumb" title="Cash flows of the first model point, computed when the site was built">${thumbSvg(p.thumb, 380, 90, { legend: true })}</div>` : ""}
+    <h4 class="mp-sh">Description</h4>
+    ${detail}
+    ${imgs ? `<h4 class="mp-sh">From the lifelib docs</h4><div class="mp-imgs">${imgs}</div>` : ""}
+    ${facts ? `<h4 class="mp-sh">Facts</h4><table class="mp-facts">${facts}</table>` : ""}
+    ${rels.length ? `<h4 class="mp-sh">Recent lifelib changes</h4><ul class="mp-rels">${rels.map(r => `<li><span class="st-${r.models[m.name].status}">${r.models[m.name].status}</span> in ${esc(releaseName(r.tag))} <span class="muted">${esc(r.date || "")}</span>${r.models[m.name].notes.length ? `<div class="muted small">${r.models[m.name].notes.map(esc).join("<br>")}</div>` : ""}</li>`).join("")}</ul>` : ""}`;
+  $("mp-back").onclick = () => $("models-page").classList.remove("detail-open");
+  if ($("mp-open")) $("mp-open").onclick = () => openModelFromPage(m.name);
+}
+$("browse-models").onclick = () => openModels();
+$("mp-close").onclick = closeModels;
+$("mp-filters-toggle").onclick = () => { const open = $("models-page").classList.toggle("filters-open"); $("mp-filters-toggle").setAttribute("aria-expanded", String(open)); };
+$("mp-search").oninput = (e) => { mp.q = e.target.value.trim(); renderModelsPage(); };
+$("mp-sort").onchange = (e) => { mp.sort = e.target.value; localStorage.setItem("mpSort", mp.sort); renderModelsPage(); };
+document.addEventListener("keydown", (e) => {
+  if (!modelsOpen()) return;
+  if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); if ($("models-page").classList.contains("detail-open")) $("models-page").classList.remove("detail-open"); else closeModels(); }
+  if (e.key === "/" && document.activeElement !== $("mp-search")) { e.preventDefault(); $("mp-search").focus(); }
+}, true);
 
 function syncModelPicker(current) {
   const sel = $("model");
