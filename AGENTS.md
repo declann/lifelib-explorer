@@ -13,8 +13,9 @@ A lifelib (actuarial model) explorer with two front-ends over one engine:
 | Engine (pure Python, **shared**) | `lifelib_explorer/engine_core.py` | `ModelSession`: load / load_bytes / compute / inspect / set_points / **set_formula / reset_formula / export_model** / **cell_graph / cell_values**; result synthesis for Past Libraries; JSON helpers (`*_json`); `zip_model_dir` / `extract_model_zip` (one zip layout for build + export + load). No Qt. |
 | Desktop (PyQt6) | `lifelib_explorer/{main,engine,inspector,widgets,formulas}.py` | `engine.py` is only the QThread wrapper. Inspector = search, invocation selectors, highlighted source, value chart, sparkline-card dependency graph. `formulas.py` = the Formulas tab (card grid, QPainter sparklines). `widgets.py` also holds the chart y-mode (`YMode`/`YModeBar`/`LinesChart`). |
 | Web (Pyodide/WASM, static) | `web/{index.html,app.js,styles.css,worker.js}` → built into `web/dist/` | Same `engine_core.py` in a **module** web worker. Hand-rolled SVG charts, DOM cards. Vendored runtime; no CDN needed. |
-| Model packaging | `web/build_models.py` | Zips 71 supported models (via `engine_core.zip_model_dir`) + manifest (lifelib's taxonomy) + vendors Pyodide/wheels. |
-| Vendored lifelib | `lifelib/` | **Git submodule** (v0.17.1+`delib`, `7668467`). **Read-only. Never edit.** Verified unmodified (`find lifelib -newer …` = 0). |
+| Model packaging | `web/build_models.py` | Zips 92 supported models (via `engine_core.zip_model_dir`) + manifest (lifelib's taxonomy, **lifelib version + per-release change log** from `lifelib_info.py`) + vendors Pyodide/wheels (incl. scipy, loaded on demand). |
+| lifelib version / change log | `lifelib_explorer/lifelib_info.py` | `lifelib_version()` (VERSION tuple + git short sha/tag) and `model_changes()` (git log between the last 6 release tags → `{tag,date,models:{key:{status,notes}}}`), `model_badges()`. **Not** shipped to Pyodide; desktop calls it at start-up, the web reads it from `manifest.json`. |
+| Vendored lifelib | `lifelib/` | **Git submodule** (v0.17.6, `5de8cd6`). **Read-only. Never edit.** Verified unmodified (`find lifelib -newer …` = 0). |
 
 Docs: `README.md` (architecture, execution model, options considered — keep
 it honest), `LICENSE` = **MIT** (2026-09-26; was AGPL-3.0-only earlier the
@@ -133,7 +134,7 @@ Fields bottom sheet, results dropdown, syntax highlighting + clickable cell
 refs.
 
 Added 2026-09-26 (all covered by the tests above): `_unwrap`; `cell_graph`
-(unknown-key check across all 71 models); `cell_values`; y-mode charts
+(unknown-key check across all supported models); `cell_values`; y-mode charts
 (browser_test clicks the three modes; smoke test checks axes count/ylabel);
 Formulas tab (browser_test + test_gui_inspector: card roles sel/prec/dep/
 both, show values, t slider → caption/header/button, Open in Inspector
@@ -208,11 +209,43 @@ lockstep, all covered by browser_test / test_gui_inspector):
   sibling checkout `repos/lifelib-ui/web/dist` — check
   `readlink /proc/<pid>/cwd` before trusting a manual browser session.
 
-Supported: **71 of 81** models. Not supported, with reasons in
+Supported: **92 of 104** models. Not supported, with reasons in
 `engine_core.UNSUPPORTED` (shown as tooltips): `TradLife_A*` (policy attrs
 flow via `PolicyAttrs.pol` arrays), `IntegratedLife` (Run×product×segment),
 `fastlife` (vectorized Series per t), `solvency2` (point id is 2nd param),
 3 asset/ESG models (no model points), `BasicTerm_ME_for_Cluster`.
+
+**lifelib bump 2026-12-07** (`7668467` → v0.17.6 `5de8cd6`): +23 models —
+19 in-force `*_SEC` reference models (uslib 12, uklib 7), `economic/BasicG2PP`,
+`BasicLMM` (scenario generators → `UNSUPPORTED`), `CashValue_ME_G2PP/_LMM`.
+
+- **Row-position projections.** `BasicTerm_SC` and every `*_SEC` model are
+  `Projection[idx]` (0-based row), *not* keyed by the `point_id` label.
+  `compute()` used to pass the label → off-by-one point and an `IndexError`
+  on the last row (BasicTerm_SC had this latently since forever).
+  `load()` sets `self._positional = params[:1] == ["idx"]` and `compute()`
+  passes `row_pos`. Not a lifelib bug — it's their documented convention.
+- **scipy on the web.** `engine_core.model_packages(mdir)` scans
+  `name = ("Module", "scipy.stats")` refs (`OPTIONAL_PACKAGES`); the worker's
+  `ensurePackages()` `loadPackage`s them before `_load`/`_load_bytes`. scipy
+  is in `RUNTIME_KEEP` (dist 39 → 53 MB, but fetched only by those models).
+  `CashValue_ME_EX1/2/4` had been broken on the web for this reason all along
+  ("No module named 'scipy'").
+- **Version + change log UI** (web + Qt): About shows `lifelib 0.17.6
+  (5de8cd6)` with the runtime versions and a "Model changes in recent lifelib
+  releases" section (New/Changed grouped by commit subject; web links load the
+  model); `#model-info` / `model_info` under the picker says e.g. "changed in
+  0.17.6 — FIX: …" with a link to the log; the picker suffixes `· new in X`
+  (only *new* — most models were "changed" in some release). Rules in
+  `model_changes`: `new` = its `_system.json` added; sibling input files count
+  only when *modified* (an added `_sec.csv` isn't a change to `Term_US_S`);
+  DOC/TST/MAINT commits are skipped. Needs the submodule's **history and
+  tags** — CI now runs `git -C lifelib fetch --tags --unshallow`; without them
+  the log is empty and the UI says so.
+- Test gotchas: Playwright `selectOption("#point", "5")` matches the *label*
+  "5" (row 4) before the value — use `{ index }`. `validate.mjs`'s
+  length-1 check used `startswith("Series len=1")`, which matched the
+  stochastic `Series len=10000`.
 
 ## Known rough edges / next candidates
 

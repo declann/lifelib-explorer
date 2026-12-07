@@ -26,6 +26,7 @@ from PyQt6.QtWidgets import (
     QMainWindow,
     QMessageBox,
     QPushButton,
+    QScrollArea,
     QSplitter,
     QTabWidget,
     QVBoxLayout,
@@ -43,6 +44,7 @@ from .engine import (
 from .engine_core import CATEGORY_ORDER, library_category
 from .formulas import FormulasPanel
 from .inspector import InspectorPanel
+from .lifelib_info import lifelib_version, model_badges, model_changes, version_label
 from .widgets import CashflowChart, PointEditor, PolicyChart, PVChart
 
 DEBOUNCE_MIN_MS = 150      # floor of the adaptive throttle interval
@@ -68,6 +70,13 @@ class MainWindow(QMainWindow):
         self.resize(1280, 860)
 
         self._models = discover_models(lifelib_root)
+        # which lifelib, and what its recent releases changed (from its git
+        # history; empty without git) — About tab, picker, model-info line
+        self._lifelib = lifelib_version(lifelib_root)
+        supported = [m for m in self._models if not unsupported_reason(m)]
+        self._changes = model_changes(lifelib_root, supported, key=self._model_key)
+        self._badges = model_badges(self._changes)
+        self._model_paths = {str(Path(m.path).resolve()) for m in self._models}
         self._loaded: LoadedModel | None = None
         self._seq = 0
         self._inspect_seq = 0
@@ -125,9 +134,12 @@ class MainWindow(QMainWindow):
                     item.setEnabled(False)
                     item.setToolTip(reason)
                 else:
-                    self.model_combo.addItem(f"   {info.label}", info)
+                    badge = self._badges.get(self._model_key(info), "")
+                    suffix = f"  · {badge}" if badge.startswith("new") else ""
+                    self.model_combo.addItem(f"   {info.label}{suffix}", info)
                     item = self.model_combo.model().item(self.model_combo.count() - 1)
-                    item.setToolTip(f"{cat}\n{info.path}")
+                    item.setToolTip(f"{cat}\n{info.path}"
+                                    + (f"\n{badge} (lifelib)" if badge else ""))
         self._user_models: list = []   # ModelInfo-like entries for zips loaded here
         # models auto-load on selection (debounced so keyboard-scrolling
         # through the list doesn't queue a load per step)
@@ -167,6 +179,12 @@ class MainWindow(QMainWindow):
         self.load_model_btn.setToolTip(
             "Load a modelx model from a zip exported here, or from a model folder")
         self.load_model_btn.clicked.connect(self._on_load_model_clicked)
+        # lifelib version + what recent releases did to the loaded model
+        self.model_info = QLabel("")
+        self.model_info.setWordWrap(True)
+        self.model_info.setTextFormat(Qt.TextFormat.RichText)
+        self.model_info.setStyleSheet("QLabel { color:#666; font-size:11px; }")
+        self.model_info.linkActivated.connect(self._show_changes)
         model_row = QHBoxLayout()
         model_row.addWidget(self.export_model_btn)
         model_row.addWidget(self.load_model_btn)
@@ -209,6 +227,7 @@ class MainWindow(QMainWindow):
         lv = QVBoxLayout(left)
         lv.addWidget(QLabel("Model"))
         lv.addWidget(self.model_combo)
+        lv.addWidget(self.model_info)
         lv.addLayout(model_row)
         lv.addSpacing(8)
         lv.addWidget(QLabel("Model point"))
@@ -255,7 +274,8 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.cf_chart, "Cashflows")
         self.tabs.addTab(self.pv_chart, "Present values")
         self.tabs.addTab(self.pol_chart, "Policy counts")
-        self.tabs.addTab(self._make_about(), "About")
+        self.about = self._make_about()
+        self.tabs.addTab(self.about, "About")
         self.tabs.currentChanged.connect(lambda _i: self._maybe_request_values())
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
@@ -289,6 +309,77 @@ class MainWindow(QMainWindow):
                 self._load_timer.start()
             else:
                 self.model_combo.setCurrentIndex(default)
+
+    @staticmethod
+    def _model_key(info) -> str:
+        # same key as the web manifest / LoadedModel.model_name
+        return info.name if info.name != "model" else info.library
+
+    def _versions_html(self) -> str:
+        import modelx
+
+        parts = [version_label(self._lifelib), f"modelx {modelx.__version__}",
+                 f"pandas {pd.__version__}"]
+        return " · ".join(p for p in parts if p)
+
+    def _changes_html(self) -> str:
+        from html import escape
+
+        if not self._changes:
+            return ("<p style='color:#666'>No change log (lifelib's git history "
+                    "isn't available).</p>")
+        out = []
+        for rel in self._changes:
+            name = ("unreleased (after the latest tag)" if rel["tag"] == "unreleased"
+                    else rel["tag"].lstrip("v"))
+            groups: dict = {}
+            for key, e in rel["models"].items():
+                groups.setdefault((e["status"], tuple(e["notes"])), []).append(key)
+            items = []
+            for (status, notes), keys in sorted(groups.items(), key=lambda kv: kv[0][0] != "new"):
+                colour = "#1a7f37" if status == "new" else "#9a6700"
+                items.append(
+                    f"<li><b style='color:{colour}'>{'New' if status == 'new' else 'Changed'}</b> "
+                    + ", ".join(escape(k) for k in sorted(keys))
+                    + (f" <span style='color:#666'>— {escape('; '.join(notes))}</span>" if notes else "")
+                    + "</li>")
+            out.append(f"<p style='margin-bottom:0'><b>{escape(name)}</b> "
+                       f"<span style='color:#666'>{escape(rel.get('date') or '')}</span></p>"
+                       + (f"<ul style='margin-top:2px'>{''.join(items)}</ul>" if items
+                          else "<p style='color:#666'>no model changes</p>"))
+        return "".join(out)
+
+    def _update_model_info(self, loaded) -> None:
+        from html import escape
+
+        label = version_label(self._lifelib)
+        if str(Path(loaded.path).resolve()) not in self._model_paths:
+            self.model_info.setText("loaded from a zip / folder")
+            self.model_info.setToolTip("")
+            return
+        key = loaded.model_name or loaded.name
+        hits = [r for r in self._changes if key in r["models"]]
+        if not hits:
+            self.model_info.setText(
+                f"{escape(label)} · unchanged in its last {len(self._changes)} releases"
+                if label else "")
+            self.model_info.setToolTip("")
+            return
+        rel, e = hits[0], hits[0]["models"][key]
+        colour = "#1a7f37" if e["status"] == "new" else "#9a6700"
+        note = (f" — {escape(e['notes'][0])}"
+                + (f" (+{len(e['notes']) - 1})" if len(e["notes"]) > 1 else "")) if e["notes"] else ""
+        self.model_info.setText(
+            f"{escape(label)} · <span style='color:{colour}'><b>{e['status']} in "
+            f"{escape(rel['tag'].lstrip('v'))}</b></span>{note} · <a href='#changes'>changes</a>")
+        self.model_info.setToolTip("\n".join(
+            f"{r['tag'].lstrip('v')}: {r['models'][key]['status']}\n  "
+            + "\n  ".join(r["models"][key]["notes"]) for r in hits))
+
+    def _show_changes(self, _link: str = "") -> None:
+        self.tabs.setCurrentWidget(self.about)
+        bar = self.about.verticalScrollBar()
+        bar.setValue(bar.maximum())
 
     def _make_about(self) -> QWidget:
         # small circular avatar beside the byline (pre-masked PNG: Qt rich
@@ -357,6 +448,7 @@ class MainWindow(QMainWindow):
             "<a href='https://github.com/lifelib-dev/lifelib'>"
             "github.com/lifelib-dev/lifelib</a> (vendored unmodified) and run "
             "on <a href='https://github.com/fumitoh/modelx'>modelx</a>.</p>"
+            f"<p style='color:#666'>{self._versions_html()}</p>"
             "<h3>Keyboard</h3>"
             "<table cellpadding='3'>"
             "<tr><td><code>Ctrl+K</code></td><td>focus the Inspector search</td></tr>"
@@ -373,12 +465,18 @@ class MainWindow(QMainWindow):
             "<a href='https://opensource.org/license/mit'>MIT License</a>. "
             "lifelib models are MIT-licensed by their authors and are not "
             "modified.</p>"
+            "<h3>Model changes in recent lifelib releases</h3>"
+            + self._changes_html() +
             "</div>")
         about.setTextFormat(Qt.TextFormat.RichText)
         about.setOpenExternalLinks(True)
         about.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
         about.setWordWrap(True)
-        return about
+        about.setObjectName("about_text")
+        scroll = QScrollArea()
+        scroll.setWidget(about)
+        scroll.setWidgetResizable(True)
+        return scroll
 
     # ------------------------------------------------------------------
     # slots
@@ -432,6 +530,7 @@ class MainWindow(QMainWindow):
         self._loaded = loaded
         table = loaded.model_point_table
         self._update_export_label()
+        self._update_model_info(loaded)
 
         self.editor.set_table(table)
         self.editor.setEnabled(True)

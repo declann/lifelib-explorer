@@ -311,4 +311,87 @@ for _name in ("Term_KR_S", "RLV_DE_S"):
         f"round-trip OK, reset OK"
     )
 
+# ------------------------------------------------ lifelib v0.17.6: SEC + economic
+# 19 in-force (*_SEC) reference models and 2 economic cash-value models.
+# The SEC models (and basiclife's BasicTerm_SC) are Projection[idx] — keyed by
+# row *position*, not by the point_id label: row 0 must project point 1 and
+# the last row must not run off the end (it used to: label n -> IndexError).
+_sec = [m for m in models if m.name.endswith("_SEC")]
+assert len(_sec) == 19, [m.name for m in _sec]
+for _m in _sec:
+    assert library_category(_m) == "Reference Liability Models" and not unsupported_reason(_m)
+    _s = ModelSession()
+    _li = _s.load(_m.path)
+    assert _s._positional, f"{_m.name}: Projection[idx] should be detected"
+    _tbl = _li["model_point_table"]
+    for _pos in (0, len(_tbl) - 1):
+        _r = _s.compute(_pos, {})
+        assert _r["result_cf"] is not None and len(_r["result_cf"]) > 1, _m.name
+        _pid = _s._last_item.point_id()
+        assert _pid == _tbl.index[_pos] and _r["point_label"] == str(_pid), (_m.name, _pos, _pid)
+print(f"*_SEC: {len(_sec)} models load+compute, first/last row -> right point_id OK")
+
+_sc = next(m for m in models if m.name == "BasicTerm_SC")
+_s = ModelSession()
+_tbl = _s.load(_sc.path)["model_point_table"]
+assert _s._positional
+for _pos in (0, len(_tbl) - 1):
+    _s.compute(_pos, {})
+    assert _s._last_item.sum_assured() == _tbl["sum_assured"].iloc[_pos], _pos
+_s.compute(3, {"sum_assured": 123456})
+assert _s._last_item.sum_assured() == 123456, "edits must reach the positional item"
+_s = ModelSession()
+_s.load(next(m for m in models if m.name == "BasicTerm_S").path)
+assert not _s._positional, "label-keyed models are unchanged"
+print("BasicTerm_SC: positional rows (first/last/edited) OK")
+
+for _name in ("CashValue_ME_G2PP", "CashValue_ME_LMM"):
+    _m = next(m for m in models if m.name == _name)
+    assert not unsupported_reason(_m)
+    _s = ModelSession()
+    _s.load(_m.path)
+    _b = _s.compute(0, {})["result_pv"]
+    _e = _s.compute(0, {"premium_pp": 600000.0})["result_pv"]
+    assert not _b.equals(_e), _name
+    print(f"{_name}: load+compute, premium edit changes PVs OK")
+for _name in ("BasicG2PP", "BasicLMM", "BasicHullWhite"):
+    assert unsupported_reason(next(m for m in models if m.name == _name)), _name
+
+# models whose formulas import scipy -> the web worker loads it before them
+from lifelib_explorer.engine_core import model_packages  # noqa: E402
+
+_needs = sorted(m.name for m in models if model_packages(m.path))
+assert set(_needs) >= {"CashValue_ME_EX1", "CashValue_ME_G2PP", "CashValue_ME_LMM"}, _needs
+assert model_packages(_bt.path) == [] and model_packages(_m.path) == ["scipy"]
+print(f"model_packages: scipy for {_needs}")
+
+# ------------------------------------------- lifelib version + model change log
+from lifelib_explorer.lifelib_info import (  # noqa: E402
+    lifelib_version,
+    model_badges,
+    model_changes,
+    version_label,
+)
+
+_v = lifelib_version(root)
+assert _v["version"] and _v["version"].count(".") == 2, _v
+assert version_label(_v).startswith(f"lifelib {_v['version']}"), version_label(_v)
+assert version_label({"version": None, "commit": None}) == ""
+_ch = model_changes(root, models)
+if _ch:  # needs the submodule's git history + tags
+    assert _ch[0]["tag"] in ("unreleased", _v["tag"]) or _v["tag"] is None, (_ch[0]["tag"], _v)
+    _names = {m.name for m in models}
+    assert all(k in _names for r in _ch for k in r["models"]), "change log keys are model names"
+    _all = {k: e for r in reversed(_ch) for k, e in r["models"].items()}
+    if _v["version"] == "0.17.6":
+        _n06 = next(r for r in _ch if r["tag"] == "v0.17.6")["models"]
+        assert _n06["WP_UK_SEC"]["status"] == "new" and _n06["CashValue_SE"]["status"] == "changed"
+        assert "Term_US_S" not in _n06, "an added sibling _sec.csv is not a change"
+        assert not any(n.startswith("DOC") for e in _all.values() for n in e["notes"])
+    _b = model_badges(_ch)
+    assert all(v.startswith(("new in ", "changed in ")) for v in _b.values())
+    print(f"lifelib_info: {version_label(_v)}, {len(_ch)} releases, {len(_b)} models with a badge")
+else:
+    print(f"lifelib_info: {version_label(_v)} (no git history — change log skipped)")
+
 print("done")

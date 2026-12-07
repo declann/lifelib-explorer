@@ -45,7 +45,7 @@ startWorker();
 
 // ------------------------------------------------------------------ state
 const state = {
-  manifest: null, loaded: null, table: null,   // table = {columns,index,data,dtypes}
+  manifest: null, runtime: null, loaded: null, table: null,   // table = {columns,index,data,dtypes}
   rowPos: 0, baselinePV: null, lastCompute: null,
   computeInterval: 150, throttleTimer: null, computing: false,
   index: [], current: null, history: [], histPos: -1,
@@ -127,7 +127,7 @@ async function recoverFromCrash(m) {
   startWorker();
   try {
     const rm = await booted;
-    $("versions").textContent = `Pyodide ${rm.pyodide} · pandas ${rm.pandas} · modelx ${rm.modelx}`;
+    state.runtime = rm; renderVersions();
     state.restarting = false;
     if (snap.loaded) {
       const user = state.userModels.find(u => u.name === snap.loaded);
@@ -145,18 +145,19 @@ async function recoverFromCrash(m) {
 
 // ------------------------------------------------------------------ boot
 async function onReady(m) {
-  $("versions").textContent = `Pyodide ${m.pyodide} · pandas ${m.pandas} · modelx ${m.modelx}`;
+  state.runtime = m; renderVersions();
   bootStatus("fetching model list …");
   const mr = await fetch("manifest.json", { cache: "no-cache" });
   if (!mr.ok) { bootStatus(`manifest.json → HTTP ${mr.status}. Serve web/dist/ (the built site), not web/. Build: uv run python web/build_models.py`); return; }
   state.manifest = await mr.json();
+  renderVersions(); renderChanges();
   const sel = $("model"); sel.innerHTML = "";
   // grouped by lifelib's own taxonomy (Generic / Reference / Past / Misc.)
   const cats = state.manifest.categories || [...new Set(state.manifest.models.map(m => m.category))];
   for (const cat of cats) {
     const ms = state.manifest.models.filter(m => (m.category || "Other") === cat); if (!ms.length) continue;
     const g = document.createElement("optgroup"); g.label = cat;
-    for (const md of ms) { const o = document.createElement("option"); o.value = md.name; o.textContent = `${md.label}  (${Math.round(md.bytes / 1024)} KB)`; o.title = `${cat} · ${md.zip}`; g.appendChild(o); }
+    for (const md of ms) { const o = document.createElement("option"); o.value = md.name; o.textContent = `${md.label}  (${Math.round(md.bytes / 1024)} KB)${/^new/.test(md.badge || "") ? `  · ${md.badge}` : ""}`; o.title = `${cat} · ${md.zip}${md.badge ? ` · ${md.badge} (lifelib)` : ""}`; g.appendChild(o); }
     sel.appendChild(g);
   }
   sel.value = state.manifest.default;
@@ -190,7 +191,7 @@ async function loadModelWith(name, doLoad, keep = null) {
     const info = await doLoad();
     info.name = info.model_name || info.name;      // web zips extract to <key>/model — key is the name
     state.loaded = info; state.table = info.model_point_table;
-    syncModelPicker(info.name);
+    syncModelPicker(info.name); renderModelInfo(info.name);
     state.index = info.cells_index; state.history = []; state.histPos = -1; state.current = null;
     state.graph = info.cell_graph || { edges: [] }; state.fxSel = null; state.fxHistory = []; state.fxHistPos = -1; state.fxValues = null; state.fxValuesStale = true; state.fxT = null;
     if (keep && keep.formulaEdits.size) await reapplyFormulaEdits(keep.formulaEdits);
@@ -240,6 +241,68 @@ async function reapplyFormulaEdits(editsMap) {
   if (graphStale) { try { state.graph = await send("cell_graph"); } catch { /* keep the load-time graph */ } }
 }
 // user-loaded models appear in their own optgroup at the top of the picker
+// ------------------------------------------------------------- lifelib version + model changes
+// manifest.lifelib = {version, commit, tag}; manifest.changes = per-release
+// [{tag, date, models: {name: {status: "new"|"changed", notes: [commit subjects]}}}]
+// (lifelib_explorer/lifelib_info.py, read from lifelib's git history at build time)
+function lifelibLabel() {
+  const v = state.manifest && state.manifest.lifelib;
+  if (!v || !(v.version || v.commit)) return "";
+  return `lifelib ${v.version || "?"}${v.commit ? ` (${v.commit})` : ""}`;
+}
+function renderVersions() {
+  const rm = state.runtime, parts = [];
+  const ll = lifelibLabel(); if (ll) parts.push(ll);
+  if (rm) parts.push(`Pyodide ${rm.pyodide}`, `pandas ${rm.pandas}`, `modelx ${rm.modelx}`);
+  $("versions").textContent = parts.join(" · ");
+}
+const releaseName = (tag) => tag === "unreleased" ? "unreleased (after the latest tag)" : tag.replace(/^v/, "");
+function renderChanges() {
+  const box = $("lifelib-changes"), rels = (state.manifest && state.manifest.changes) || [];
+  if (!rels.length) { box.textContent = "No change log in this build (lifelib's git history wasn't available)."; return; }
+  const shipped = new Set(state.manifest.models.map(m => m.name));
+  box.innerHTML = rels.map(r => {
+    // one line per (status, notes): "New: A, B, C — ENH: …"
+    const groups = new Map();
+    for (const [name, e] of Object.entries(r.models)) {
+      const k = e.status + "\u0000" + e.notes.join("\u0000");
+      if (!groups.has(k)) groups.set(k, { status: e.status, notes: e.notes, names: [] });
+      groups.get(k).names.push(name);
+    }
+    const lines = [...groups.values()].sort((a, b) => (a.status === "new" ? 0 : 1) - (b.status === "new" ? 0 : 1)).map(g =>
+      `<li><b class="st-${g.status}">${g.status === "new" ? "New" : "Changed"}</b> ` +
+      g.names.sort().map(n => shipped.has(n) ? `<a href="#" data-model="${esc(n)}">${esc(n)}</a>` : esc(n)).join(", ") +
+      (g.notes.length ? ` <span class="notes">— ${g.notes.map(esc).join("; ")}</span>` : "") + "</li>").join("");
+    return `<div class="release"><b>${esc(releaseName(r.tag))}</b> <span class="muted">${esc(r.date || "")}</span>` +
+      (lines ? `<ul>${lines}</ul>` : `<div class="muted">no model changes</div>`) + "</div>";
+  }).join("");
+  for (const a of box.querySelectorAll("a[data-model]")) a.onclick = (ev) => {
+    ev.preventDefault();
+    const sel = $("model"); if (sel.value === a.dataset.model) return;
+    if (!confirmDiscardEdits()) return;
+    sel.value = a.dataset.model; loadModel(a.dataset.model);
+  };
+}
+// the line under the picker: which lifelib, and what its recent releases did to this model
+function renderModelInfo(name) {
+  const box = $("model-info"), ll = lifelibLabel();
+  const rels = (state.manifest && state.manifest.changes) || [];
+  const hit = rels.find(r => r.models[name]);
+  box.title = "";
+  if (state.userModels.some(u => u.name === name)) { box.textContent = "loaded from a zip"; return; }
+  if (!hit) { box.textContent = ll ? `${ll} · unchanged in its last ${rels.length} releases` : ""; return; }
+  const e = hit.models[name];
+  box.innerHTML = `${esc(ll)} · <span class="st-${e.status}">${e.status} in ${esc(releaseName(hit.tag))}</span>` +
+    (e.notes.length ? ` — ${esc(e.notes[0])}${e.notes.length > 1 ? ` (+${e.notes.length - 1})` : ""}` : "") +
+    ` · <a href="#" id="model-info-more">changes</a>`;
+  box.title = rels.filter(r => r.models[name]).map(r => `${releaseName(r.tag)}: ${r.models[name].status}\n  ${r.models[name].notes.join("\n  ")}`).join("\n");
+  $("model-info-more").onclick = (ev) => {
+    ev.preventDefault();
+    document.querySelector('.tabs button[data-tab="about"]').click();
+    $("changes-head").scrollIntoView({ block: "start" });
+  };
+}
+
 function syncModelPicker(current) {
   const sel = $("model");
   let g = sel.querySelector('optgroup[label="Your models"]');

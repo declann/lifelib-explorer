@@ -275,3 +275,14 @@ a.tk-cell:hover { background: #eaf6ec; }
   .fx-top > #fx-filter { flex: 1 1 120px; width: auto; }
   .fx-grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
 }
+
+/* lifelib version + model change log (under the picker, About tab) */
+.model-info { margin: 3px 0 2px; line-height: 1.35; overflow-wrap: anywhere; }
+.model-info:empty { display: none; }
+.st-new { color: #1a7f37; font-weight: 600; }
+.st-changed { color: #9a6700; font-weight: 600; }
+.changes .release { margin: 8px 0 10px; }
+.changes ul { margin: 3px 0 0; padding-left: 18px; }
+.changes li { margin: 2px 0; }
+.changes .notes { color: var(--muted); }
+.changes a { color: inherit; text-decoration: underline dotted; }

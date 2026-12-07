@@ -123,7 +123,9 @@ marked on each sparkline](docs/graph-cards.png)
 
 `lifelib/` is a **git submodule** pinned to an upstream commit
 ([lifelib-dev/lifelib](https://github.com/lifelib-dev/lifelib), `main`,
-currently `7668467` = v0.17.1 + the `delib` merge) — clone with it:
+currently `5de8cd6` = v0.17.6) — clone with it. The app shows which lifelib
+it runs (About tab, and under the model picker) and what recent lifelib
+releases changed in each model:
 
 ```bash
 git clone --recurse-submodules <this-repo>
@@ -374,19 +376,26 @@ The model picker groups models by **lifelib's own taxonomy**
 (`doc/source/libraries/index.rst`): *Generic Liability Models*, *Reference
 Liability Models*, *Past Libraries*, *Miscellaneous Models*.
 
-That covers **71 of the 81 bundled models**: all of `basiclife` (including
+That covers **92 of the 104 bundled models**: all of `basiclife` (including
 `BasicTermASL_ME`, whose abstract `Base` space is skipped in favour of the
-concrete `Pricing`/`Projection`), `savings`, the 57 reference-library product
+concrete `Pricing`/`Projection`), `savings`, the 76 reference-library product
 models across six markets (`uslib`, `uklib`, `jplib`, `frlib`, and `delib` /
 `krlib` added in lifelib v0.17.1+ — most have `result_cf` but no `result_pv`,
-in which case the *Present values* tab is simply empty), and three Past
-Libraries.
+in which case the *Present values* tab is simply empty), including the 19
+in-force `*_SEC` models of lifelib v0.17.3+, the `economic` cash-value models
+`CashValue_ME_G2PP` / `CashValue_ME_LMM`, and three Past Libraries.
+
+`BasicTerm_SC` and the `*_SEC` models index their projection by **row
+position** (`Projection[idx]`, 0-based) rather than by the `point_id` label;
+the engine detects the `idx` parameter and passes the row. Models whose
+formulas import `scipy` (`CashValue_ME_EX*`, `CashValue_ME_G2PP/LMM`) make the
+web worker load the vendored scipy wheel (~14 MB) on first use only.
 
 Not supported (greyed out in the picker, with the reason as a tooltip):
 
 | Models | Reason |
 |---|---|
-| `assets/BasicBonds`, `economic/BasicHullWhite`, `smithwilson` | no model points (bond portfolio / ESG / yield-curve extrapolation) |
+| `assets/BasicBonds`, `economic/BasicHullWhite` / `BasicG2PP` / `BasicLMM`, `smithwilson` | no model points (bond portfolio / ESG / yield-curve extrapolation) |
 | `appliedlife/IntegratedLife` | model points are bound per `Run[run_id] × product × segment` — needs a run/segment picker *(not yet)* |
 | `annuallife/TradLife_A*` | policy attributes flow through internal array bindings (`PolicyAttrs.pol`), so a table override doesn't reach the projection *(not yet)* |
 | `fastlife` | vectorized over all 300 policies at once (cells return a Series per `t`) — no per-point view *(not yet)* |

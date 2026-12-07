@@ -141,6 +141,40 @@ try {
     await page.click('.tabs button[data-tab="inspector"]');
   }
 
+  // ---- lifelib v0.17.6: version + change log, positional SEC model, scipy on demand ----
+  // the manifest's lifelib version shows in About and under the picker; the change log
+  // lists releases and its model links load the model
+  const ver = await page.evaluate(() => ({ versions: document.querySelector("#versions").textContent,
+    releases: document.querySelectorAll("#lifelib-changes .release").length, links: document.querySelectorAll("#lifelib-changes a[data-model]").length,
+    info: document.querySelector("#model-info").textContent, newOpt: document.querySelector('#model option[value="Term_US_SEC"]')?.textContent }));
+  console.log("lifelib version/changes:", JSON.stringify(ver));
+  if (!/^lifelib \d+\.\d+\.\d+/.test(ver.versions) || !/^lifelib \d/.test(ver.info)) throw new Error("lifelib version not shown");
+  if (!ver.releases || !ver.links) throw new Error("change log not rendered");
+  // Term_US_SEC is Projection[idx]: the last row must compute (it used to IndexError)
+  await page.click('.tabs button[data-tab="about"]');
+  await page.click('#lifelib-changes a[data-model="WP_UK_SEC"]');
+  await page.waitForFunction(() => window.__playground.state.loaded?.name === "WP_UK_SEC", null, { timeout: 120000 });
+  await page.waitForFunction(() => /point/.test(document.querySelector("#summary")?.textContent), null, { timeout: 60000 });
+  const wpInfo = await page.textContent("#model-info");
+  if (!/new in 0\.17\.6/.test(wpInfo)) throw new Error(`model info: ${wpInfo}`);
+  await page.selectOption("#model", "Term_US_SEC");
+  await page.waitForFunction(() => window.__playground.state.loaded?.name === "Term_US_SEC", null, { timeout: 120000 });
+  await page.waitForFunction(() => /point 1\b/.test(document.querySelector("#summary")?.textContent), null, { timeout: 60000 });
+  const last = await page.$$eval("#point option", os => os.length - 1);
+  await page.selectOption("#point", { index: last });          // (a string matches labels too: "5" is row 4)
+  await page.waitForFunction(n => new RegExp(`point ${n}\\b`).test(document.querySelector("#summary")?.textContent) || !document.querySelector("#error").classList.contains("hidden"), last + 1, { timeout: 60000 });
+  const secErr = await page.evaluate(() => document.querySelector("#error").classList.contains("hidden") ? null : document.querySelector("#error").textContent);
+  if (secErr) throw new Error(`Term_US_SEC last point: ${secErr.slice(0, 200)}`);
+  console.log("Term_US_SEC:", (await page.textContent("#summary")).replace(/\s+/g, " ").slice(0, 60), "| info:", (await page.textContent("#model-info")).slice(0, 60));
+  // CashValue_ME_G2PP imports scipy.stats: the worker loads the vendored wheel first (offline)
+  await page.selectOption("#model", "CashValue_ME_G2PP");
+  await page.waitForFunction(() => window.__playground.state.loaded?.name === "CashValue_ME_G2PP" || !document.querySelector("#error").classList.contains("hidden"), null, { timeout: 180000 });
+  const g2Err = await page.evaluate(() => document.querySelector("#error").classList.contains("hidden") ? null : document.querySelector("#error").textContent);
+  if (g2Err) throw new Error(`CashValue_ME_G2PP: ${g2Err.slice(0, 200)}`);
+  await page.waitForFunction(() => /Net/.test(document.querySelector("#summary")?.textContent), null, { timeout: 60000 });
+  console.log("CashValue_ME_G2PP (scipy):", (await page.textContent("#summary")).replace(/\s+/g, " ").slice(0, 70));
+  await page.click('.tabs button[data-tab="inspector"]');
+
   // ---- formula edit -> export model -> load the exported zip back ----
   page.on("dialog", d => d.accept());                       // "edits will be lost" confirms
   await page.selectOption("#model", "BasicTerm_S");

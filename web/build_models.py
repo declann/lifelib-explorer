@@ -28,6 +28,17 @@ from lifelib_explorer.engine_core import (  # noqa: E402
     unsupported_reason,
     zip_model_dir,
 )
+from lifelib_explorer.lifelib_info import (  # noqa: E402
+    lifelib_version,
+    model_badges,
+    model_changes,
+    version_label,
+)
+
+
+def model_key(info) -> str:
+    # Past Libraries are all named "model" — key zips by library then
+    return info.name if info.name != "model" else info.library
 
 
 def main() -> int:
@@ -44,14 +55,20 @@ def main() -> int:
     models_out = out / "models"
     models_out.mkdir(parents=True, exist_ok=True)
 
+    libraries = Path(args.libraries)
+    infos = discover_models(libraries)
+    supported = [i for i in infos if not unsupported_reason(i)]
+    version = lifelib_version(libraries)
+    changes = model_changes(libraries, supported, key=model_key)
+    badges = model_badges(changes)
+    print(f"{version_label(version) or 'lifelib version unknown'}; "
+          f"{len(changes)} releases in the change log")
+
     manifest = []
-    for info in discover_models(Path(args.libraries)):
-        if unsupported_reason(info):
-            continue
+    for info in supported:
         if args.only and info.name not in args.only:
             continue
-        # Past Libraries are all named "model" — key zips by library then
-        key = info.name if info.name != "model" else info.library
+        key = model_key(info)
         zpath = models_out / f"{key}.zip"
         zip_model_dir(Path(info.path), zpath)
         size = zpath.stat().st_size
@@ -63,6 +80,7 @@ def main() -> int:
                 "category": library_category(info),
                 "zip": f"models/{key}.zip",
                 "bytes": size,
+                **({"badge": badges[key]} if key in badges else {}),
             }
         )
         print(f"  {info.label:45s} {size / 1024:7.0f} KB")
@@ -74,6 +92,8 @@ def main() -> int:
                 "categories": list(CATEGORY_ORDER),
                 "default": "BasicTerm_S",
                 "license": "lifelib models: MIT (c) lifelib authors — see https://lifelib.io",
+                "lifelib": version,
+                "changes": changes,
             },
             indent=1,
         )
@@ -94,7 +114,8 @@ def main() -> int:
 
 
 #: Pyodide packages the app needs at run time, by *lock* name: the worker
-#: loadPackage()s numpy/pandas/micropip and micropip then resolves modelx's
+#: loadPackage()s numpy/pandas/micropip (+ scipy per model, see
+#: engine_core.model_packages) and micropip then resolves modelx's
 #: binary deps (libcst → pyyaml, asttokens) against pyodide-lock.json. The
 #: distribution also has matplotlib, pillow, … which we skip to keep dist
 #: small (networkx/openpyxl/et_xmlfile come from PyPI into pyodide/wheels/).
@@ -112,6 +133,9 @@ RUNTIME_KEEP = {
     "asttokens",
     "libcst",
     "pyyaml",
+    # loaded on demand by the worker, only for models that import it
+    # (savings CashValue_ME_EX*, economic CashValue_ME_G2PP/LMM): ~14 MB
+    "scipy",
 }
 RUNTIME_FILES = (
     "pyodide.js",

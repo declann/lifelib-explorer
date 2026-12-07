@@ -1,6 +1,6 @@
 name: Deploy web/dist to GitHub Pages
 
-# Builds the static site (web/build_models.py: 71 model zips + manifest +
+# Builds the static site (web/build_models.py: ~90 model zips + manifest +
 # vendored Pyodide runtime and wheels) and publishes web/dist as a Pages
 # artifact. Nothing is committed — web/dist stays gitignored.
 #
@@ -29,6 +29,12 @@ jobs:
       - uses: actions/checkout@v7
         with:
           submodules: true          # lifelib/ — the model sources
+
+      - name: Fetch lifelib history and release tags
+        # the manifest's version + per-release model change log are read from
+        # lifelib's git history (lifelib_info.model_changes); a depth-1
+        # submodule has neither, and the About tab would show no changes
+        run: git -C lifelib fetch --quiet --tags --unshallow origin || git -C lifelib fetch --quiet --tags origin
 
       - name: Install uv
         # setup-uv publishes no floating major tag after v7 — pin exactly
@@ -63,12 +69,14 @@ jobs:
           test -s web/dist/pyodide/wheels.json
           # the runtime wheels: without these the site boots to
           # "No module named 'micropip'" (the npm package ships no wheels)
-          for w in micropip numpy pandas; do
+          for w in micropip numpy pandas scipy; do
             ls web/dist/pyodide/$w-*.whl
           done
           n=$(ls web/dist/models/*.zip | wc -l)
           echo "models: $n"
-          test "$n" -ge 70
+          test "$n" -ge 90
+          # lifelib version + change log made it into the manifest
+          python3 -c "import json; m = json.load(open('web/dist/manifest.json')); assert m['lifelib']['version'] and m['changes'], m.get('lifelib')"
           touch web/dist/.nojekyll
           du -sh web/dist
 

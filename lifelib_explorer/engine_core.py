@@ -151,6 +151,8 @@ def library_category(info: ModelInfo) -> str:
 UNSUPPORTED = {
     "smithwilson": "no model points (yield-curve extrapolation)",
     "BasicHullWhite": "no model points (economic scenario generator)",
+    "BasicG2PP": "no model points (economic scenario generator)",
+    "BasicLMM": "no model points (economic scenario generator)",
     "BasicBonds": "no model points (bond portfolio; needs QuantLib)",
     "IntegratedLife": "model points bound per Run[run_id] × product × segment "
     "— needs a run/segment picker (not yet)",
@@ -216,6 +218,26 @@ def discover_models(root: Path) -> list[ModelInfo]:
     return infos
 
 
+#: Packages a model may import (``name = ("Module", "scipy.stats")``) that the
+#: web runtime doesn't load at boot — fetched on demand before the model loads.
+OPTIONAL_PACKAGES = ("scipy",)
+_MODULE_REF = re.compile(r'^\w+\s*=\s*\("Module",\s*"([\w.]+)"\)', re.M)
+
+
+def model_packages(mdir: str | Path) -> list[str]:
+    """``OPTIONAL_PACKAGES`` that the serialized model at *mdir* imports."""
+    found: set[str] = set()
+    for p in Path(mdir).rglob("*.py"):
+        try:
+            for mod in _MODULE_REF.findall(p.read_text(encoding="utf-8", errors="replace")):
+                top = mod.split(".")[0]
+                if top in OPTIONAL_PACKAGES:
+                    found.add(top)
+        except OSError:
+            pass
+    return sorted(found)
+
+
 def unsupported_reason(info: ModelInfo) -> str | None:
     """Reason a model is known to be unsupported, or None if it should work."""
     return UNSUPPORTED.get(info.name) or UNSUPPORTED.get(info.library)
@@ -267,6 +289,7 @@ class ModelSession:
         self._mpt_orig: pd.DataFrame | None = None
         self._src_orig: Any = None
         self._parameterized = False
+        self._positional = False  # projection keyed by row position (idx)
         self._ref_prov: dict[int, str] = {}  # id(value) -> source file info
         self._path: str | None = None
         self._name: str | None = None
@@ -337,6 +360,9 @@ class ModelSession:
         # export of an unchanged table keeps its file reference
         self._src_orig = getattr(src_space, src_name) if kind != "cell" else None
         self._parameterized = bool(target.parameters)
+        # BasicTerm_SC and the *_SEC reference models index the projection by
+        # row position (Projection[idx], 0-based), not by the point_id label
+        self._positional = params[:1] == ["idx"]
         # provenance of data references (which file a table came from)
         self._ref_prov = {}
         try:
@@ -908,7 +934,8 @@ class ModelSession:
             # value on the no-arg cell) invalidates every dependent
             # cell/itemspace; then build the itemspace for this point.
             setattr(self._src_space, self._src_name, df)
-            target = self._target(pid, **self._extra_args)
+            key = row_pos if self._positional else pid
+            target = self._target(key, **self._extra_args)
         else:
             # *_M / *_ME models are vectorized over the whole table:
             # feed a one-row table so results relate to this point only.

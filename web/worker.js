@@ -105,7 +105,7 @@ sys.path.insert(0, "/")
 import pandas as pd
 from engine_core import (ModelSession, loaded_json, compute_json,
                          inspect_json, frame_json, generate_model_points,
-                         extract_model_zip, cell_values_json)
+                         extract_model_zip, cell_values_json, model_packages)
 from pathlib import Path
 _session = ModelSession()
 
@@ -156,6 +156,18 @@ def _load_bytes(name, data):
     # user-supplied zip: extract under /models/user/<name>, then load
     info = _session.load_bytes(name, bytes(data))
     return json.dumps(loaded_json(info))
+
+def _packages(path):
+    return json.dumps(model_packages(path))
+
+def _zip_packages(data):
+    # same check for a user zip before load_bytes extracts it
+    import tempfile
+    d = tempfile.mkdtemp()
+    try:
+        return _packages(str(extract_model_zip(bytes(data), Path(d))))
+    finally:
+        import shutil; shutil.rmtree(d, ignore_errors=True)
 `);
   self.postMessage({ cmd: "ready", pyodide: py.version,
                      pandas: py.runPython("pd.__version__"),
@@ -171,12 +183,26 @@ async function ensureModel(name) {
   const extract = py.globals.get("_extract");
   const path = extract(name, new Uint8Array(buf));
   extract.destroy();
+  await ensurePackages("_packages", path);
   status(`loading ${name} into modelx …`);
   const load = py.globals.get("_load");
   const info = JSON.parse(load(path));
   load.destroy();
   loadedName = name;
   return info;
+}
+
+// packages only some models import (scipy: ~14 MB) are loaded on first use,
+// from the vendored runtime (or the CDN it was loaded from)
+const loadedPkgs = new Set();
+async function ensurePackages(fnName, arg) {
+  const fn = py.globals.get(fnName);
+  const need = JSON.parse(fn(arg)).filter(p => !loadedPkgs.has(p));
+  fn.destroy();
+  if (!need.length) return;
+  status(`loading ${need.join(", ")} …`);
+  await py.loadPackage(need);
+  need.forEach(p => loadedPkgs.add(p));
 }
 
 self.onmessage = async (ev) => {
@@ -278,6 +304,7 @@ self.onmessage = async (ev) => {
         // a user model: same reset semantics as "load"
         latest.compute = m.seq; latest.inspect = m.seq;
         loadedName = null;
+        await ensurePackages("_zip_packages", new Uint8Array(m.buf));
         status(`loading ${m.name} into modelx …`);
         const fn = py.globals.get("_load_bytes");
         const out = fn(m.name, new Uint8Array(m.buf));
